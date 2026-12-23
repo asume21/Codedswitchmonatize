@@ -147,7 +147,8 @@ export function createAuthRoutes(storage: IStorage) {
     } catch (error: any) {
       console.error("Login error:", error?.message || error);
       console.error("Login error stack:", error?.stack);
-      res.status(500).json({ message: error?.message || "Login failed" });
+      // Never send the raw error: DB failures carry the SQL and its params.
+      res.status(500).json({ message: "Sign-in is temporarily unavailable. Please try again." });
     }
   });
 
