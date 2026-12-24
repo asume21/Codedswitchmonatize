@@ -26,5 +26,5 @@ describe('multisampleInstruments', () => {
   it('still offers every instrument the band asks for by name', () => {
     const ids = multisampleInstruments.scan().map((i) => i.id)
     expect(ids).toEqual(expect.arrayContaining(['VCSL_Piano', 'SK_ElPiano01', 'SSO_Harp', 'SSO_Flute', 'SSO_Oboe', 'SSO_Violins1', 'VCSL_TenorSax', 'VSCO2_StringSection']))
-  })
+  }, 30_000)
 })

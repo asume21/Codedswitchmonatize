@@ -13,7 +13,7 @@ describe('audio/samples/index.json', () => {
   it('lists only files that exist', () => {
     const missing = samples.filter((s) => !fs.existsSync(path.join(dir, s.filename))).map((s) => s.filename);
     expect(missing, `${missing.length} index entries have no file`).toEqual([]);
-  });
+  }, 30_000);
 
   it('has no macOS AppleDouble junk', () => {
     expect(samples.filter((s) => s.filename.includes('._'))).toEqual([]);

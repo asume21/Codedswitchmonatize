@@ -304,6 +304,14 @@ export function createToneMock() {
         gain: audioParam(0, mockGainRampTo),
       })
     }),
+    Volume: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+      return Object.assign(this, {
+        toDestination: vi.fn().mockReturnThis(),
+        connect: vi.fn().mockReturnThis(),
+        dispose: vi.fn(),
+        volume: audioParam(0),
+      })
+    }),
     Part: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Object.assign(this, {
         loop: false,
