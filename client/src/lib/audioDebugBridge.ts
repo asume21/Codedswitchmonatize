@@ -8,6 +8,7 @@
  */
 
 import * as Tone from 'tone'
+import { runWebearCommand } from './webearCommands'
 
 declare global {
   interface Window {
@@ -503,6 +504,27 @@ async function connectSSE() {
   sseSource.addEventListener('capture', (e: MessageEvent) => {
     const { captureId, durationMs } = JSON.parse(e.data)
     doCapture(captureId, durationMs ?? 3000)
+  })
+
+  // MCP "hands" (spec §14): a whitelisted command arrives on the SAME stream, runs
+  // through runWebearCommand (no eval), and the JSON answer is POSTed back.
+  sseSource.addEventListener('command', (e: MessageEvent) => {
+    void (async () => {
+      let commandId = ''
+      try {
+        const msg = JSON.parse(e.data) as { commandId?: unknown; kind?: unknown; payload?: unknown }
+        if (typeof msg.commandId !== 'string' || !/^[a-f0-9]{16}$/.test(msg.commandId)) return
+        commandId = msg.commandId
+        const result = runWebearCommand(msg.kind, msg.payload, window)
+        await fetch(`/api/webear/command-result/${commandId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(result),
+        })
+      } catch (err) {
+        log(`Command ${commandId || '(unparsed)'} failed: ${err}`)
+      }
+    })()
   })
 
   sseSource.onerror = () => {

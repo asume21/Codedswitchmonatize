@@ -1,13 +1,15 @@
 import React from 'react'
+import { warnAboutMissingSounds } from '@/lib/soundWarnings'
 import * as Tone from 'tone'
 import { Link } from 'wouter'
-import { Activity, Clock, Lock, Mic, Play, Radio, Square, UserPlus, Volume2, Zap } from 'lucide-react'
+import { Clock, Lock, Mic, Play, Radio, UserPlus, Zap } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
-import { OrganismCommandCenter } from './OrganismCommandCenter'
-import { useOrganismPhysics } from './OrganismContext'
+import { OrganismLive } from './live/OrganismLive'
+import { useLiveWake } from './live/liveSession'
 import { useOrganismActivation, useOrganismSafe } from './GlobalOrganismWrapper'
 
 export function OrganismGuestPage() {
+  React.useEffect(() => { void warnAboutMissingSounds() }, [])
   const { isActivated, activate } = useOrganismActivation()
   const organism = useOrganismSafe()
   const { isAuthenticated } = useAuth()
@@ -28,15 +30,14 @@ export function OrganismGuestPage() {
   }
 
   return (
-    <main className="relative h-screen bg-black">
-      <div className={`h-full ${isAuthenticated ? '' : 'pt-[130px] md:pt-0'}`}>
-        <OrganismCommandCenter />
+    <main className="relative min-h-screen bg-[#020617]">
+      <div className={isAuthenticated ? '' : 'pt-[130px] md:pt-[48px]'}>
+        <OrganismLive />
       </div>
       {!isAuthenticated && (
         <>
           <GuestTrialBanner organism={organism} />
           <TalkToOrganismCoach organism={organism} />
-          <WowLiveConsole organism={organism} />
           {organism.isGuestLocked && <GuestLockOverlay />}
         </>
       )}
@@ -54,8 +55,8 @@ function useVoiceTrialStarter(organism: LiveOrganism) {
     isStarting,
     setInputSource,
     setMicMonitoringEnabled,
-    start,
   } = organism
+  const wake = useLiveWake()
   const [startingVoice, setStartingVoice] = React.useState(false)
   const [voiceTrialPending, setVoiceTrialPending] = React.useState(false)
   const expired = isGuestLocked
@@ -65,7 +66,7 @@ function useVoiceTrialStarter(organism: LiveOrganism) {
     if (isRunning || isStarting || expired) return
 
     let cancelled = false
-    start()
+    wake()
       .finally(() => {
         if (!cancelled) {
           setStartingVoice(false)
@@ -76,7 +77,7 @@ function useVoiceTrialStarter(organism: LiveOrganism) {
     return () => {
       cancelled = true
     }
-  }, [expired, inputSource, isRunning, isStarting, start, voiceTrialPending])
+  }, [expired, inputSource, isRunning, isStarting, wake, voiceTrialPending])
 
   const startVoiceTrial = async () => {
     if (expired || isRunning || isStarting) return
@@ -84,7 +85,7 @@ function useVoiceTrialStarter(organism: LiveOrganism) {
     try {
       await Tone.start()
       setVoiceTrialPending(true)
-      setInputSource('mic')
+      void setInputSource('mic')
       setMicMonitoringEnabled(false)
     } catch {
       setStartingVoice(false)
@@ -195,157 +196,6 @@ function TalkToOrganismCoach({ organism }: { organism: LiveOrganism }) {
         </p>
       </div>
     </section>
-  )
-}
-
-function WowLiveConsole({ organism }: { organism: LiveOrganism }) {
-  const { analysisEngine, inputSource, isRunning, performerState, selfListenReport, wowMoment } = organism
-  const { physicsState } = useOrganismPhysics()
-  const [micSignal, setMicSignal] = React.useState({ level: 0, fresh: false, active: false })
-  const [masterVol, setMasterVol] = React.useState(100)
-  const [isMobile] = React.useState(() => typeof window !== 'undefined' && window.innerWidth < 768)
-
-  if (isMobile) return null
-
-  const handleVolumeChange = (val: number) => {
-    setMasterVol(val)
-    // 100 = 0dB (unity), 200 = +6dB (boost), 0 = -inf
-    Tone.getDestination().volume.value = val === 0 ? -60 : Tone.gainToDb(val / 100)
-  }
-  const listening = isRunning && inputSource === 'mic'
-  const outputLevel = selfListenReport?.isSilent
-    ? 0
-    : Math.max(0, Math.min(1, selfListenReport?.rmsLinear ? selfListenReport.rmsLinear * 8 : 0))
-  const logs = wowMoment.logs.length > 0 ? wowMoment.logs : [{ id: 'empty', text: listening ? 'listening: say boom boom clap' : 'waiting for mic start', tone: 'info' as const, timestamp: Date.now() }]
-  const playPresetId = organism.activePresetId ?? organism.quickStartPresets[0]?.id ?? null
-
-  React.useEffect(() => {
-    if (!listening) {
-      setMicSignal({ level: 0, fresh: false, active: false })
-      return
-    }
-
-    const update = () => {
-      const now = performance.now()
-      const frame = analysisEngine?.getLastFrame?.() ?? null
-      const fresh = !!frame && now - frame.timestamp < 1200
-      const frameLevel = frame
-        ? Math.max(frame.rms * 8, frame.voiceConfidence * 0.9)
-        : 0
-      const fallbackLevel = Math.max(
-        performerState?.energy ?? 0,
-        (physicsState?.presence ?? 0) * 0.85,
-      )
-      const level = Math.max(0, Math.min(1, fresh ? frameLevel : fallbackLevel))
-      const active = fresh && !!(frame?.voiceActive || level > 0.08 || performerState?.isInPhrase || physicsState?.voiceActive)
-      setMicSignal({ level, fresh, active })
-    }
-
-    update()
-    const timer = window.setInterval(update, 100)
-    return () => window.clearInterval(timer)
-  }, [analysisEngine, listening, performerState?.energy, performerState?.isInPhrase, physicsState?.presence, physicsState?.voiceActive])
-
-  return (
-    <aside className="pointer-events-none fixed bottom-4 right-4 z-[2147482000] w-[min(360px,calc(100vw-2rem))]">
-      <div className="pointer-events-auto rounded-xl border border-cyan-500/25 bg-black/82 p-3 shadow-[0_0_32px_rgba(6,182,212,0.18)] backdrop-blur-md">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.18em] text-cyan-300">
-            <Activity className={`h-3.5 w-3.5 ${isRunning ? 'animate-pulse' : ''}`} />
-            WOW Console
-          </div>
-          <div className="flex items-center gap-2">
-            {isRunning ? (
-              <button
-                onClick={() => organism.stop()}
-                className="flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[9px] font-black uppercase tracking-widest text-red-300 transition hover:bg-red-500/30"
-              >
-                <Square className="h-2.5 w-2.5 fill-red-300" /> Stop
-              </button>
-            ) : (
-              <button
-                onClick={() => { if (playPresetId) organism.quickStart(playPresetId) }}
-                disabled={!playPresetId}
-                className="flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[9px] font-black uppercase tracking-widest text-emerald-300 transition hover:bg-emerald-500/30 disabled:opacity-40"
-              >
-                <Play className="h-2.5 w-2.5 fill-emerald-300" /> Play
-              </button>
-            )}
-            <div className={`rounded-full px-2 py-1 text-[9px] font-black uppercase tracking-widest ${isRunning ? 'bg-emerald-400/15 text-emerald-300' : 'bg-white/5 text-white/45'}`}>
-              {isRunning ? 'Live' : 'Stopped'}
-            </div>
-          </div>
-        </div>
-        <div className="mb-2 rounded-lg border border-white/10 bg-white/[0.03] p-2">
-          <div className="mb-1 flex items-center justify-between text-[10px] font-black uppercase tracking-widest">
-            <span className="text-cyan-100/60">Mic Input</span>
-            <span className={micSignal.active ? 'text-emerald-300' : micSignal.fresh ? 'text-amber-300' : 'text-white/35'}>
-              {micSignal.active ? 'Voice picked up' : micSignal.fresh ? 'Mic live, waiting' : listening ? 'No mic signal' : 'Not started'}
-            </span>
-          </div>
-          <div className="h-3 overflow-hidden rounded-full bg-slate-900">
-            <div
-              className={`h-full rounded-full transition-all duration-100 ${micSignal.active ? 'bg-emerald-300' : 'bg-cyan-400'}`}
-              style={{ width: `${Math.round(micSignal.level * 100)}%` }}
-            />
-          </div>
-          <div className="mt-2 flex items-center justify-between text-[10px] font-black uppercase tracking-widest">
-            <span className="text-cyan-100/60">Computer Output</span>
-            <span className={outputLevel > 0.02 ? 'text-emerald-300' : 'text-white/35'}>
-              {outputLevel > 0.02 ? 'Sound detected' : 'No output yet'}
-            </span>
-          </div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-900">
-            <div
-              className="h-full rounded-full bg-violet-300 transition-all duration-150"
-              style={{ width: `${Math.round(outputLevel * 100)}%` }}
-            />
-          </div>
-        </div>
-        <div className="mb-2 grid grid-cols-3 gap-1.5">
-          {([
-            ['drums', 'Drums'],
-            ['bass', 'Bass'],
-            ['harmony', 'Harmony'],
-          ] as const).map(([key, label]) => (
-            <div
-              key={key}
-              className={`rounded-md border px-2 py-1.5 text-center text-[10px] font-black uppercase tracking-widest ${
-                wowMoment.engines[key]
-                  ? 'border-cyan-300/70 bg-cyan-300/15 text-cyan-200 shadow-[0_0_12px_rgba(103,232,249,0.28)]'
-                  : 'border-white/10 bg-white/[0.03] text-white/35'
-              }`}
-            >
-              {label}
-            </div>
-          ))}
-        </div>
-        <div className="max-h-28 overflow-auto rounded-lg border border-white/10 bg-slate-950 px-3 py-2 font-mono text-[11px] leading-relaxed">
-          {logs.map(entry => (
-            <div key={entry.id} className={entry.tone === 'pulse' ? 'text-amber-300' : entry.tone === 'wake' ? 'text-emerald-300' : entry.tone === 'sync' ? 'text-cyan-300' : 'text-cyan-100/65'}>
-              &gt; {entry.text}
-            </div>
-          ))}
-        </div>
-
-        {/* Master volume */}
-        <div className="mt-2.5 flex items-center gap-2 border-t border-white/10 pt-2.5">
-          <Volume2 className="h-3.5 w-3.5 shrink-0 text-cyan-300/70" />
-          <input
-            type="range"
-            min={0}
-            max={200}
-            step={1}
-            value={masterVol}
-            onChange={e => handleVolumeChange(Number(e.target.value))}
-            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/10 accent-cyan-400"
-          />
-          <span className="w-8 shrink-0 text-right text-[10px] font-bold tabular-nums text-white/40">
-            {masterVol}%
-          </span>
-        </div>
-      </div>
-    </aside>
   )
 }
 

@@ -72,6 +72,8 @@ vi.mock('../../../organism/generators/GeneratorOrchestrator', () => ({
     // Methods used by quickStart / real-beat flow
     primeFrame = vi.fn()
     swapSubGenre = vi.fn()
+    setStylePinned = vi.fn()
+    clearPerformerState = vi.fn()
     // Drum/groove/voice controls invoked by control handlers in OrganismProvider
     lockDrumPattern = vi.fn()
     unlockDrumPattern = vi.fn()

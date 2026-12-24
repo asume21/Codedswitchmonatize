@@ -6,6 +6,7 @@ export interface OrganismKitSample {
   relativePath: string
   url: string
   rootNote?: string
+  hat?: 'open' | 'closed'
 }
 
 export interface OrganismKit {
@@ -64,7 +65,7 @@ export function loadOrganismKits(): Promise<OrganismKitResponse | null> {
 // and served from the public /assets mount. Used as the recorded-808 source
 // when no premium private kit provides a bass808, so trap/drill/heat bass plays
 // a real producer 808 instead of the synthesised fatsine fallback.
-const CYMATICS_808_FALLBACK: OrganismKitSample = {
+export const CYMATICS_808_FALLBACK: OrganismKitSample = {
   role: 'bass808',
   fileName: '808-classic.wav',
   relativePath: 'bass/cymatics/808-classic.wav',
@@ -77,7 +78,9 @@ const CYMATICS_808_FALLBACK: OrganismKitSample = {
 export async function findBass808Sample(): Promise<OrganismKitSample | null> {
   const response = await loadOrganismKits()
   const bestKit = response?.kits.find((k) => k.id === response.bestKitId) ?? response?.kits[0]
-  const premium = bestKit?.samples.find((s) => s.role === 'bass808')
+  // The role also covers Reese basses and sub loops; an 808 seat gets an 808.
+  const basses = bestKit?.samples.filter((s) => s.role === 'bass808') ?? []
+  const premium = basses.find((s) => /808/.test(s.fileName ?? s.url) && !/loop|dist/i.test(s.fileName ?? s.url))
   return premium ?? CYMATICS_808_FALLBACK
 }
 

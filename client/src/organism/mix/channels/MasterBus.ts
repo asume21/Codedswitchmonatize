@@ -29,12 +29,14 @@ export class MasterBus {
   private  safetyClip: Tone.WaveShaper  // TRUE ceiling — catches the transients the limiter overshoots
   private  tapGain:    Tone.Gain        // final codec-safe output trim + audio-debug tap
   private  analyser:   Tone.Analyser
+  private readonly tunedSaturation: number
 
   constructor(
     gainDb:           number,
     limiterThreshDb:  number,
     saturationAmount: number
   ) {
+    this.tunedSaturation = saturationAmount
     this.input      = new Tone.Gain(1)
     this.masterGain = new Tone.Gain(Tone.dbToGain(gainDb))
 
@@ -157,6 +159,30 @@ export class MasterBus {
     const v = Math.max(-1, Math.min(1, value))
     this.highShelf.gain.rampTo(BASE_HIGH_SHELF_GAIN_DB + v * BRIGHTNESS_TILT_DB, 0.05)
     this.lowShelf.gain.rampTo(BASE_LOW_SHELF_GAIN_DB - v * (BRIGHTNESS_TILT_DB * 0.5), 0.05)
+  }
+
+  /**
+   * Set master drive (0..1) on the existing saturator without creating new nodes.
+   * 0.2 (the default) is exactly the tuned master; above it, blend toward heavy.
+   */
+  setDrive(amount01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount01) ? amount01 : 0))
+    const tuned = this.tunedSaturation
+    const below = Math.min(1, clamped / 0.2)
+    const above = Math.max(0, (clamped - 0.2) / 0.8)
+    this.saturator.distortion = tuned * below + (0.6 - tuned) * above
+    this.saturator.wet.rampTo(tuned * 0.2 * below + (1 - tuned * 0.2) * above, 0.05)
+  }
+
+  /** Set master lowpass filter cutoff (0..1 -> 250 * 2^(v * 6.3) Hz, ~250 Hz .. 19.7 kHz). */
+  setFilterCutoff01(cutoff01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(cutoff01) ? cutoff01 : 1))
+    const hz = 250 * Math.pow(2, clamped * 6.3)
+    this.hiCut.frequency.rampTo(hz, 0.05)
+  }
+
+  getFilterCutoffHz(): number {
+    return Number(this.hiCut.frequency.value)
   }
 
   connectOutput(destination: Tone.InputNode): void {

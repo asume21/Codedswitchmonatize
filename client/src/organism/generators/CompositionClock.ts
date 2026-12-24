@@ -119,7 +119,7 @@ export function getLivePartStart(hasStartedPlayback: boolean): Tone.Unit.Time {
 }
 
 /** Parse a "<n>i" ticks TransportTime; null for anything else. */
-function ticksFromTransportTime(time: Tone.Unit.Time): number | null {
+export function ticksFromTransportTime(time: Tone.Unit.Time): number | null {
   if (typeof time === 'string' && time.endsWith('i')) {
     const ticks = Number.parseFloat(time)
     return Number.isFinite(ticks) ? ticks : null

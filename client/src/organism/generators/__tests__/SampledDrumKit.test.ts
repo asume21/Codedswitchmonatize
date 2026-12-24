@@ -85,3 +85,23 @@ describe('buildSampleKitDefinitionFromSamples', () => {
     expect(velocityToGain(1)).toBe(1)
   })
 })
+
+describe('hat naming', () => {
+  it('trusts the sound checkpoint over the title, and borrows a ringing hat', () => {
+    const definition = buildSampleKitDefinitionFromSamples('unknown-kit', [
+      sample('kick', 'Kick One.wav'), sample('snare', 'Snare One.wav'), sample('perc', 'Perc One.wav'),
+      { ...sample('hat', 'Hat - Open Road.wav'), hat: 'closed' as const },
+    ])
+    expect(definition?.hatClosed).toEqual([expect.stringContaining('Open%20Road.wav')])
+    expect(definition?.hatOpen).toEqual(expect.arrayContaining(['/assets/drums/cymatics/hat-open.wav']))
+  })
+
+  it('never takes an open hat for a closed one because of its title', () => {
+    const definition = buildSampleKitDefinitionFromSamples('unknown-kit', [
+      sample('kick', 'Kick One.wav'), sample('snare', 'Snare One.wav'), sample('perc', 'Perc One.wav'),
+      sample('hat', 'Open Hat - Closed Party.wav'), sample('hat', 'Hi Hat - Baby.wav'),
+    ])
+    expect(definition?.hatClosed).toEqual([expect.stringContaining('Hi%20Hat%20-%20Baby.wav')])
+    expect(definition?.hatOpen).toEqual([expect.stringContaining('Closed%20Party.wav')])
+  })
+})

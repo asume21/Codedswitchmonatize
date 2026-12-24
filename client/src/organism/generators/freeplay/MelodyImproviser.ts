@@ -6,6 +6,7 @@ import type { FreeplayContext } from './types'
 import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
 import { jitterVel, midiToNote, swungTime, sectionKind, SectionKind } from './utils'
+import { getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
 import {
   contourOffset,
   isStrongBeat,
@@ -62,20 +63,20 @@ const DEFAULT_MAJOR = [0, 2, 4, 5, 7, 9, 11]
 
 // ── Genre-specific scales — melody picks based on subGenre ───────────
 const GENRE_SCALES: Record<string, number[]> = {
-  classical:    [0, 2, 4, 5, 7, 9, 11],  // major (Ionian) — Bach, Mozart
-  jazz:         [0, 2, 3, 5, 7, 9, 10],  // dorian — jazzy minor
-  gospel:       [0, 2, 4, 5, 7, 9, 11],  // major — uplifting
-  funk:         [0, 3, 5, 7, 10],         // minor pentatonic — groove
-  house:        [0, 2, 3, 5, 7, 8, 10],  // natural minor — dark house
-  dnb:          [0, 2, 3, 5, 7, 8, 10],  // natural minor — rolling
-  pop:          [0, 2, 4, 5, 7, 9, 11],  // major — catchy
-  'k-pop':      [0, 2, 4, 5, 7, 9, 11],  // major — bright
-  'j-pop':      [0, 2, 4, 5, 7, 9, 11],  // major — anime bright
-  electronic:   [0, 2, 4, 5, 7, 9, 10],  // mixolydian — electronic edge
+  classical:     [0, 2, 4, 5, 7, 9, 11],  // major (Ionian) — Bach, Mozart
+  jazz:          [0, 2, 3, 5, 7, 9, 10],  // dorian — jazzy minor
+  gospel:        [0, 2, 4, 5, 7, 9, 11],  // major — uplifting
+  funk:          [0, 3, 5, 7, 10],         // minor pentatonic — groove
+  house:         [0, 2, 3, 5, 7, 8, 10],  // natural minor — dark house
+  dnb:           [0, 2, 3, 5, 7, 8, 10],  // natural minor — rolling
+  pop:           [0, 2, 4, 5, 7, 9, 11],  // major — catchy
+  'k-pop':       [0, 2, 4, 5, 7, 9, 11],  // major — bright
+  'j-pop':       [0, 2, 4, 5, 7, 9, 11],  // major — anime bright
+  electronic:    [0, 2, 4, 5, 7, 9, 10],  // mixolydian — electronic edge
 }
 
 function scaleForGenre(subGenre: string): number[] {
-  return GENRE_SCALES[subGenre] ?? DEFAULT_MINOR
+  return getRapStyle(subGenre)?.scale ?? GENRE_SCALES[subGenre] ?? DEFAULT_MINOR
 }
 
 const PITCH_CONTOURS = [
@@ -544,7 +545,211 @@ function renderEvents(
   return notes
 }
 
+function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): ScheduledNote[] {
+  const behavior = ctx.behavior ?? 'lead'
+  const kind = sectionKind(ctx.sectionName)
+  const bars = Math.max(1, Math.floor(ctx.bars) || 1)
+  const totalSlots = Math.max(1, ctx.length16ths ?? bars * 16)
+  const riffBars = Math.min(bars, style.melody.riffBars)
+  const scale = ctx.scaleIntervals.length > 0 ? ctx.scaleIntervals : style.scale
+  const scaleCtx: MelodyFreeplayContext = { ...ctx, scaleIntervals: scale }
+  // THE ONE IDEA (2026-12-23). A rap lead is a hook that comes back, so nothing
+  // that moves during a beat may shape it: not the section, not the chord of the
+  // moment, not the live kicks. It is written over the home chord; held notes are
+  // settled onto the sounding chord when they play (MelodyGenerator.fitToChord).
+  const homeDegrees = [0, 2, 4].filter((d) => d < scale.length)
+  const chordDegrees = homeDegrees
+  const preferredDegrees = homeDegrees
+  const fifthDegree = scale.indexOf(7)
+  const snareSet = new Set(style.snares)
+
+  const kickInRiffBar = (rBar: number): Set<number> => new Set(rBar % 2 === 0 ? style.kicksA : style.kicksB)
+
+  // Song cell accents keep cohesion with the rest of the band
+  const cell = getSongCell('verse', ctx.subGenre, ctx.rng, 0.6)
+  const cellAccentSet = new Set(cell.accents.map(s => mod(s, 16)))
+
+  const [minN, maxN] = style.melody.notesPerBar
+  // Short enough to hum and to rap over, the same size in every section.
+  const targetPerBar = Math.min(4, Math.max(minN, Math.round((minN + maxN) / 2)))
+  // Quiet sections play fewer notes OF the idea, not another idea.
+  const sparse = kind === 'intro' || kind === 'breakdown' || behavior === 'hint'
+
+  // Small 3–5 note pool around chord tones + optional b2/b6 colour degrees in harmonic minor / phrygian
+  const hasB2 = scale.includes(1)
+  const hasB6 = scale.includes(8)
+  const poolSet = new Set<number>([
+    ...(chordDegrees.length > 0 ? chordDegrees : [0, 2, 4]),
+    ...(preferredDegrees.slice(0, 2)),
+  ])
+  if (hasB2 && poolSet.size < 5) poolSet.add(scale.indexOf(1))
+  if (hasB6 && poolSet.size < 5) poolSet.add(scale.indexOf(8))
+  for (let d = 0; poolSet.size < 4 && d < scale.length; d++) poolSet.add(d)
+  const degreePool = [...poolSet].filter(d => d >= 0).slice(0, 5)
+
+  // Build the 1- or 2-bar riff
+  const riffEvents: Array<{ rBar: number; slot: number; degree: number; vel: number }> = []
+  let prevDeg = chordDegrees[0] ?? 0
+
+  for (let rBar = 0; rBar < riffBars; rBar++) {
+    if (rBar > 0) {
+      // The answer: the question's own rhythm and notes. Its last note gives way
+      // to the cadence below, so the two halves end differently.
+      riffEvents.push(...riffEvents.filter(e => e.rBar === 0).map(e => ({ ...e, rBar })))
+      continue
+    }
+    const kicks = kickInRiffBar(rBar)
+    let allowedSlots: number[] = []
+    if (style.melody.placement === 'gaps') {
+      // Allow slot 0 anchor on bar 0 if needed, otherwise strictly not on kick or snare slots
+      allowedSlots = Array.from({ length: 16 }, (_, s) => s)
+        .filter(s => !snareSet.has(s) && !kicks.has(s))
+    } else if (style.melody.placement === 'eighths') {
+      allowedSlots = [0, 2, 4, 6, 8, 10, 12, 14].filter(s => !snareSet.has(s))
+    } else {
+      // 'offbeats': odd 8ths (slots 2, 6, 10, 14 — the "and" of each beat)
+      allowedSlots = [2, 6, 10, 14].filter(s => !snareSet.has(s))
+    }
+    if (allowedSlots.length === 0) allowedSlots = [2, 6, 10, 14].filter(s => !snareSet.has(s))
+
+    // Prefer song-cell accents & back-half slots first so the riff answers the band's rhythm
+    // Eighths before sixteenths: a line of stray 16ths has no pulse to hum.
+    const prioritized = [
+      ...allowedSlots.filter(s => cellAccentSet.has(s) && s % 2 === 0),
+      ...allowedSlots.filter(s => !cellAccentSet.has(s) && s % 2 === 0),
+    ]
+      .map(s => pocketSlot(style, s))
+      .filter((s, i, all) => all.indexOf(s) === i)
+    // Rotate deterministically from rng so different seeds explore different subsets of allowed slots
+    const offset = prioritized.length > 1 ? Math.floor(ctx.rng() * prioritized.length) : 0
+    const chosen: number[] = []
+    // Always preserve at least one cell accent when one is available so the riff stays locked to the band
+    const firstCellHit = allowedSlots.filter(s => s !== 0 && cellAccentSet.has(s)).map(s => pocketSlot(style, s))
+    if (firstCellHit.length > 0) {
+      chosen.push(firstCellHit[Math.floor(ctx.rng() * firstCellHit.length)])
+    }
+    for (let k = 0; k < prioritized.length && chosen.length < targetPerBar; k++) {
+      const candidate = prioritized[(offset + k) % prioritized.length]
+      if (!chosen.includes(candidate)) chosen.push(candidate)
+    }
+    if (chosen.length === 0) chosen.push(allowedSlots[0])
+    chosen.sort((a, b) => a - b)
+
+    chosen.forEach((slot, idx) => {
+      let deg: number
+      if (rBar === 0 && idx === 0 && slot <= 4) {
+        deg = chordDegrees[0] ?? 0
+      } else if (slot === 0 || slot === 8) {
+        // Strong structural beats land on chord tones
+        deg = chordDegrees[Math.floor(ctx.rng() * chordDegrees.length)] ?? (chordDegrees[0] ?? 0)
+      } else {
+        deg = degreePool[Math.floor(ctx.rng() * degreePool.length)] ?? prevDeg
+      }
+      // Keep leaps under a fifth (<= 3 scale steps), except at most one octave jump per riff
+      while (deg - prevDeg > 3) deg -= scale.length
+      while (prevDeg - deg > 3) deg += scale.length
+      if (Math.abs(deg - prevDeg) > 3) {
+        deg = prevDeg + (deg > prevDeg ? 2 : -2)
+      }
+      prevDeg = deg
+      riffEvents.push({
+        rBar,
+        slot,
+        degree: deg,
+        vel: velocityFor(scaleCtx, rBar * 16 + slot),
+      })
+    })
+  }
+
+  // Ensure at least 3 distinct pitches across the riff + turnaround so contour never flattens to 1-2 notes
+  const distinctDegs = new Set(riffEvents.map(e => e.degree))
+  if (distinctDegs.size < 3 && riffEvents.length >= 2) {
+    const alt1 = (chordDegrees[1] ?? 2)
+    const alt2 = fifthDegree >= 0 ? fifthDegree : (chordDegrees[2] ?? 4)
+    riffEvents[Math.min(1, riffEvents.length - 1)].degree = alt1
+    if (riffEvents.length >= 3) riffEvents[riffEvents.length - 1].degree = alt2
+  }
+
+  // Tile the riff verbatim across all bars; vary only the phrase's final bar (last 1-2 notes + fifth cadence)
+  const tiled: Array<{ absSlot: number; degree: number; velocity: number }> = []
+  for (let bar = 0; bar < bars; bar++) {
+    const rBar = bar % riffBars
+    const barNotes = riffEvents.filter(e => e.rBar === rBar).filter((_, i) => !sparse || i % 2 === 0)
+    const isFinalBar = bar === bars - 1
+    barNotes.forEach((ev, idx) => {
+      if (isFinalBar && barNotes.length > 2 && idx === barNotes.length - 1) {
+        // Leave out or replace the final note in the turnaround bar for the cadence below
+        return
+      }
+      const absSlot = bar * 16 + ev.slot
+      if (absSlot < totalSlots) {
+        tiled.push({ absSlot, degree: ev.degree, velocity: ev.vel })
+      }
+    })
+  }
+
+  // Phrase cadence on the fifth (prefer slot 12 on beat 4 unless half-time snare owns slot 12 — wait, half-time snare is slot 8, and in 4/4 snare is on 12 so only use 12 when snare isn't on 12, or use 14 on rap styles with backbeat 12)
+  let cadenceInBar = 14
+  for (const cand of [12, 14, 10, 15]) {
+    if (!snareSet.has(cand) && pocketSlot(style, cand) === cand) {
+      cadenceInBar = cand
+      break
+    }
+  }
+  const cadenceAbs = Math.max(0, (bars - 1) * 16 + cadenceInBar)
+  const cadenceDeg = fifthDegree >= 0 ? fifthDegree : (chordDegrees[0] ?? 0)
+  if (cadenceAbs < totalSlots) {
+    const existingIdx = tiled.findIndex(e => e.absSlot === cadenceAbs)
+    const cadEv = { absSlot: cadenceAbs, degree: cadenceDeg, velocity: velocityFor(scaleCtx, cadenceAbs) }
+    if (existingIdx >= 0) tiled[existingIdx] = cadEv
+    else tiled.push(cadEv)
+  }
+
+  tiled.sort((a, b) => a.absSlot - b.absSlot)
+
+  const pocketShift = () => {
+    const baseMs = style.pocketMs.keys ?? 0
+    const jitMs = style.jitterMs > 0 ? (ctx.rng() * 2 - 1) * style.jitterMs : 0
+    return (baseMs + jitMs) / 1000
+  }
+
+  const notes: ScheduledNote[] = []
+  for (let i = 0; i < tiled.length; i++) {
+    const ev = tiled[i]
+    const next = tiled[i + 1]
+    const gap = Math.max(1, (next?.absSlot ?? totalSlots) - ev.absSlot)
+    const bar = Math.floor(ev.absSlot / 16)
+    const slot = mod(ev.absSlot, 16)
+    const dur = durationFromGap(Math.min(8, gap), ctx.performerFamily, 'normal')
+    const baseMidi = degreeToMidi(scaleCtx, ev.degree)
+    const shift = pocketShift()
+    notes.push({
+      pitch: midiToNote(baseMidi),
+      duration: dur,
+      velocity: ev.velocity,
+      time: swungTime(bar, slot, ctx.swing),
+      microShift: shift,
+    })
+    // Step 7: In the hook, add an octave layer on the same rhythm (kept slightly softer so it thickens without clipping)
+    if (kind === 'hook' && baseMidi + 12 <= 96) {
+      notes.push({
+        pitch: midiToNote(baseMidi + 12),
+        duration: dur,
+        velocity: Number((ev.velocity * 0.62).toFixed(3)),
+        time: swungTime(bar, slot, ctx.swing),
+        microShift: shift,
+      })
+    }
+  }
+
+  return notes
+}
+
 export function buildFreeplayMelodyNotes(ctx: MelodyFreeplayContext): ScheduledNote[] {
+  const rapStyle = getRapStyle(ctx.subGenre)
+  if (rapStyle) {
+    return buildRapRiffMelodyNotes(ctx, rapStyle)
+  }
   const behavior = ctx.behavior ?? 'lead'
   const kind = sectionKind(ctx.sectionName)
   const bars = Math.max(1, Math.floor(ctx.bars) || 1)

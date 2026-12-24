@@ -2,6 +2,32 @@ import { describe, expect, it } from 'vitest'
 import { Conductor } from '../Conductor'
 import type { ArrangementPlan } from '@shared/arrangement'
 
+describe('switching style by hand', () => {
+  it('changes the harmony at once, not at the next section', () => {
+    const conductor = new Conductor({ key: 'F', subGenre: 'trap' })
+    const before = conductor.getProgression().map(c => c.symbol).join('-')
+    conductor.switchStyle('lo-fi')
+    const after = conductor.getProgression()
+    expect(conductor.getScoreFrame().subGenre).toBe('lo-fi')
+    expect(after.map(c => c.symbol).join('-')).not.toBe(before)
+    // lo-fi plays 9ths; the generic default it used to fall back to does not
+    expect(after.every(c => c.intervals.length >= 5)).toBe(true)
+  })
+
+  it('a scale picked by hand drives chords and melody until released', () => {
+    const conductor = new Conductor({ key: 'C', subGenre: 'trap' })
+    const major = [0, 2, 4, 5, 7, 9, 11]
+    conductor.setUserScale(major)
+    conductor.switchStyle('boom-bap')
+    expect(conductor.scaleIntervals()).toEqual(major)
+    for (const chord of conductor.getProgression()) {
+      for (const i of chord.intervals) expect(major).toContain((chord.rootMidi + i) % 12)
+    }
+    conductor.setUserScale(null)
+    expect(conductor.scaleIntervals()).not.toEqual(major)
+  })
+})
+
 describe('Conductor', () => {
   it('publishes a structured score frame for the band', () => {
     const conductor = new Conductor({ key: 'C', subGenre: 'trap' })

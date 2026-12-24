@@ -37,6 +37,7 @@ import { DEFAULT_MIX_CONFIG } from '../../organism/mix/types'
 // is how the chords ended up ~22 dB below the band with nobody able to see it.
 const MELODY_BASE_DB = DEFAULT_MIX_CONFIG.channels.melody.gainDb
 const CHORD_BASE_DB  = DEFAULT_MIX_CONFIG.channels.chord.gainDb
+const DRUM_BASE_DB   = DEFAULT_MIX_CONFIG.channels.drum.gainDb
 import type { SessionDNA }      from '../../organism/session/types'
 import type { TranscriptionState } from './FreestyleTranscriber'
 import { LiveFreestyleTranscriber } from './LiveFreestyleTranscriber'
@@ -268,6 +269,13 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   const [v2Status, setV2Status] = useState<OrganismV2Status>(ORGANISM_V2_INITIAL_STATUS)
   const startTokenRef = useRef(0)
   const startInFlightRef = useRef<Promise<void> | null>(null)
+  // The user set tempo/key themselves: the mic must not override them, and a
+  // pause between bars must not drop the beat out of Flow.
+  const holdSettingsRef = useRef(false)
+  // Set while a running band changes input, so the input effect knows not to
+  // report it as stopped.
+  const hotSwapRef = useRef(false)
+  const inputSwapInFlightRef = useRef(false)
   const swapPresetTokenRef = useRef(0)
   const vibeInterpretTokenRef = useRef(0)
 
@@ -772,6 +780,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       capture.recordFrame(state, machine.getCurrentState())
     })
     const unsubCaptureTransition = machine.onTransition((event) => {
+      if (event.to === OState.Flow && holdSettingsRef.current) machine.setStateFloor(OState.Flow)
       capture.recordTransition(event)
     })
     const unsubCaptureEvent = capture.onCapture((dna) => {
@@ -959,6 +968,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       if (
         inputSource === 'mic' &&
+        !holdSettingsRef.current &&
         pState.bpmConfidence > 0.55 &&
         pState.isInPhrase &&
         Math.abs(pState.bpm - lastSyncedBpmRef.current) > 4 &&
@@ -975,7 +985,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       orchestr?.applyPerformerState(pState)
     })
 
-    setIsRunning(false)
+    if (hotSwapRef.current) hotSwapRef.current = false
+    else setIsRunning(false)
     setError(null)
 
     return () => {
@@ -1099,6 +1110,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         solo:     mix?.getSoloedRole() ?? null,
         section:  musical?.section ?? null,
         chord:    musical?.currentChordLabel ?? null,
+        performers: orchestr?.getLivePerformers?.() ?? null,
         activity: output ? {
           drum:    output.drum.activityLevel,
           bass:    output.bass.activityLevel,
@@ -1382,7 +1394,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     [],
   )
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (options?: { bpm?: number }) => {
     if (!inputRef.current || !orchestrRef.current) return
     if (isGuest && guestSecondsRemaining <= 0) {
       setIsGuestNudgeVisible(true)
@@ -1393,6 +1405,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     const orchestr = orchestrRef.current
     if (isRunningRef.current) return
     if (startInFlightRef.current) return startInFlightRef.current
+
+    const requestedBpm = Number.isFinite(options?.bpm) ? options?.bpm : undefined
+    holdSettingsRef.current = requestedBpm !== undefined
 
     const token = ++startTokenRef.current
     const run = (async () => {
@@ -1447,9 +1462,14 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         seedSongRamp(seedPhysics)
       }
 
+      // A re-wake can already be in Flow, where no transition fires to set this.
+      if (holdSettingsRef.current && stateMachRef.current?.getCurrentState().current === OState.Flow) {
+        stateMachRef.current.setStateFloor(OState.Flow)
+      }
+
       await waitForStartupParts()
 
-      await orchestr.start()
+      await orchestr.start(requestedBpm)
       if (startTokenRef.current !== token) {
         orchestr.stop()
         input.stop()
@@ -1539,6 +1559,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     resetWow()
     // Clear state floor so the machine fully resets on the next start()
     stateMachRef.current?.setStateFloor(null)
+    holdSettingsRef.current = false
     setIsRunning(false)
     isRunningRef.current = false
     orgLog('provider:stopped', { inputSource, bpm })
@@ -1678,6 +1699,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       // 1. Lock physics mode to the preset's genre — prevents ModeClassifier drift
       physicsEngine.lockMode(preset.mode)
+      orchestr.setStylePinned(false)
 
       // 2. Start the input source (mic, auto, etc.)
       await input.start()
@@ -1887,6 +1909,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       await Tone.start()
       if (swapPresetTokenRef.current !== swapToken) return
       physics.lockMode(preset.mode)
+      orchestr.setStylePinned(false)
       orchestr.setBpm(preset.bpm)
       useStudioStore.getState().setBpm(preset.bpm)
 
@@ -3222,7 +3245,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     snap.onScaleChange((detection) => {
       // Push detected scale straight to the melody generator
       const orch = orchestrRef.current
-      if (orch && isRunningRef.current) {
+      if (orch && isRunningRef.current && !holdSettingsRef.current) {
         orch.setDetectedScale(detection.rootPitchClass, detection.intervals)
       }
 
@@ -3469,8 +3492,50 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
   }, [isSharingSession, lastSavedSession])
 
-  const handleSetInputSource = useCallback((type: InputSourceType, file?: File) => {
-    if (startInFlightRef.current) return
+  const handleSetInputSource = useCallback(async (type: InputSourceType, file?: File): Promise<boolean> => {
+    if (startInFlightRef.current || inputSwapInFlightRef.current) return false
+
+    // Band already playing: open the new source first, then swap it in under
+    // the beat. A blocked mic must not cost the performer their beat. (An audio
+    // file is a new performance, so it still restarts below.)
+    if (isRunningRef.current && type !== 'audioFile') {
+      if (inputRef.current && isInputSourceType(inputRef.current, type)) return true
+      inputSwapInFlightRef.current = true
+      const next = createInputSource(type, null, autoEnergy)
+      const token = startTokenRef.current
+      try {
+        await next.start()
+      } catch (err) {
+        next.stop()
+        const why = err instanceof Error ? err.message : String(err)
+        setError(type === 'mic' ? `Could not open the mic: ${why}` : `Could not switch input: ${why}`)
+        return false
+      } finally {
+        inputSwapInFlightRef.current = false
+      }
+      // Slept (or restarted) while the permission prompt was up.
+      if (!isRunningRef.current || startTokenRef.current !== token) {
+        next.stop()
+        return false
+      }
+      inputRef.current?.stop()
+      inputRef.current = next
+      hotSwapRef.current = true
+      setInputSourceType(type)
+      if (type === 'mic') {
+        // Quiet between bars is not the end of the song.
+        const machine = stateMachRef.current
+        if (machine?.getCurrentState().current === OState.Flow) machine.setStateFloor(OState.Flow)
+        selfListenRef.current?.start()
+        if (transcriptionEnabled) transcriberRef.current?.start()
+      } else {
+        selfListenRef.current?.stop()
+        transcriberRef.current?.stop()
+        orchestrRef.current?.clearPerformerState()
+      }
+      orgLog('provider:input-hot-swap', { type })
+      return true
+    }
 
     // Stop current session before switching
     inputRef.current?.stop()
@@ -3488,7 +3553,19 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     inputRef.current = createInputSource(type, audioFileRef.current, autoEnergy)
 
     setInputSourceType(type)
-  }, [autoEnergy])
+    return true
+  }, [autoEnergy, transcriptionEnabled])
+
+  const setListening = useCallback(async (on: boolean): Promise<boolean> => {
+    const ok = await handleSetInputSource(on ? 'mic' : 'autoGenerate')
+    if (!ok) return false
+    setMicMonitoringEnabled(on)
+    setReactToVoiceEnabledState(on)
+    reactToVoiceEnabledRef.current = on
+    reactiveRef.current?.setEnabled(on)
+    orchestrRef.current?.setVoiceReactive(on)
+    return true
+  }, [handleSetInputSource])
 
   // ── Context value ─────────────────────────────────────────────────
 
@@ -3675,6 +3752,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
     inputSource,
     setInputSource: handleSetInputSource,
+    setListening,
     autoEnergy,
     setAutoEnergy,
     micMonitoringEnabled,
@@ -3768,7 +3846,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     },
     setDrumsVolume: (v: number) => {
       setDrumsVolumeState(v)
-      const db = v <= 0 ? -60 : 20 * Math.log10(v)
+      const db = v <= 0 ? -60 : DRUM_BASE_DB + 20 * Math.log10(v)
       mixRef.current?.setChannelGainDb('drum', db)
       orchestrRef.current?.setDrumEnabled(v > 0)
     },
@@ -3822,7 +3900,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
           setError('React to Voice needs Mic input. Stop playback, switch to Mic, then start again.')
           return
         }
-        handleSetInputSource('mic')
+        void handleSetInputSource('mic')
         setMicMonitoringEnabled(true)
       } else if (enabled) {
         setMicMonitoringEnabled(true)
@@ -3960,7 +4038,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     dropDetectorEnabled, lastDropIntensity,
     vibeMatchEnabled, currentVibe,
     lastReport, generateReport,
-    inputSource, inputSourceRevision, handleSetInputSource, autoEnergy, micMonitoringEnabled,
+    inputSource, inputSourceRevision, handleSetInputSource, setListening, autoEnergy, micMonitoringEnabled,
     transcription, transcriptionEnabled,
     isRecording, startRecording, stopRecording,
     lastSavedSession, savedSessions, downloadSession,

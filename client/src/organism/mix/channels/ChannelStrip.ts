@@ -19,9 +19,9 @@ export class ChannelStrip {
 
   private  sidechain:  SidechainDucker | null = null
 
-  // Solo/isolation state — used by the fire-beats capture bench to record one
-  // role at a time, and by future "Solo Spotlight" UI to reflect the live state.
-  private  _muted:     boolean = false
+  // Solo/isolation state + user mute state — strip is audible iff !userMuted && !soloMuted.
+  private  _soloMuted: boolean = false
+  private  _userMuted: boolean = false
 
   // Bass parallel saturation crossover
   private  bassLowpass?:    Tone.Filter
@@ -187,19 +187,41 @@ export class ChannelStrip {
     return node.gain.value
   }
 
-  /** Whether this strip is currently silenced by a solo elsewhere. */
+  /** Whether this strip is currently silenced by either user mute or a solo elsewhere. */
   get muted(): boolean {
-    return this._muted
+    return this._userMuted || this._soloMuted
+  }
+
+  get userMuted(): boolean {
+    return this._userMuted
+  }
+
+  get soloMuted(): boolean {
+    return this._soloMuted
+  }
+
+  private syncOutputMute(): void {
+    const silent = this._userMuted || this._soloMuted
+    this.output.gain.rampTo(silent ? 0 : 1, 0.05)
+  }
+
+  /**
+   * Silence or restore this strip's output for user Mute without touching the
+   * tuned fader gain or disabling the generator ("quiet never means off").
+   */
+  setUserMuted(muted: boolean): void {
+    this._userMuted = Boolean(muted)
+    this.syncOutputMute()
   }
 
   /**
    * Silence or restore this strip's output without touching the tuned fader
    * gain. Uses the dedicated output node so restore is bit-exact (always 1),
-   * and a short ramp avoids a click. Independent of setGainDb().
+   * and a short ramp avoids a click. Independent of setGainDb() and userMute.
    */
   setSoloMuted(muted: boolean): void {
-    this._muted = muted
-    this.output.gain.rampTo(muted ? 0 : 1, 0.05)
+    this._soloMuted = Boolean(muted)
+    this.syncOutputMute()
   }
 
   setPan(pan: number): void {

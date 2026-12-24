@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+import { getTypeBeat } from '../../../../organism/generators/rap/typeBeats'
+import React from 'react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { OState } from '../../../../organism/state/types'
+
+let mockOrganism: any = null
+let mockPhysics: any = {
+  physicsState: null,
+  organismState: { current: OState.Dormant },
+  meterReading: null,
+}
+
+vi.mock('tone', () => ({
+  now: () => 0,
+}))
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({
+    subscription: { isAuthenticated: true, userId: 'test-user' },
+    isAuthenticated: true,
+    isPro: false,
+    status: 'authenticated',
+    refresh: vi.fn(),
+  }),
+}))
+
+vi.mock('@/hooks/use-toast', () => ({
+  useToast: () => ({ toast: vi.fn() }),
+}))
+
+vi.mock('../../GlobalOrganismWrapper', () => ({
+  useOrganismSafe: () => mockOrganism,
+}))
+
+vi.mock('../../OrganismContext', () => ({
+  useOrganismPhysics: () => mockPhysics,
+}))
+
+import { LIVE_TOKENS } from '../liveTokens'
+import { OrganismLive } from '../OrganismLive'
+import { getLiveSettings, resetLiveSession } from '../liveSession'
+
+function createMockOrganism(overrides: Record<string, unknown> = {}) {
+  return {
+    isRunning: false,
+    isStarting: false,
+    isGuestLocked: false,
+    isRecording: false,
+    currentBpm: 142,
+    songModeEnabled: false,
+    setSongModeEnabled: vi.fn(),
+    inputSource: 'autoGenerate',
+    setInputSource: vi.fn().mockResolvedValue(true),
+    setListening: vi.fn().mockResolvedValue(true),
+    setReactToVoiceEnabled: vi.fn(),
+    start: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn(),
+    startRecording: vi.fn().mockResolvedValue(undefined),
+    stopRecording: vi.fn().mockResolvedValue(null),
+    downloadSession: vi.fn(),
+    downloadMidi: vi.fn(),
+    capture: vi.fn().mockResolvedValue(null),
+    shareSession: vi.fn().mockResolvedValue({ postUrl: '/p/123' }),
+    isSharingSession: false,
+    lastSharedPostUrl: null,
+    lastSavedSession: null,
+    reimagine: vi.fn(),
+    setHatDensity: vi.fn(),
+    setDrumsVolume: vi.fn(),
+    setBassVolume: vi.fn(),
+    setChordVolume: vi.fn(),
+    setMelodyVolume: vi.fn(),
+    setTextureVolume: vi.fn(),
+    textureEnabled: false,
+    setTextureEnabled: vi.fn(),
+    instrumentAssignments: { lead: null, bass: null, chord: null, texture: null },
+    setOrganismInstrument: vi.fn(),
+    orchestrator: {
+      setBpm: vi.fn(),
+      setKeyScale: vi.fn(),
+      swapSubGenre: vi.fn(),
+      setStylePinned: vi.fn(),
+      setReverbAmount: vi.fn(),
+      setDelayAmount: vi.fn(),
+      setMelodyEvolveLoops: vi.fn(),
+      setLiveSwing: vi.fn(),
+      getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
+      getCurrentSection: () => 'verse',
+      getCurrentChord: () => ({ rootOffset: 0, intervals: [0, 3, 7], label: 'Fm' }),
+    },
+    mixEngine: {
+      setChannelMuted: vi.fn(),
+      soloChannel: vi.fn(),
+      setMasterGainDb: vi.fn(),
+      setMasterDrive: vi.fn(),
+      setMasterFilter: vi.fn(),
+    },
+    physicsEngine: {
+      lockMode: vi.fn(),
+    },
+    ...overrides,
+  }
+}
+
+describe('OrganismLive surface (Task 4)', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  beforeEach(() => {
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
+    })) as any
+
+    resetLiveSession('test-user')
+    mockOrganism = createMockOrganism()
+    mockPhysics = {
+      physicsState: { bounce: 0.4, swing: 0.1, pocket: 0.5, presence: 0.6, density: 0.5, voiceActive: false },
+      organismState: { current: OState.Dormant },
+      meterReading: null,
+    }
+  })
+
+  it('shows Wake when dormant and calls start() on click; turns on Song Mode automatically', () => {
+    render(<OrganismLive />)
+    expect(mockOrganism.setSongModeEnabled).toHaveBeenCalledWith(true)
+
+    const wakeBtn = screen.getByRole('button', { name: 'Wake' })
+    fireEvent.click(wakeBtn)
+    expect(mockOrganism.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('Wake plays the style, key and tempo on screen, not random ones', () => {
+    render(<OrganismLive />)
+    fireEvent.change(screen.getByDisplayValue('Metro Boomin type beat'), { target: { value: 'mobb-deep' } })
+    mockOrganism.orchestrator.swapSubGenre.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
+
+    const { bpm } = getLiveSettings()
+    expect(mockOrganism.orchestrator.setStylePinned).toHaveBeenCalledWith(true)
+    expect(mockOrganism.orchestrator.swapSubGenre).toHaveBeenCalledWith('boom-bap', bpm, getTypeBeat('mobb-deep')!.style)
+    expect(mockOrganism.orchestrator.setKeyScale).toHaveBeenCalled()
+    expect(mockOrganism.start).toHaveBeenCalledWith({ bpm })
+  })
+
+  it('keeps mutes when you leave MAKE and come back', () => {
+    const first = render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mute Drums' }))
+    first.unmount()
+    render(<OrganismLive />)
+    expect(screen.getByRole('button', { name: 'Mute Drums' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows Sleep with ink fill when running and calls stop() on click', () => {
+    mockOrganism = createMockOrganism({ isRunning: true })
+    mockPhysics.organismState = { current: OState.Flow }
+
+    render(<OrganismLive />)
+    const sleepBtn = screen.getByRole('button', { name: 'Sleep' })
+    const swatch = document.createElement('div')
+    swatch.style.background = LIVE_TOKENS.ink
+    expect(sleepBtn.style.background).toBe(swatch.style.background)
+    fireEvent.click(sleepBtn)
+    expect(mockOrganism.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('clicking Solo once solos that role exclusively, and clicking Solo twice clears it', () => {
+    render(<OrganismLive />)
+    const soloBass = screen.getByRole('button', { name: 'Solo Bass' })
+
+    fireEvent.click(soloBass)
+    expect(mockOrganism.mixEngine.soloChannel).toHaveBeenLastCalledWith('bass')
+
+    fireEvent.click(soloBass)
+    expect(mockOrganism.mixEngine.soloChannel).toHaveBeenLastCalledWith(null)
+  })
+
+  it('Mute silences via MixEngine.setChannelMuted and NEVER calls set*Volume(0)', () => {
+    render(<OrganismLive />)
+    const muteDrums = screen.getByRole('button', { name: 'Mute Drums' })
+    fireEvent.click(muteDrums)
+
+    expect(mockOrganism.mixEngine.setChannelMuted).toHaveBeenCalledWith('drum', true)
+    expect(mockOrganism.setDrumsVolume).not.toHaveBeenCalledWith(0)
+
+    // Dragging the Drums slider to 0 also never passes 0 to setDrumsVolume
+    const drumsRange = screen.getByLabelText('Drums level')
+    fireEvent.change(drumsRange, { target: { value: '0' } })
+    expect(mockOrganism.setDrumsVolume).toHaveBeenCalled()
+    for (const call of mockOrganism.setDrumsVolume.mock.calls) {
+      expect(call[0]).toBeGreaterThan(0)
+    }
+  })
+
+  it('Audience view hides the mixer/controls and displays the three giant audience cells', () => {
+    render(<OrganismLive />)
+    expect(screen.getByText('MIXER · INSTRUMENT LAYERS')).toBeTruthy()
+    expect(screen.queryByTestId('organism-live-audience-band')).toBeNull()
+
+    const audBtn = screen.getByRole('button', { name: 'Audience view' })
+    fireEvent.click(audBtn)
+
+    expect(screen.queryByText('MIXER · INSTRUMENT LAYERS')).toBeNull()
+    expect(screen.getByTestId('organism-live-audience-band')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Performer view' })).toBeTruthy()
+  })
+
+  it('Listen toggles between the mic and the real autoGenerate source', () => {
+    const { unmount } = render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'Listen' }))
+    expect(mockOrganism.setListening).toHaveBeenLastCalledWith(true)
+    unmount()
+
+    mockOrganism = createMockOrganism({ inputSource: 'mic' })
+    render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'Listening' }))
+    expect(mockOrganism.setListening).toHaveBeenLastCalledWith(false)
+  })
+
+  it('Review Focus 2: guest-locked disables Wake and controls', () => {
+    mockOrganism = createMockOrganism({ isGuestLocked: true })
+    render(<OrganismLive />)
+
+    const wakeBtn = screen.getByRole('button', { name: 'Wake' }) as HTMLButtonElement
+    expect(wakeBtn.disabled).toBe(true)
+    fireEvent.click(wakeBtn)
+    expect(mockOrganism.start).not.toHaveBeenCalled()
+  })
+})

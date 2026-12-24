@@ -2,21 +2,45 @@ import * as Tone from 'tone'
 import type { OrganismKitSample } from './OrganismKitCache'
 import { detectFundamentalHz, hzToMidi } from './pitchDetect'
 import { midiToNote } from '../generators/freeplay/utils'
+import { CYMATICS_808_FALLBACK } from './OrganismKitCache'
 export { findBass808Sample } from './OrganismKitCache'
 
 export type Real808BassSample = OrganismKitSample
 export type Real808BassLoadState = 'idle' | 'loading' | 'loaded' | 'error'
 
+/** What a note does with its pitch besides sounding. */
+export interface Real808Gesture {
+  /** Slide the note that is already ringing to this pitch: no new attack. */
+  legato?: boolean
+  /** How long a slide takes, seconds. */
+  glideSec?: number
+  /** Bend the held note, `atSec` after it starts, by `semitones`. */
+  bend?: { atSec: number; semitones: number }
+  /** Re-attacked notes slide in from the last pitch over this many seconds.
+   *  Absent = whatever setPortamento() was given. */
+  portamentoSec?: number
+}
+
+interface RingingNote { source: Tone.ToneBufferSource; midi: number; startsAt: number; endsAt: number }
+
+/** Fade when a new hit cuts the ringing one: short enough to be a cut, long
+ *  enough not to click. */
+const CHOKE_SEC = 0.02
+const RELEASE_SEC = 0.9
+
 /**
- * Real 808 bass sampler — plays a recorded long 808 sample chromatically.
- *
- * Unlike the synthesised fatsine MonoSynth, this uses a real WAV tail. The
- * sample is pitched across the keyboard like a producer uses a single 808
- * sample: lower notes stretch and rumble, higher notes tighten and knock.
- * A long amplitude envelope lets the sub ring for the whole bar.
+ * Real 808 bass: one recorded 808, one note at a time, pitched by playback rate
+ * like a producer plays a single 808 sample across the keys. Holding on to the
+ * ringing source is what makes slides possible: a slide is a ramp of that rate.
+ * (Tone.Sampler hides its sources, so it could neither slide nor cut a note.)
  */
 export class Real808BassSampler {
-  private sampler: Tone.Sampler | null = null
+  private buffer: Tone.ToneAudioBuffer | null = null
+  private level: Tone.Volume | null = null
+  private rootMidi = 24
+  private ringing: RingingNote | null = null
+  private readonly sources = new Set<Tone.ToneBufferSource>()
+  private portamentoSec = 0
   // Any audio node (Gain or Compressor) — the 808 routes through the bass
   // compressor so its recorded transients are controlled like the synth 808.
   private output: Tone.ToneAudioNode
@@ -46,14 +70,15 @@ export class Real808BassSampler {
 
     // The metadata rootNote is a guess ('C1' fallback) — and a wrong root makes
     // every melodic 808 line consistently sharp/flat against the chords. Load
-    // the buffer first, MEASURE the sample's true fundamental, and key the
-    // sampler on the detected root instead. Metadata is kept as the fallback
+    // the buffer first, MEASURE the sample's true fundamental, and pitch from
+    // the detected root instead. Metadata is kept as the fallback
     // when the detector finds no confident pitch.
     this.loadPromise = new Promise((resolve) => {
       const buffer = new Tone.ToneAudioBuffer(
         sample.url,
         () => {
-          let rootNote = sample.rootNote || this.rootNote
+          const rootNote = sample.rootNote || this.rootNote
+          this.rootMidi = Tone.Frequency(rootNote).toMidi()
           try {
             const audio = buffer.get()
             if (audio) {
@@ -65,32 +90,25 @@ export class Real808BassSampler {
                     metadataRoot: sample.rootNote ?? null, detectedRoot: detected, f0: Math.round(f0 * 10) / 10,
                   })
                 }
-                rootNote = detected
+                // Unrounded: an 808 recorded between two keys is pulled into tune.
+                this.rootMidi = hzToMidi(f0)
               }
             }
           } catch { /* detection is an enhancement — metadata root still works */ }
 
-          this.sampler = new Tone.Sampler({
-            urls: { [rootNote]: buffer },
-            attack: 0.001,
-            // 2.5s was longer than a BAR at trap tempo (1.67s at 144), on a
-            // POLYPHONIC sampler — so every note kept ringing under the next two,
-            // at different pitches. That is a second bass line, and the user heard
-            // it as "something else playing too". A real 808 is monophonic: the
-            // new note cuts the old one, and that cut is part of the sound.
-            // 0.9s leaves a real tail while releaseAll() below ends it on the next
-            // hit rather than letting three pitches stack.
-            release: 0.9,
-            volume: this.volume,
-          })
-          this.sampler.connect(this.output)
+          this.buffer = buffer
+          this.level = new Tone.Volume(this.volume)
+          this.level.connect(this.output)
           this.state = 'loaded'
           resolve()
         },
         (err) => {
           console.warn('[Real808BassSampler] failed to load 808 sample', { sampleUrl: sample.url, err })
           this.state = 'error'
-          resolve()
+          this.loadPromise = null
+          // A kit can list an 808 it cannot serve; the shipped one still can.
+          if (sample.url === CYMATICS_808_FALLBACK.url) resolve()
+          else void this.load(CYMATICS_808_FALLBACK).then(resolve)
         },
       )
     })
@@ -106,21 +124,61 @@ export class Real808BassSampler {
     return this.state === 'loaded'
   }
 
+  private rate(midi: number): number {
+    return Math.pow(2, (midi - this.rootMidi) / 12)
+  }
+
+  private slide(source: Tone.ToneBufferSource, from: number, to: number, at: number, sec: number): void {
+    source.playbackRate.setValueAtTime(this.rate(from), at)
+    source.playbackRate.exponentialRampToValueAtTime(this.rate(to), at + Math.max(0.01, sec))
+  }
+
   triggerAttackRelease(
     note: string | number,
     duration: Tone.Unit.Time,
     time: number,
     velocity: number,
+    gesture: Real808Gesture = {},
   ): boolean {
-    if (!this.sampler || this.state !== 'loaded') return false
+    if (!this.buffer || !this.level || this.state !== 'loaded') return false
     try {
-      const noteStr = typeof note === 'number' ? Tone.Frequency(note, 'midi').toNote() : note
-      // MONOPHONIC 808: end whatever is still ringing at exactly the moment the
-      // new note lands. Tone.Sampler is polyphonic and has no mono mode, so this
-      // is the cut. Without it the previous note's tail sounds UNDER the new one
-      // on a different pitch — audibly a second bass line, not a fatter one.
-      this.sampler.releaseAll(time)
-      this.sampler.triggerAttackRelease(noteStr, duration, time, Math.max(0, Math.min(1, velocity)))
+      const midi = typeof note === 'number' ? note : Tone.Frequency(note).toMidi()
+      const endsAt = time + Tone.Time(duration).toSeconds()
+      const held = this.ringing && this.ringing.startsAt < time ? this.ringing : null
+      const stillHeld = held !== null && held.endsAt >= time - 0.03
+      const glideSec = gesture.glideSec ?? 0.08
+
+      if (gesture.legato && held && stillHeld) {
+        this.slide(held.source, held.midi, midi, time, glideSec)
+        held.midi = midi
+        held.endsAt = Math.max(held.endsAt, endsAt)
+        held.source.stop(held.endsAt)
+        this.bend(held, time, gesture)
+        return true
+      }
+
+      // MONOPHONIC: the new hit cuts whatever is ringing. Two 808 pitches at
+      // once is a second bass line, and the cut is part of the sound.
+      if (held) {
+        held.source.fadeOut = CHOKE_SEC
+        held.source.stop(time)
+      }
+
+      const source = new Tone.ToneBufferSource({
+        url: this.buffer,
+        playbackRate: this.rate(midi),
+        curve: 'exponential',
+        fadeIn: 0.001,
+        fadeOut: RELEASE_SEC,
+        onended: () => { this.sources.delete(source) },
+      }).connect(this.level)
+      this.sources.add(source)
+      const slideIn = gesture.portamentoSec ?? this.portamentoSec
+      if (slideIn > 0 && held && stillHeld && held.midi !== midi) this.slide(source, held.midi, midi, time, slideIn)
+      source.start(time, 0, undefined, Math.max(0, Math.min(1, velocity)))
+      source.stop(endsAt)
+      this.ringing = { source, midi, startsAt: time, endsAt }
+      this.bend(this.ringing, time, gesture)
       return true
     } catch (err) {
       console.warn('[Real808BassSampler] trigger failed', { note, err })
@@ -128,17 +186,25 @@ export class Real808BassSampler {
     }
   }
 
-  // Tone.Sampler has no portamento; real 808 slides are handled by the pattern
-  // spacing and the synth 808 fallback. This method is kept for API parity.
-  setPortamento(_portamento: number): void {
-    // no-op
+  private bend(note: RingingNote, time: number, gesture: Real808Gesture): void {
+    if (!gesture.bend || gesture.bend.semitones === 0) return
+    const target = note.midi + gesture.bend.semitones
+    this.slide(note.source, note.midi, target, time + gesture.bend.atSec, gesture.glideSec ?? 0.08)
+    note.midi = target
+  }
+
+  /** Slide time for re-attacked notes that follow a note still being held. */
+  setPortamento(portamento: number): void {
+    this.portamentoSec = Math.max(0, portamento)
   }
 
   dispose(): void {
-    if (this.sampler) {
-      this.sampler.dispose()
-      this.sampler = null
-    }
+    for (const source of this.sources) { try { source.dispose() } catch { /* already ended */ } }
+    this.sources.clear()
+    this.ringing = null
+    this.level?.dispose()
+    this.level = null
+    this.buffer = null
     this.state = 'idle'
     this.loadPromise = null
   }

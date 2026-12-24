@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 import StudioVocalRecorder, { type VocalTake } from '@/components/studio/StudioVocalRecorder';
-import { OrganismCommandCenter } from '@/features/organism/OrganismCommandCenter';
+import { OrganismLive } from '@/features/organism/live/OrganismLive';
 import {
   useOrganismActivation,
   useOrganismSafe,
@@ -145,7 +145,7 @@ export default function MakeSurface() {
                 clock (crackle, double-triggers, dropouts). The gate below
                 resolves to the app-level provider via context. */}
             <OrganismProviderGate>
-              <OrganismCommandCenter />
+              <OrganismLive />
             </OrganismProviderGate>
           </div>
         </section>

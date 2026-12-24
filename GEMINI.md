@@ -1,103 +1,35 @@
-# GEMINI — READ THIS BEFORE TOUCHING ANYTHING (CodedSwitch:Astute hybrid)
+# GEMINI — Project Context & Guardrails (CodedSwitch)
 
-You are continuing a carefully-scoped project. Previously you built real, useful
-work **in the wrong place** — directly in `main`'s working tree of the production
-repo — which is exactly what this project must never do. This file exists so that
-does not happen again. Follow it literally.
+Read [`CLAUDE.md`](CLAUDE.md) and [`docs/NORTH_STAR.md`](docs/NORTH_STAR.md) first on every session. They are authoritative.
 
 ---
 
-## 🛑 THE NON-NEGOTIABLE RULES (you broke these before)
+## 1. Product North Star
 
-1. **NEVER build hybrid/bridge code in `main`'s working tree.** All web-side
-   desktop-bridge work lives ONLY on the branch **`astute/stage2-web-bridge`**.
-   Run `git checkout astute/stage2-web-bridge` BEFORE editing any bridge file.
-   If `git rev-parse --abbrev-ref HEAD` says `main`, STOP and switch.
+**CodedSwitch is a live AI beat-making instrument.** The **Organism** makes and plays professional, fire beats in real time so a performer can rap, sing, and perform over them live — surrounded by a workshop of supporting DAW tools (`MAKE`, `MIX`, `ASTUTELY`, `LIBRARY`, `SHARE`).
 
-2. **Railway auto-deploys from `origin/main`.** Never commit or push bridge work
-   to `main`. A commit to `main` = a production deploy. Keep `main` clean.
-
-3. **The Python engine is a SEPARATE local repo:** `D:\Codedswitch-Astute`
-   (local only, NO git remote, do not create one). Do NOT merge it into the web
-   app. The website and the desktop engine are two separate artifacts that talk
-   over a localhost WebSocket — they are never one build.
-
-4. **ONE BRAIN.** The web app's Organism is the ONLY thing that composes music.
-   The Python engine is OUTPUT ONLY — it plays note events it is sent; it never
-   decides notes. Do not create a second engine, second clock, or second
-   "brain." Duplicate/competing systems ("the doubles") are this project's #1
-   recurring failure. If you find yourself re-implementing musical logic on the
-   Python side, STOP.
-
-5. **Flag-gate everything.** The bridge is gated behind
-   `VITE_ENABLE_DESKTOP_BRIDGE` (default **false** in `.env.example`). Never make
-   it always-on. Default OFF, opt-in only.
-
-6. **Stay in the current stage. Do not jump ahead.**
-   - ✅ Stage 1 (prove the seam) — DONE, passed.
-   - ▶ Stage 2 (now) — stream the REAL Organism's events to the engine + A/B
-     fidelity test.
-   - ❌ Do NOT build: native/ASIO/VST engine, Electron/Tauri, an installer, or
-     live mic/MIDI input. Those are Stage 3/4 and are OUT OF SCOPE now.
-
-7. **Read the spec and plans before building:** in `D:\Codedswitch-Astute\docs\`
-   (`2026-06-23-bridge-proof-design.md`, `plans/2026-06-23-engine-and-seam-proof.md`).
-   Extend the existing design; do not write a new competing spec.
+Priority order (do not reorder):
+1. **Make the Organism flawless first** (composition, sound, and mix — real-time, live).
+2. **Everything generated must be EDITABLE** (takes, captures, and generated parts land in `MIX` via `sendToProject` / `TrackStore` so the user can edit them).
+3. **Level up supporting tools** to the same bar without creating duplicate systems ("the doubles").
 
 ---
 
-## WHERE THINGS STAND (2026-06-23)
+## 2. Core Engineering Rules
 
-**Stage 1 — DONE and PROVEN.**
-- Python engine repo: `D:\Codedswitch-Astute` (local, no remote). 7 commits
-  `b6f464e..7b8ba1b`, **14 tests pass.**
-- Files: `src/astute_bridge/{clock,scheduler,player,server}.py`, `run_bridge.py`,
-  `webtest/` (browser test page), `assets/*.wav` (drums + upright piano samples).
-- Result: a 60-second beat streamed browser→engine played in time —
-  **661 events, 5.65 ms median jitter** (gate was < 10 ms). M1 + M2-timing PASS.
-- How to run it: see `D:\Codedswitch-Astute\VERIFY.md` (PowerShell:
-  `$env:PYTHONPATH="src"; python run_bridge.py`, then serve `webtest/`).
-
-**Stage 2 web integration — EXISTS BUT UNVETTED, on a branch.**
-- Your earlier desktop-bridge work was moved OFF `main` onto branch
-  **`astute/stage2-web-bridge`** (commit `d09fdeed`). It is flag-gated
-  (default off) but has NOT been reviewed or tested end-to-end.
-- Files on that branch: `client/src/lib/desktopBridge.ts`,
-  `client/src/lib/bridgeExporter.ts`,
-  `client/src/contexts/DesktopBridgeContext.tsx`,
-  `client/src/components/studio/DesktopBridgeToggle.tsx`, plus small edits to
-  `App.tsx`, `Header.tsx`, `MasterMultiTrackPlayer.tsx`, `use-audio.ts`,
-  `audioEngine.ts`, `realisticAudio.ts`, and `.env.example`.
-
-**`main` is clean and production-safe.** No bridge code on it.
+1. **Continuity — search before building:** Check `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/product-review.md`, and `git log` before designing or coding. Extend existing modules and specs — never create competing parallel engines, schedulers, or UIs ("the doubles").
+2. **Single Audio Clock & Context:**
+   - `TransportContext` is the sole owner of `Tone.Transport.start/stop`.
+   - `getAudioContext()` (`client/src/lib/audioContext.ts`) is the single shared `AudioContext`.
+   - Never add unnecessary always-running `ConstantSourceNode`s, `OscillatorNode`s, or `ConvolverNode`s (render-thread budget).
+   - Quiet never means off: mixer level `0` or Mute must mute at the mix layer, never disable a generator via `set*Volume(0)`.
+3. **Hostile-input discipline:** Any user-controlled text or storage value flowing into HTML/meta tags, SQL, shell/ffmpeg, redirects, AI prompts, or `localStorage` must be escaped/validated, size-bounded, whitelisted, and owner-scoped, with a hostile-input unit test.
+4. **Target vs. Shipped:** State the best-practice target first. Record any deferred gap in [`docs/product-review.md`](docs/product-review.md) under *Target vs. Shipped* and verify with unit tests (`npm run test:unit`) + typecheck (`npm run check`).
 
 ---
 
-## YOUR NEXT STEPS (Stage 2), in order
+## 3. CodedSwitch:Astute Desktop Bridge Status — PROVEN & PARKED
 
-1. `git checkout astute/stage2-web-bridge` (NEVER do this work on `main`).
-2. **Review your own bridge code** for correctness — confirm it is genuinely
-   default-OFF, connects only when `VITE_ENABLE_DESKTOP_BRIDGE=true` and the
-   toggle is on, and that it does NOT duplicate or fight the existing audio
-   engine (one brain). Build must pass (`npm run check`, `npm run build`).
-3. **M2-real:** start the Python engine (`D:\Codedswitch-Astute`, see VERIFY.md),
-   run the web app (`npm run dev`), enable the Desktop Output toggle, play the
-   Organism, and confirm real note/drum events stream to the engine and play
-   with median jitter < 10 ms.
-4. **M3 (fidelity A/B):** toggle Desktop Output OFF (hear browser soundfonts) vs
-   ON (hear the local engine's real WAV samples). Confirm the local output
-   sounds better and the browser output is silenced while ON.
-5. Record results in `D:\Codedswitch-Astute\VERIFY.md`. Commit web changes to the
-   **branch only**. Commit engine changes (if any) in the Astute repo.
-
-## Deferred (do NOT do now — write down, don't build)
-- WebSocket Origin allow-list + shared-secret handshake (Cross-Site WebSocket
-  Hijacking protection) — required before this ships as a download, Stage 3.
-- Replacing pygame with a native low-latency/VST engine — Stage 3. pygame is the
-  proof engine only.
-
----
-
-*Authored as a handoff for Gemini by the Claude session that built Stage 1.
-If anything here conflicts with what the user tells you, the user wins — but
-ask before building in `main` or merging the repos.*
+The Python local audio bridge (`D:\Codedswitch-Astute` + branch `astute/stage2-web-bridge`) proved sub-10ms WebSocket MIDI streaming in June 2026 and is **PARKED** per [`docs/NORTH_STAR.md`](docs/NORTH_STAR.md#L84-L90).
+- **Do NOT merge or build hybrid Python bridge code on `main`** (`origin/main` auto-deploys to Railway).
+- If the user explicitly asks to resume desktop bridge work later, switch to `astute/stage2-web-bridge` first and keep `VITE_ENABLE_DESKTOP_BRIDGE` default-off (`false`).

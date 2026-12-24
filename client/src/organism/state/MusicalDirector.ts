@@ -106,6 +106,7 @@ export class MusicalDirector {
   private lastArrangementBar = -1
   private lastSubGenre: HipHopSubGenre = 'boom-bap'
   private subGenreLockBars = 0  // don't change sub-genre too often
+  private subGenrePinned = false // the user chose it: never reclassify
   private isGrooveLocked = false // Story Mode: lock the rhythm once in Flow
   private arrangementEnabled = false
 
@@ -120,6 +121,11 @@ export class MusicalDirector {
   private mutationListeners: Array<() => void> = []
 
   // ── Public API ──────────────────────────────────────────────────
+
+  /** While pinned, only forceSubGenre() (an explicit choice) changes the style. */
+  setSubGenrePinned(pinned: boolean): void {
+    this.subGenrePinned = pinned
+  }
 
   /** Set Story Mode (Groove Lock) status */
   setGrooveLocked(locked: boolean): void {
@@ -178,7 +184,7 @@ export class MusicalDirector {
     // producing erratic mode→sub-genre switches that fight the user's
     // preset selection. Without a live mic, the sub-genre stays put.
     const isFlow = organism.current === OState.Flow
-    const shouldSkipGenreShift = this.isGrooveLocked || isFlow || !physics.voiceActive
+    const shouldSkipGenreShift = this.subGenrePinned || this.isGrooveLocked || isFlow || !physics.voiceActive
 
     if (this.subGenreLockBars <= 0 && !shouldSkipGenreShift) {
       const newSubGenre = classifySubGenre(physics.mode, this.state.energy, physics.density)
@@ -306,7 +312,9 @@ export class MusicalDirector {
       // Use energy=0 so we always pick candidates[0] — the calm anchor subGenre
       // (boom-bap for Smoke/Glow, trap for Heat) rather than a mid-list pick
       // that depends on the bootstrap physics energy value.
-      const subGenre = classifySubGenre(physics.mode, 0, 0)
+      const subGenre = this.subGenrePinned
+        ? this.state.subGenre
+        : classifySubGenre(physics.mode, 0, 0)
       this.state.subGenre = subGenre
       this.lastSubGenre = subGenre
       this.state.groove = { ...SUBGENRE_GROOVES[subGenre] }

@@ -11,6 +11,7 @@ import {
   type GenreTarget,
 } from '../instruments/sampleProfileCache'
 import { detectFundamentalHz, tuneShiftSemitones } from '../instruments/pitchDetect'
+import { warnSoundFailed } from '@/lib/soundWarnings'
 
 type SampleVoice = 'kick' | 'snare' | 'hatClosed' | 'hatOpen' | 'perc'
 
@@ -20,6 +21,9 @@ type SampleVoiceSlot = {
   player: Tone.Player
   url: string
 }
+
+/** How far down the ranked pool a beat may pick its sound. */
+const PICK_FROM_BEST = 3
 
 /**
  * Keep ghost notes audible without flattening accents. A literal linear gain
@@ -188,7 +192,7 @@ export function buildSampleKitDefinitionFromSamples(
   const preferred = PREFERRED_KIT_POOLS[kitId] ?? {}
   const urlsByRole = (
     role: OrganismKitSample['role'],
-    fallbackMatch?: RegExp,
+    fallbackMatch?: Pick<RegExp, 'test'>,
     voice: SampleVoice = role as SampleVoice,
   ) => {
     const urls: string[] = []
@@ -212,8 +216,15 @@ export function buildSampleKitDefinitionFromSamples(
 
   const kick = urlsByRole('kick', undefined, 'kick')
   const snare = urlsByRole('snare', undefined, 'snare')
-  let hatClosed = urlsByRole('hat', /\b(cl|closed|close|ch)\b/i, 'hatClosed')
-  let hatOpen = urlsByRole('hat', /\b(op|open|oh)\b/i, 'hatOpen')
+  // The sound checkpoint says which hats ring and which are tight; names decide
+  // only for a kit it has not judged. "Open Hat - Closed Party" is an open hat.
+  const isOpen = /\b(op|open|oh)\b/i
+  const judged = samples.some((sample) => sample.hat)
+  const hatPool = (kind: 'open' | 'closed') => samples.filter((sample) => sample.hat === kind).map((sample) => sample.url)
+    .slice(0, MAX_PRIVATE_POOL_SIZE[kind === 'open' ? 'hatOpen' : 'hatClosed'])
+  let hatClosed = judged ? hatPool('closed') : urlsByRole('hat', { test: (n) => !isOpen.test(n) && /\b(cl|closed|close|ch|hi[- ]?hat)\b/i.test(n) }, 'hatClosed')
+  // A kit with no ringing hat borrows one, or its accents would never open.
+  let hatOpen = judged ? [...hatPool('open'), ...CYMATICS_BANG_WITH_FALLBACKS.hatOpen] : urlsByRole('hat', isOpen, 'hatOpen')
 
   // Imported kits are not consistently named. A kit with generic `hat` roles
   // should still be playable rather than getting rejected by a filename regex.
@@ -244,6 +255,10 @@ export class SampledDrumKit {
   private readonly output: Tone.Gain
   private readonly slots = new Map<SampleVoice, SampleVoiceSlot[]>()
   private readonly slotCursor = new Map<SampleVoice, number>()
+  /** The one recording each voice plays for this beat. A kit that changes kick on
+   *  every hit has no steady pulse for the band to sit on (2026-12-23). */
+  private readonly chosen = new Map<SampleVoice, string>()
+  private castSalt = 0
   private readonly slotErrored = new Set<string>()  // "voice:slotIndex" → failed to load
   private currentMode: OrganismMode | null = null
   private privateKitDefinition: SampleKitDefinition | null = null
@@ -320,6 +335,7 @@ export class SampledDrumKit {
           fadeOut: 0.006,
           onerror: (error) => {
             this.slotErrored.add(slotKey)
+            warnSoundFailed(`${voice} drum`)
             if (this.warnedVoices.has(voice)) return
             this.warnedVoices.add(voice)
             console.warn('[Organism] sampled drum voice failed to load; using synth fallback', {
@@ -331,7 +347,8 @@ export class SampledDrumKit {
         })
         player.volume.value = VOICE_TRIM_DB[voice]
         player.connect(gain)
-        voiceSlots.push({ gain, player, url: filename })
+        const slot: SampleVoiceSlot = { gain, player, url: filename }
+        voiceSlots.push(slot)
       }
 
       this.slots.set(voice, voiceSlots)
@@ -347,13 +364,33 @@ export class SampledDrumKit {
     this.scheduleKickTuning()
   }
 
+  /** Pick fresh drums for a new beat; they then hold until the next one. */
+  castForNewBeat(salt: number): void {
+    this.castSalt = Math.abs(Math.floor(salt))
+    this.chosen.clear()
+  }
+
+  /** The recording this voice plays all beat, chosen from the best-ranked few. */
+  private chosenUrl(voice: SampleVoice, voiceSlots: SampleVoiceSlot[]): string | null {
+    const held = this.chosen.get(voice)
+    const usable = voiceSlots.filter((slot, i) => slot.player.loaded && !this.slotErrored.has(`${voice}:${i}`))
+    if (held && usable.some((slot) => slot.url === held)) return held
+    const primary = usable.filter((slot) => voice !== 'snare' || !/clap/i.test(slot.url))
+    const pool = [primary, usable].find((c) => c.length > 0)
+    if (!pool) return null
+    const urls = [...new Set(pool.map((slot) => slot.url))].slice(0, PICK_FROM_BEST)
+    const url = urls[this.castSalt % urls.length]
+    this.chosen.set(voice, url)
+    return url
+  }
+
   setGenreTarget(subGenre: string): void {
     this.genreTarget = getGenreTarget(subGenre)
     if (this.profiles.size && this.privateKitDefinition) this.rebuildVoicePools(this.privateKitDefinition)
   }
 
-  trigger(instrument: DrumInstrument, time: number, velocity: number, voiceVelocity = velocity): boolean {
-    const voice = this.resolveVoice(instrument, voiceVelocity)
+  trigger(instrument: DrumInstrument, time: number, velocity: number, voiceVelocity = velocity, open = voiceVelocity > 0.55): boolean {
+    const voice = this.resolveVoice(instrument, open)
     const voiceSlots = this.slots.get(voice)
     if (!voiceSlots || voiceSlots.length === 0) return false
 
@@ -361,6 +398,8 @@ export class SampledDrumKit {
     const shapedVelocity = velocityToGain(velocity)
     const isClap = (slot: SampleVoiceSlot) => /clap/i.test(slot.url)
     const snareHasBoth = voice === 'snare' && voiceSlots.some(isClap) && voiceSlots.some(slot => !isClap(slot))
+
+    const url = this.chosenUrl(voice, voiceSlots)
 
     // Scan around failed slots before allowing DrumGenerator's deliberately
     // conservative synth fallback. This keeps one bad asset from changing the
@@ -371,7 +410,7 @@ export class SampledDrumKit {
       if (this.slotErrored.has(slotKey)) continue
 
       const slot = voiceSlots[slotIndex]
-      if (snareHasBoth && isClap(slot)) continue
+      if (url ? slot.url !== url : snareHasBoth && isClap(slot)) continue
       this.slotCursor.set(voice, (slotIndex + 1) % voiceSlots.length)
 
       // Claim a streaming hit so the first loaded bar does not flip from synth
@@ -407,14 +446,14 @@ export class SampledDrumKit {
     this.disposeVoices()
   }
 
-  private resolveVoice(instrument: DrumInstrument, velocity: number): SampleVoice {
+  private resolveVoice(instrument: DrumInstrument, open: boolean): SampleVoice {
     switch (instrument) {
       case DrumInstrument.Kick:
         return 'kick'
       case DrumInstrument.Snare:
         return 'snare'
       case DrumInstrument.Hat:
-        return velocity > 0.55 ? 'hatOpen' : 'hatClosed'
+        return open ? 'hatOpen' : 'hatClosed'
       case DrumInstrument.Perc:
         return 'perc'
     }
@@ -429,6 +468,7 @@ export class SampledDrumKit {
     }
     this.slots.clear()
     this.slotCursor.clear()
+    this.chosen.clear()
   }
 
   /** Pitch analysis is deliberately outside the audio callback. */

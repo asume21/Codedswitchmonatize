@@ -23,9 +23,10 @@ import { createSoundfontSampler, createMultisampleSampler, type LoadableSampler 
 import { getRealInstrumentNotes } from '../instruments/realInstruments'
 import { getTechnique, DEFAULT_TECHNIQUE_ID, defaultTechniqueForMode } from '../techniques/library'
 import type { TechniqueContext } from '../techniques/types'
-import { getLivePartStart, livePartStartOffset, msUntilTransportTime, quantizeGridTime } from './CompositionClock'
+import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import { retirePart } from './partLifecycle'
+import { emitNote } from '../performance/performanceStream'
 import {
   conformChordToInstrument,
   midiToNote,
@@ -117,8 +118,6 @@ export class ChordGenerator extends GeneratorBase {
 
   // ── Freeplay (spec 2026-07-02) ── comp plans instead of a fixed technique.
   private freeplayEnabled = true
-  /** Monotonic per-hit counter — drives the guitar's down/up strum alternation. */
-  private figurationHit = 0
 
   // Kick onset slots from the current drum pattern (absolute 16ths), pushed by
   // the orchestrator after every drum rebuild — same channel the bass uses.
@@ -222,6 +221,11 @@ export class ChordGenerator extends GeneratorBase {
     if (instrumentId) this.multisampleActive = false
     this.applyVoice(this.currentMode)
     this.rebuildPart('setInstrument')
+  }
+
+  /** Re-cast the comping instrument (e.g. the style changed); keeps an explicit pick. */
+  refreshPerformer(): void {
+    this.applyVoice(this.currentMode)
   }
 
   setLeadPocketed(enabled: boolean): void {
@@ -433,6 +437,13 @@ export class ChordGenerator extends GeneratorBase {
     this.unsubscribeConductor = getConductor().onChordChange(() => {
       this.conductorChordDirty = true
     })
+  }
+
+  setReverbSendAmount(amount01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount01) ? amount01 : 0.3))
+    // 0.3 is the design default → unity over tuned default 0.24
+    const target = Math.min(0.85, 0.24 * (clamped / 0.3))
+    this.reverbSend.gain.rampTo(target, 0.05)
   }
 
   private buildDefaultSynth(): Tone.PolySynth {
@@ -673,12 +684,17 @@ export class ChordGenerator extends GeneratorBase {
     // coordinated voicing for the whole band.
     this.lastProgressionVersion = conductor.getProgressionVersion()
 
+    /** Length of the freeplay comp figure (see the plan call below for why). */
+    const compBars = this.role === 'lead' ? 2 : 4
+
     interface ChordPartEvent {
       time: string
       notes: string[]
       dur: string
       vel: number
       chordIdx: number
+      microShift?: number
+      hitIndex?: number
     }
 
     // VOICING ANATOMY (§14 part 2, 2026-08-05). The keys used to play ONLY
@@ -798,7 +814,7 @@ export class ChordGenerator extends GeneratorBase {
         //
         // Supporting comps keep the 4-bar plan: answering in the gaps is a
         // different job, and there the development is the point.
-        bars: this.role === 'lead' ? 2 : 4,
+        bars: compBars,
         swing: this.currentSwing,
         subGenre: score.subGenre,
         energy,
@@ -825,7 +841,7 @@ export class ChordGenerator extends GeneratorBase {
         const notes = ev.useNextVoicing
           ? conductor.nextVoicing().inner.map((m) => Tone.Frequency(m, 'midi').toNote())
           : compVoicingForHit(midiNotes, compHit++).map((m) => Tone.Frequency(m, 'midi').toNote())
-        events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0 })
+        events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0, microShift: ev.microShift })
       }
     } else {
       switch (this.currentBehavior) {
@@ -860,12 +876,15 @@ export class ChordGenerator extends GeneratorBase {
 
     // Freeplay comps a 4-bar phrase cycle; authored behaviors
     // keep their original 1-bar loop.
-    const loopBars = this.freeplayEnabled ? 4 : 1
+    // The loop is exactly as long as the plan. A lead comp writes 2 bars; looping
+    // it over 4 left bars 3-4 silent, so every second chord was never heard.
+    const loopBars = this.freeplayEnabled ? compBars : 1
 
     // TANK BUILD: cap at 20 chord events — more floods the scheduler
     const cappedEvents = events.length > 20 ? events.slice(0, 20) : events
-    const quantizedEvents = cappedEvents.map(event => ({
+    const quantizedEvents = cappedEvents.map((event, hitIndex) => ({
       ...event,
+      hitIndex,
       time: quantizeGridTime(event.time, loopBars),
     }))
     this.emitNoteEvents(
@@ -887,12 +906,7 @@ export class ChordGenerator extends GeneratorBase {
     if (oldPart) {
       if (transport.state === 'started' && this.hasStartedPlayback && startAt !== 0) {
         logPart('chord', 'rebuild:seamless', { why: this.lastRebuildReason, startAt: String(startAt) })
-        oldPart.stop(startAt)
-        // startAt is a ticks TransportTime (see CompositionClock.getLivePartStart).
-        // Dispose only AFTER the boundary, generously padded — disposing early
-        // destroys the incoming part's handoff window; disposing late is free.
-        const msUntilStart = msUntilTransportTime(startAt)
-        window.setTimeout(() => oldPart.dispose(), Math.max(50, msUntilStart + 250))
+        this.handOverPart(oldPart, startAt)
       } else {
         logPart('chord', 'rebuild:hard-cut', {
           why: this.lastRebuildReason, transport: transport.state, started: this.hasStartedPlayback, startAt: String(startAt),
@@ -906,7 +920,7 @@ export class ChordGenerator extends GeneratorBase {
     }
     this.part = null
 
-    this.part = new Tone.Part((time, event: ChordPartEvent) => {
+    this.part = this.createLivePart((time, event: ChordPartEvent) => {
       // Phase 4: chord-change events come from the Conductor (driven by the
       // Orchestrator's bar tick). The audio callback no longer writes to any
       // shared state — it only renders sound.
@@ -916,13 +930,16 @@ export class ChordGenerator extends GeneratorBase {
       const timeBeat = parseFloat(timeParts[1] ?? '0')
       const timeSub  = parseFloat(timeParts[2] ?? '0')
       const sixteenthPos = Math.floor(timeBeat * 4 + timeSub) % 16
-      const pocketOffset = applyGroovePocket(0, sixteenthPos, this.groovePocket)
-        + (this.human.timeMs[sixteenthPos] ?? 0) / 1000
+      const pocketOffset = event.microShift !== undefined
+        ? event.microShift
+        : applyGroovePocket(0, sixteenthPos, this.groovePocket) + (this.human.timeMs[sixteenthPos] ?? 0) / 1000
 
       // Touch: the seeded per-slot scale gives the hand its own dynamics, on top
       // of the small live jitter so repeated passes are not photocopies.
+      // Seeded by the hit's place in the loop: a player's feel, the same each time round.
+      const touch = mulberry32(hashString(`touch:${timeStr}`) + getSessionSalt())
       const vel = Math.min(1, Math.max(0.1,
-        event.vel * (this.human.velScale[sixteenthPos] ?? 1) + (Math.random() - 0.5) * 0.05))
+        event.vel * (this.human.velScale[sixteenthPos] ?? 1) + (touch() - 0.5) * 0.05))
 
       // Use sampler only if fully loaded; otherwise use fallback PolySynth
       const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
@@ -977,8 +994,8 @@ export class ChordGenerator extends GeneratorBase {
         // and occasionally rolls, strings bloom together, brass stabs.
         const figured = voiceChordHit(playableNotes, {
           family: this.currentPerformer?.family,
-          hitIndex: this.figurationHit++,
-          rng: Math.random,
+          hitIndex: event.hitIndex ?? 0,
+          rng: touch,
           midiOf: (n) => { try { return Tone.Frequency(n).toMidi() } catch { return 0 } },
         })
 
@@ -995,10 +1012,13 @@ export class ChordGenerator extends GeneratorBase {
             midi === leftHandRoot ? 1.0  :   // anchor — present, not loud
                                     0.82     // inner voices get out of the way
           const noteVel = Math.min(1.0, Math.max(0.1, vel * f.velocityScale * role))
+          const schedT = Math.max(0, time + f.timeOffset + pocketOffset)
+          const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.5 } })()
+          if (midi > 0) emitNote({ role: 'chord', time: schedT, dur: durSec, midi: Math.round(midi), vel: noteVel })
           voice.triggerAttackRelease(
             f.note,
             event.dur,
-            Math.max(0, time + f.timeOffset + pocketOffset),
+            schedT,
             noteVel,
           )
         }
@@ -1149,6 +1169,7 @@ export class ChordGenerator extends GeneratorBase {
   /** Public so the orchestrator can hard-cut the part on a live preset swap
    *  (see GeneratorOrchestrator.cutActivePartsForSwap). Otherwise internal. */
   stopPart(): void {
+    this.silenceRetiringParts()
     if (this.part) {
       logPart('chord', 'stopPart', { behavior: String(this.currentBehavior) })
       this.part = retirePart(this.part)

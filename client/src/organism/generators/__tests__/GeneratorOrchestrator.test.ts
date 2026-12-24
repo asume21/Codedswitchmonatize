@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { OrganismMode } from '../../physics/types'
 import type { PhysicsState } from '../../physics/types'
 import { OState } from '../../state/types'
@@ -13,6 +13,7 @@ vi.mock('tone', () => createToneMock())
 
 import { GeneratorOrchestrator } from '../GeneratorOrchestrator'
 import { useStudioStore } from '../../../stores/useStudioStore'
+import { getConductor } from '../../conductor/Conductor'
 
 // ── Mock PhysicsEngine & StateMachine ───────────────────────────────
 
@@ -279,6 +280,50 @@ describe('GeneratorOrchestrator', () => {
       .map(([role]) => role)
 
     expect(audible).toHaveLength(1)
+  })
+
+  describe('a style the performer picked', () => {
+    const directive = (section: string) => ({
+      section, subGenre: 'trap', groove: 'trap', energy: 0.7, reasoning: 'test',
+      drums: { arrangement: 0.8, hat: 1, kick: 1 },
+      bass: { volume: 1 },
+      melody: { volume: 1, behavior: 'lead', chordTechnique: 'pad' },
+    }) as unknown as import('../../AIDirector').AIBeatDirective
+
+    const playIntroWithAiSayingTrap = async (pinned: boolean) => {
+      const tone = await import('tone')
+      tone.getTransport().position = '0:0:0'
+      orchestrator.setArrangementEnabled(true)   // the AI director only acts in Song Mode
+      orchestrator.setStylePinned(pinned)
+      orchestrator.swapSubGenre('boom-bap')
+      for (const s of ['intro', 'verse', 'build', 'drop', 'breakdown', 'drop2']) {
+        orchestrator.setNextSectionDirective(directive(s))
+      }
+      ;(orchestrator as any).running = true
+      ;(orchestrator as any).applyArrangement()
+      return getConductor().getScoreFrame().subGenre
+    }
+
+    afterEach(() => orchestrator.setStylePinned(false))
+
+    it('outranks the AI director for the whole band', async () => {
+      expect(await playIntroWithAiSayingTrap(true)).toBe('boom-bap')
+    })
+
+    it('leaves the AI in charge when nothing was picked', async () => {
+      expect(await playIntroWithAiSayingTrap(false)).toBe('trap')
+    })
+
+    it('hands off on the bar line instead of cutting to silence', () => {
+      const cut = vi.spyOn((orchestrator as any).drum, 'stopPart')
+      ;(orchestrator as any).running = true
+      orchestrator.setStylePinned(true)
+      orchestrator.swapSubGenre('drill')
+      expect(cut).not.toHaveBeenCalled()
+      orchestrator.setStylePinned(false)
+      orchestrator.swapSubGenre('trap')
+      expect(cut).toHaveBeenCalled()
+    })
   })
 
   it('disabling progressive intro restores texture with the rest of the band (jam mode)', () => {

@@ -20,11 +20,16 @@
  *   2. Echo cancellation was off on a path that ends at the speakers — disabling
  *      the one browser feature whose whole job is preventing that loop.
  *
- * So: prefer the stream the analyser already has (it is a single device open, and
- * it already has echo cancellation on). Only open our own as a fallback, and when
- * we do, turn echo cancellation ON — the rest of the codebase disables it for
- * ANALYSIS and RECORDING, where it can eat sustained notes, but this path is
- * neither. It goes to the speakers.
+ * So: prefer the stream the analyser already has (it is a single device open).
+ * Only open our own as a fallback, and when we do, turn echo cancellation ON —
+ * the rest of the codebase disables it for ANALYSIS and RECORDING, where it can
+ * eat sustained notes, but this path is neither. It goes to the speakers.
+ *
+ * CAVEAT (2026-10-10): the analyser's stream is now RAW — its voice-call
+ * processing was moving the interface gain and distorting the mix (see
+ * AudioAnalysisEngine.micProcessing.test.ts). So a borrowed stream has NO echo
+ * cancellation: monitor on headphones. On open speakers it can feed back.
+ * Tracked in docs/product-review.md "Target vs. Shipped".
  */
 
 import { getAudioContext } from './audioContext'

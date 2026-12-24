@@ -421,7 +421,7 @@ export class ExpressiveEngine {
 
   setExpression(value: number): void {
     this.expressionValue = Math.max(0, Math.min(1, value));
-    const now = Tone.now();
+    const now = Tone.immediate();
     this.expressionGain.gain.rampTo(this.expressionValue, 0.02, now);
   }
 
@@ -483,7 +483,7 @@ export class ExpressiveEngine {
 
     if (voice.synth) {
       try {
-        voice.synth.triggerRelease(Tone.now());
+        voice.synth.triggerRelease(Tone.immediate());
       } catch {
         // Voice may have already been released
       }
@@ -498,7 +498,7 @@ export class ExpressiveEngine {
 
     if (voice.polySynth) {
       try {
-        voice.polySynth.triggerRelease(voice.frequency, Tone.now());
+        voice.polySynth.triggerRelease(voice.frequency, Tone.immediate());
       } catch { /* ignore */ }
       setTimeout(() => {
         try {
@@ -510,7 +510,7 @@ export class ExpressiveEngine {
 
     if (voice.sampler) {
       try {
-        voice.sampler.triggerRelease(voice.frequency, Tone.now());
+        voice.sampler.triggerRelease(voice.frequency, Tone.immediate());
       } catch { /* ignore */ }
       // No per-note gainNode to dispose — sampler uses a static connection
     }
@@ -564,7 +564,7 @@ export class ExpressiveEngine {
         });
         synth.connect(gainNode);
         gainNode.connect(this.filter);
-        synth.triggerAttack(note, Tone.now(), velocity);
+        synth.triggerAttack(note, Tone.immediate(), velocity);
         break;
       }
 
@@ -589,7 +589,7 @@ export class ExpressiveEngine {
         });
         fm.connect(gainNode);
         gainNode.connect(this.filter);
-        fm.triggerAttack(note, Tone.now(), velocity);
+        fm.triggerAttack(note, Tone.immediate(), velocity);
         synth = fm;
         break;
       }
@@ -623,8 +623,8 @@ export class ExpressiveEngine {
         mergeGain.connect(gainNode);
         gainNode.connect(this.filter);
 
-        osc1.triggerAttack(note, Tone.now(), velocity * 0.7);
-        osc2.triggerAttack(note, Tone.now(), velocity * 0.7);
+        osc1.triggerAttack(note, Tone.immediate(), velocity * 0.7);
+        osc2.triggerAttack(note, Tone.immediate(), velocity * 0.7);
 
         // Store the first oscillator as the primary synth for noteOff
         synth = osc1;
@@ -634,7 +634,7 @@ export class ExpressiveEngine {
           noteKey: note,
           synth: osc1,
           gainNode,
-          startTime: Tone.now(),
+          startTime: Tone.immediate(),
           frequency: note,
         };
         this.activeVoices.set(note, voice);
@@ -642,7 +642,7 @@ export class ExpressiveEngine {
         // Override noteOff to handle both oscillators
         const originalNoteOff = this.noteOff.bind(this);
         const customCleanup = () => {
-          try { osc2.triggerRelease(Tone.now()); } catch { /* */ }
+          try { osc2.triggerRelease(Tone.immediate()); } catch { /* */ }
           setTimeout(() => {
             try { osc2.dispose(); mergeGain.dispose(); } catch { /* */ }
           }, (env.release + 0.5) * 1000);
@@ -666,7 +666,7 @@ export class ExpressiveEngine {
         });
         padSynth.connect(gainNode);
         gainNode.connect(this.filter);
-        padSynth.triggerAttack(note, Tone.now(), velocity);
+        padSynth.triggerAttack(note, Tone.immediate(), velocity);
         synth = padSynth;
         break;
       }
@@ -696,7 +696,7 @@ export class ExpressiveEngine {
         });
         leadSynth.connect(gainNode);
         gainNode.connect(this.filter);
-        leadSynth.triggerAttack(note, Tone.now(), velocity);
+        leadSynth.triggerAttack(note, Tone.immediate(), velocity);
         synth = leadSynth;
         break;
       }
@@ -714,7 +714,7 @@ export class ExpressiveEngine {
         });
         synth.connect(gainNode);
         gainNode.connect(this.filter);
-        synth.triggerAttack(note, Tone.now(), velocity);
+        synth.triggerAttack(note, Tone.immediate(), velocity);
         break;
       }
 
@@ -741,18 +741,18 @@ export class ExpressiveEngine {
         gainNode.connect(this.filter);
 
         // Play fundamental + 2nd partial (octave) + 3rd partial (octave+fifth)
-        fundamental.triggerAttack(note, Tone.now(), velocity);
+        fundamental.triggerAttack(note, Tone.immediate(), velocity);
         // Detune 2nd and 3rd to harmonic partials
         second.detune.value = 1200; // +1 octave
         third.detune.value = 1902;  // +1 octave + fifth
-        second.triggerAttack(note, Tone.now(), velocity * 0.6);
-        third.triggerAttack(note, Tone.now(), velocity * 0.4);
+        second.triggerAttack(note, Tone.immediate(), velocity * 0.6);
+        third.triggerAttack(note, Tone.immediate(), velocity * 0.4);
 
         synth = fundamental;
-        const voice: ActiveVoice = { noteKey: note, synth: fundamental, gainNode, startTime: Tone.now(), frequency: note };
+        const voice: ActiveVoice = { noteKey: note, synth: fundamental, gainNode, startTime: Tone.immediate(), frequency: note };
         this.activeVoices.set(note, voice);
         (voice as any)._extraCleanup = () => {
-          try { second.triggerRelease(Tone.now()); third.triggerRelease(Tone.now()); } catch { /* */ }
+          try { second.triggerRelease(Tone.immediate()); third.triggerRelease(Tone.immediate()); } catch { /* */ }
           setTimeout(() => { try { second.dispose(); third.dispose(); mergeGain.dispose(); } catch { /* */ } }, (env.release + 0.5) * 1000);
         };
         return;
@@ -771,7 +771,7 @@ export class ExpressiveEngine {
         });
         synth.connect(gainNode);
         gainNode.connect(this.filter);
-        synth.triggerAttack(note, Tone.now(), velocity);
+        synth.triggerAttack(note, Tone.immediate(), velocity);
         break;
       }
 
@@ -788,7 +788,7 @@ export class ExpressiveEngine {
           });
           s.detune.value = d;
           s.connect(mergeGain);
-          s.triggerAttack(note, Tone.now(), velocity * 0.7);
+          s.triggerAttack(note, Tone.immediate(), velocity * 0.7);
           voices.push(s);
         }
 
@@ -796,12 +796,12 @@ export class ExpressiveEngine {
         gainNode.connect(this.filter);
         synth = voices[2]; // center voice as primary
 
-        const voice: ActiveVoice = { noteKey: note, synth: voices[2], gainNode, startTime: Tone.now(), frequency: note };
+        const voice: ActiveVoice = { noteKey: note, synth: voices[2], gainNode, startTime: Tone.immediate(), frequency: note };
         this.activeVoices.set(note, voice);
         (voice as any)._extraCleanup = () => {
           for (const s of voices) {
             if (s !== voices[2]) {
-              try { s.triggerRelease(Tone.now()); } catch { /* */ }
+              try { s.triggerRelease(Tone.immediate()); } catch { /* */ }
               setTimeout(() => { try { s.dispose(); } catch { /* */ } }, (env.release + 0.5) * 1000);
             }
           }
@@ -832,7 +832,7 @@ export class ExpressiveEngine {
         });
         bellSynth.connect(gainNode);
         gainNode.connect(this.filter);
-        bellSynth.triggerAttack(note, Tone.now(), velocity);
+        bellSynth.triggerAttack(note, Tone.immediate(), velocity);
         synth = bellSynth;
         break;
       }
@@ -850,7 +850,7 @@ export class ExpressiveEngine {
         });
         synth.connect(gainNode);
         gainNode.connect(this.filter);
-        synth.triggerAttack(note, Tone.now(), velocity);
+        synth.triggerAttack(note, Tone.immediate(), velocity);
         break;
       }
     }
@@ -860,7 +860,7 @@ export class ExpressiveEngine {
       synth,
       polySynth,
       gainNode,
-      startTime: Tone.now(),
+      startTime: Tone.immediate(),
       frequency: note,
     };
     this.activeVoices.set(note, voice);
@@ -950,7 +950,7 @@ export class ExpressiveEngine {
     // Use a static gain node (created once) so we don't accumulate parallel connections
     // on every note. Velocity is passed directly to triggerAttack.
     try {
-      this.sampler.triggerAttack(note, Tone.now(), velocity);
+      this.sampler.triggerAttack(note, Tone.immediate(), velocity);
     } catch (err) {
       console.warn('🎻 Sampler triggerAttack failed:', err);
     }
@@ -959,7 +959,7 @@ export class ExpressiveEngine {
       noteKey: note,
       sampler: this.sampler,
       gainNode: this.filter as unknown as Tone.Gain, // placeholder — no per-note node needed
-      startTime: Tone.now(),
+      startTime: Tone.immediate(),
       frequency: note,
     };
     this.activeVoices.set(note, voice);

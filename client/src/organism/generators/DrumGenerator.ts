@@ -5,7 +5,7 @@ import { orgLog }             from '../../lib/perf/organismLog'
 import { GeneratorBase }      from './GeneratorBase'
 import { GeneratorName, DrumInstrument } from './types'
 import type { DrumHit }       from './types'
-import { getLivePartStart, livePartStartOffset, msUntilTransportTime, quantizeGridTime } from './CompositionClock'
+import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
 import { SampledDrumKit }       from './SampledDrumKit'
 import { logPart }              from './partLog'
 import type { PhysicsState }   from '../physics/types'
@@ -16,6 +16,8 @@ import { getConductor }        from '../conductor/Conductor'
 import { mulberry32, getSessionSalt, hashString } from './freeplay/utils'
 import { applyGroovePocket, GROOVE_SLOT_COUNT } from './groove'
 import { retirePart } from './partLifecycle'
+import { getRapStyle } from './rap/rapStyles'
+import { emitNote } from '../performance/performanceStream'
 
 const GENRE_VELOCITY_PROFILES: Record<string, (velocity: number) => number> = {
   'latin': (v: number) => v < 0.6 ? v * 0.7 : v,
@@ -235,6 +237,11 @@ export class DrumGenerator extends GeneratorBase {
   private hatCyclicPattern: number[] = [1.0, 0.4, 0.75, 0.5]
   private hatShuffleMinPct: number = 1.5
   private hatShuffleMaxPct: number = 3.0
+
+  /** New beat, new drums: one recording per voice, held until the next beat. */
+  castForNewBeat(salt: number): void {
+    this.sampledKit?.castForNewBeat(salt)
+  }
 
   /** Forward genre target to the sampled kit so it can re-rank voice pools by profile. */
   setGenreTarget(subGenre: string): void {
@@ -468,7 +475,7 @@ export class DrumGenerator extends GeneratorBase {
    *  has soloed drums off — vocal WOW shots must not bypass the mute. */
   triggerImmediateHit(instrument: DrumInstrument, velocity = 0.75): void {
     if (!this.enabled) return
-    const time = Tone.now() + 0.018
+    const time = Tone.immediate() + 0.018
     this.triggerDrum(instrument, time, Math.max(0.2, Math.min(1, velocity)), velocity)
   }
 
@@ -602,7 +609,10 @@ export class DrumGenerator extends GeneratorBase {
     this.sampledKit!.setMode(this.currentPhysicsMode)
     this.currentKickNote          = preset.kickNote
     this.kickSub!.pitchDecay       = preset.kickPitchDecay
-    this.kickSub!.volume.rampTo(preset.kickVol, 0.3)
+    // Step 5: lower kickSub by ~6 dB when style bass is kick808, drillSlide, or kickStutter so kick sub doesn't stack with 808
+    const rapStyle = getRapStyle(this.currentSubGenre.toLowerCase())
+    const is808BassStyle = rapStyle?.bass === 'kick808' || rapStyle?.bass === 'drillSlide' || rapStyle?.bass === 'kickStutter'
+    this.kickSub!.volume.rampTo(preset.kickVol - (is808BassStyle ? 6 : 0), 0.3)
     this.snareBody!.envelope.decay = preset.snareDecay
     this.snareBody!.volume.rampTo(preset.snareVol, 0.3)
     this.hat!.envelope.decay       = preset.hatDecay
@@ -680,6 +690,17 @@ export class DrumGenerator extends GeneratorBase {
 
     const groovePocket = this.getGroovePocket()
     const events = finalHits.map(h => {
+      // Preserve authored microShift from RAP_STYLES pocketMs ± jitterMs when present
+      if (h.microShift !== undefined) {
+        return {
+          time:       h.time,
+          instrument: h.instrument,
+          velocity:   h.velocity,
+          open:       h.open,
+          microShift: h.microShift,
+        }
+      }
+
       const parts = h.time.split(':')
       const beat = parseInt(parts[1] ?? '0', 10)
       const sub = parseFloat(parts[2] ?? '0')
@@ -702,6 +723,7 @@ export class DrumGenerator extends GeneratorBase {
         time:       h.time,
         instrument: h.instrument,
         velocity: h.velocity,
+        open: h.open,
         microShift,
       }
     })
@@ -712,9 +734,7 @@ export class DrumGenerator extends GeneratorBase {
     const oldPart = this.part
     if (oldPart) {
       if (transport.state === 'started' && this.hasStartedPlayback && startAt !== 0) {
-        oldPart.stop(startAt)
-        const msUntilStart = msUntilTransportTime(startAt)
-        window.setTimeout(() => oldPart.dispose(), Math.max(50, msUntilStart + 250))
+        this.handOverPart(oldPart, startAt)
       } else {
         try { oldPart.stop() } catch { }
         oldPart.dispose()
@@ -723,11 +743,11 @@ export class DrumGenerator extends GeneratorBase {
     }
     this.part = null
 
-    this.part = new Tone.Part((time, event) => {
+    this.part = this.createLivePart((time, event) => {
       const vel = this.applyDynamics(event.instrument, event.velocity, time)
       // Pattern velocity picks the voice (open vs closed hat); dynamics-adjusted
       // velocity sets loudness — so a kick-duck can't flip an open hat closed.
-      this.triggerDrum(event.instrument, time + (event.microShift ?? 0), vel, event.velocity)
+      this.triggerDrum(event.instrument, time + (event.microShift ?? 0), vel, event.velocity, event.open)
     }, events)
 
     // Loop over the pattern's OWN length. The orchestrator now builds a whole
@@ -814,8 +834,11 @@ export class DrumGenerator extends GeneratorBase {
   private applyDynamics(instrument: DrumInstrument, baseVelocity: number, time: number): number {
     let vel = baseVelocity
 
-    const profile = GENRE_VELOCITY_PROFILES[this.currentSubGenre.toLowerCase()] || GENRE_VELOCITY_PROFILES['default']
-    vel = profile(vel)
+    // Step 3: apply GENRE_VELOCITY_PROFILES to kick and snare only — hats & perc keep their accent-map dynamics!
+    if (instrument === DrumInstrument.Kick || instrument === DrumInstrument.Snare) {
+      const profile = GENRE_VELOCITY_PROFILES[this.currentSubGenre.toLowerCase()] || GENRE_VELOCITY_PROFILES['default']
+      vel = profile(vel)
+    }
 
     if (instrument === DrumInstrument.Kick) {
       vel *= (1 + this.currentBounce * 0.5) * this.kickVelocityMult
@@ -838,10 +861,15 @@ export class DrumGenerator extends GeneratorBase {
     return Math.min(1, Math.max(0, vel))
   }
 
+  /**
+   * Never in the past, never twice at once. "Past" is measured from what is
+   * sounding now: Tone.now() is lookAhead (0.8 s) in the future, later than every
+   * note Tone hands us, so clamping to it pushed each hit to the end of its
+   * 0.4 s batch and piled them up there (2026-12-23).
+   */
   private clampTime(voice: string, t: number): number {
-    const now = Tone.now()
     const last = this.lastTriggerByVoice.get(voice) ?? 0
-    const safeBase = Math.max(t, now + 0.002)
+    const safeBase = Math.max(t, Tone.immediate() + 0.002)
     const safe = safeBase > last + 0.001 ? safeBase : last + 0.001
     this.lastTriggerByVoice.set(voice, safe)
     return safe
@@ -863,12 +891,18 @@ export class DrumGenerator extends GeneratorBase {
     }
   }
 
-  private triggerDrum(instrument: DrumInstrument, time: number, velocity: number, voiceVelocity: number): void {
+  private triggerDrum(instrument: DrumInstrument, time: number, velocity: number, voiceVelocity: number, open = voiceVelocity > 0.55): void {
     const t = Math.max(0, time)
+    const drumKind = instrument === DrumInstrument.Kick ? 'kick'
+      : instrument === DrumInstrument.Snare ? 'snare'
+      : instrument === DrumInstrument.Hat ? 'hat'
+      : 'perc'
+    const drumDur = drumKind === 'kick' ? 0.09 : drumKind === 'snare' ? 0.07 : drumKind === 'hat' ? 0.035 : 0.06
+    emitNote({ role: 'drum', time: t, dur: drumDur, midi: null, vel: velocity, drum: drumKind })
 
-    const sampledVoice = instrument === DrumInstrument.Hat && voiceVelocity > 0.55 ? 'sampleHatOpen' : `sample${instrument}`
+    const sampledVoice = instrument === DrumInstrument.Hat && open ? 'sampleHatOpen' : `sample${instrument}`
     const sampledTime = this.clampTime(sampledVoice, t)
-    if (this.sampledKit!.trigger(instrument, sampledTime, velocity, voiceVelocity)) {
+    if (this.sampledKit!.trigger(instrument, sampledTime, velocity, voiceVelocity, open)) {
       if (instrument === DrumInstrument.Kick) {
         this.lastKickTime = sampledTime
         if (this.onKickTrigger) this.onKickTrigger(sampledTime)
@@ -892,7 +926,7 @@ export class DrumGenerator extends GeneratorBase {
         break
       }
       case DrumInstrument.Hat:
-        if (voiceVelocity > 0.55) {
+        if (open) {
           const tOpen = this.clampTime('hatOpen', t)
           this.hatOpen!.triggerAttackRelease('32n', tOpen, velocity * 0.85)
         } else {
@@ -910,6 +944,7 @@ export class DrumGenerator extends GeneratorBase {
   // Matches GeneratorBase's `abstract stopPart(): void` — must not be private,
   // since GeneratorOrchestrator calls it directly on generator instances.
   stopPart(): void {
+    this.silenceRetiringParts()
     this.clearBarEndBreakFill()
     this.clearMicroFill()
     if (this.part) {
@@ -943,7 +978,7 @@ export class DrumGenerator extends GeneratorBase {
         break
       case 1:
         {
-          const ghostSnareTime = Math.max(Tone.now() + 0.005, time - s16)
+          const ghostSnareTime = Math.max(Tone.immediate() + 0.005, time - s16)
           ids.push(transport.scheduleOnce(t => this.triggerDrum(DrumInstrument.Snare, t, 0.22, 0.22), ghostSnareTime))
           sched(0,    DrumInstrument.Snare, 0.75)
         }

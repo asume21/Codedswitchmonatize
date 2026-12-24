@@ -102,27 +102,16 @@ test.describe('Organism — audio node leak detection', () => {
     });
   }
 
-  // ─── helper: open studio and wait for React mount ─────────────────────
+  // ─── helper: open Organism Live and wait for React mount ──────────────
   async function openOrganism(page: any) {
-    await page.goto('/studio');
+    await page.goto('/organism');
     await page.waitForLoadState('domcontentloaded');
-    // Studio has persistent WebSockets + audio polling — networkidle never fires.
-    // Wait for React to mount and providers to initialize.
     await page.waitForTimeout(3000);
-
-    // Click into the Organism tab if present
-    const organismTab = page.locator(
-      'button:has-text("Organism"), [data-tab="organism"], [aria-label*="Organism"]'
-    );
-    if (await organismTab.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-      await organismTab.first().click();
-      await page.waitForTimeout(500);
-    }
   }
 
   async function clickStart(page: any) {
     const btn = page.locator(
-      'button:has-text("Start"), button[aria-label*="Start"], button:has-text("▶")'
+      'button:has-text("Wake"), button:has-text("Start"), button[aria-label*="Start"]'
     );
     if (await btn.first().isVisible({ timeout: 3000 }).catch(() => false)) {
       await btn.first().click();
@@ -131,7 +120,7 @@ test.describe('Organism — audio node leak detection', () => {
 
   async function clickStop(page: any) {
     const btn = page.locator(
-      'button:has-text("Stop"), button[aria-label*="Stop"], button:has-text("■")'
+      'button:has-text("Sleep"), button:has-text("Stop"), button[aria-label*="Stop"]'
     );
     if (await btn.first().isVisible({ timeout: 3000 }).catch(() => false)) {
       await btn.first().click();

@@ -282,14 +282,15 @@ describe('DrumGenerator', () => {
     expect(gen.swingAmount).toBe(0.05)
   })
 
-  it('applies genre-aware velocity profiles to hits', async () => {
+  it('applies genre-aware velocity profiles to kick/snare while preserving hat accent dynamics for rap', async () => {
     gen.setEnabled(true)
     gen['lastKickTime'] = -100 // Avoid test-induced sidechain ducking
     
-    // 1. Test Latin (should scale down lower velocities)
-    gen.setGenreTarget('latin')
+    // 1. Test Snare in Trap (compresses kick/snare range for hard punch: 0.5 * 0.25 + 0.75 = 0.875)
+    gen.setGenreTarget('trap')
     gen.loadGeneratedPattern([
-      { instrument: DrumInstrument.Hat, time: '0:0:0', velocity: 0.5 }
+      { instrument: DrumInstrument.Snare, time: '0:1:0', velocity: 0.5 },
+      { instrument: DrumInstrument.Hat,   time: '0:0:0', velocity: 0.35 },
     ], true)
     await flushForcedRebuild()
     
@@ -300,23 +301,32 @@ describe('DrumGenerator', () => {
     
     let spy = vi.spyOn(gen['sampledKit']!, 'trigger').mockReturnValue(true)
     callback(0, events[0])
-    expect(spy).toHaveBeenCalledWith(DrumInstrument.Hat, expect.any(Number), 0.35, 0.5)
-    
-    // 2. Test EDM (should compress range and make hits harder)
+    expect(spy).toHaveBeenCalledWith(DrumInstrument.Snare, expect.any(Number), 0.875, 0.5, false)
+
+    // 2. Hat in Trap keeps its authored accent-map velocity (0.35, NOT flattened to 0.8375)
     spy.mockClear()
-    gen.setGenreTarget('edm')
-    gen.loadGeneratedPattern([
-      { instrument: DrumInstrument.Hat, time: '0:0:0', velocity: 0.5 }
-    ], true)
-    await flushForcedRebuild()
-    
-    partMock = Tone.Part as any
-    lastCall = partMock.mock.calls.at(-1)
-    callback = lastCall[0]
-    events = lastCall[1]
-    
-    callback(0, events[0])
-    expect(spy).toHaveBeenCalledWith(DrumInstrument.Hat, expect.any(Number), 0.9, 0.5)
+    callback(0, events[1])
+    expect(spy).toHaveBeenCalledWith(DrumInstrument.Hat, expect.any(Number), 0.35, 0.35, false)
+  })
+
+  it('plays every hit at the time it was given, though notes are queued ahead', async () => {
+    // As in the app: Tone.now() runs 0.8s ahead of what is sounding, and hands
+    // over notes 0.4s at a time. Clamping to it piled each batch up at its end.
+    vi.mocked(Tone.immediate).mockReturnValue(10)
+    vi.mocked(Tone.now).mockReturnValue(10.8)
+    try {
+      gen.setEnabled(true)
+      gen.loadGeneratedPattern([{ instrument: DrumInstrument.Hat, time: '0:0:0', velocity: 0.4, microShift: 0 }], true)
+      await flushForcedRebuild()
+      const [callback, events] = (Tone.Part as any).mock.calls.at(-1)
+      const trigger = vi.spyOn(gen['sampledKit']!, 'trigger').mockReturnValue(true)
+      const times = [10.41, 10.517, 10.624, 10.731]
+      for (const t of times) callback(t, events[0])
+      expect(trigger.mock.calls.map((call) => call[1])).toEqual(times)
+    } finally {
+      vi.mocked(Tone.immediate).mockReturnValue(0)
+      vi.mocked(Tone.now).mockReturnValue(0)
+    }
   })
 
   it('supports pattern locking and unlocking', async () => {

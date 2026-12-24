@@ -19,6 +19,8 @@ import { createMultisampleSampler, createSoundfontSampler, type LoadableSampler 
 import { getConductor }       from '../conductor/Conductor'
 import { getRealInstrumentNotes, realInstrumentsReady } from '../instruments/realInstruments'
 import { INSTRUMENT_PERFORMERS_BY_ID, type InstrumentPerformerId } from '../performers'
+import { emitNote } from '../performance/performanceStream'
+import { hashString, mulberry32 } from './freeplay/utils'
 
 type TextureVoiceSpec = {
   key: string
@@ -47,6 +49,24 @@ const TEXTURE_VOICE_BY_MODE: Record<string, TextureVoiceSpec> = {
   smoke:  { key: 'strings', kind: 'real',      instrumentId: 'VSCO2_StringSection', attack: 0.16, release: 3.2, volume: 12 },
   glow:   { key: 'strings', kind: 'real',      instrumentId: 'VSCO2_StringSection', attack: 0.18, release: 3.6, volume: 12 },
   ice:    { key: 'strings', kind: 'real',      instrumentId: 'VSCO2_StringSection', attack: 0.22, release: 4.0, volume: 12 },
+}
+
+// WHO HOLDS THE PAD. Strings alone meant every beat in the app shared one bed.
+// Each start casts one voice; all of these sustain (see the note above), and the
+// volumes are measured (2026-12-23, same F minor voicing, velocity 0.56) to sit
+// where the string bed sits. Re-measure before adding or retrimming one.
+const PAD_CAST: ReadonlyArray<{ performer: InstrumentPerformerId; voice: Partial<TextureVoiceSpec> | null }> = [
+  { performer: 'strings', voice: null }, // the mode's own string spec, unchanged
+  { performer: 'choir', voice: { key: 'choir', kind: 'soundfont', instrumentId: 'choir_aahs', volume: 13 } },
+  { performer: 'organ', voice: { key: 'organ', kind: 'real', instrumentId: 'SK_Organ01', volume: 10 } },
+  { performer: 'french-horn', voice: { key: 'horn', kind: 'real', instrumentId: 'SSO_Horn', volume: -8 } },
+]
+
+/** Pick this beat's pad: never the instrument already playing the chords, and
+ *  not the previous beat's pad. `roll` is 0..1. */
+export function castPad(roll: number, chordId: string | null, previousId: string | null): InstrumentPerformerId {
+  const free = PAD_CAST.map((c) => c.performer).filter((id) => id !== chordId && id !== previousId)
+  return free[Math.min(free.length - 1, Math.floor(roll * free.length))]
 }
 
 const TEXTURE_VOICE_FALLBACK: Record<string, TextureVoiceSpec> = {
@@ -118,6 +138,11 @@ export class TextureGenerator extends GeneratorBase {
   private activeVoiceKey: string | null = null
   private currentModeKey: string = 'glow'
   private explicitPerformerId: InstrumentPerformerId | null = null
+  private padPerformerId: InstrumentPerformerId = 'strings'
+  private previousPadId: InstrumentPerformerId | null = null
+  private padRoll: number = 0
+  private castSalt: number | null = null
+  private chordPerformerId: string | null = null
   private leadPocketed: boolean = false
   private featuredTexture: boolean = false
 
@@ -234,6 +259,8 @@ export class TextureGenerator extends GeneratorBase {
       this.emitNoteEvents(
         notes.map((n) => ({ time: '0:0:0', note: n, dur: `${hold}m`, vel: this.sectionPadVelocity })),
       )
+      const holdSec = (() => { try { return Tone.Time(`${hold}m`).toSeconds() } catch { return 2 } })()
+      emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity })
       try {
         this.padSampler.releaseAll(time)
         this.padSampler.triggerAttackRelease(notes, `${hold}m`, time, this.sectionPadVelocity)
@@ -328,7 +355,9 @@ export class TextureGenerator extends GeneratorBase {
         }
       }
     }
-    const preferred = TEXTURE_VOICE_BY_MODE[modeKey] ?? TEXTURE_VOICE_BY_MODE.glow
+    const bed = TEXTURE_VOICE_BY_MODE[modeKey] ?? TEXTURE_VOICE_BY_MODE.glow
+    const preferred = { ...bed, ...PAD_CAST.find((c) => c.performer === this.padPerformerId)?.voice }
+    if (preferred.kind === 'soundfont') return preferred
     if (preferred.kind === 'real') {
       const realNotes = getRealInstrumentNotes({ realInstrument: preferred.instrumentId })
       if (realNotes) return preferred
@@ -362,6 +391,27 @@ export class TextureGenerator extends GeneratorBase {
     this.padSampler.connect(this.padReverb)
 
     try { oldSampler.dispose() } catch { /* */ }
+  }
+
+  /** A new beat: cast its pad. The same session salt replays the same choice. */
+  castForNewBeat(salt: number): void {
+    if (salt === this.castSalt) return
+    this.previousPadId = this.castSalt === null ? null : this.padPerformerId
+    this.castSalt = salt
+    this.padRoll = mulberry32(hashString(`pad:${salt}`))()
+    this.recastPad()
+  }
+
+  /** Strings under strings is one blur, so the pad steps aside for the chords. */
+  setChordPerformer(id: string | null): void {
+    if (id === this.chordPerformerId) return
+    this.chordPerformerId = id
+    if (id === this.padPerformerId) this.recastPad()
+  }
+
+  private recastPad(): void {
+    this.padPerformerId = castPad(this.padRoll, this.chordPerformerId, this.previousPadId)
+    this.swapPadVoice(this.currentModeKey)
   }
 
   /** Explicit user voice; null restores the existing mode-aware Auto choice. */

@@ -523,6 +523,54 @@ export const QUICK_START_PRESETS: QuickStartPreset[] = [
       density:  0.62,
     }),
   },
+
+  // ── Real Beat: Aftermath (Dre / Eminem / 50 Cent) ────────────────────
+  {
+    id:     'real-beat-aftermath-92',
+    loopPackId: 'hip-hop-94',
+    label:  'Aftermath (Dre / Em / 50)',
+    genre:  'Real Beat / Aftermath',
+    performers: { lead: 'strings', chord: 'piano' },
+    bpm:    92,
+    mode:   OrganismMode.Gravel,
+    subGenre: 'aftermath',
+    allowedTemplateIds: ['classic', 'hook-heavy', 'storytelling'],
+    energy: 'high',
+    icon:   '🎹',
+    physics: makePhysics({
+      mode:     OrganismMode.Gravel,
+      pulse:    92,
+      bounce:   0.66,
+      swing:    0.06,
+      pocket:   0.50,
+      presence: 0.72,
+      density:  0.54,
+    }),
+  },
+
+  // ── Real Beat: Detroit (42 Dugg / Veeze) ─────────────────────────────
+  {
+    id:     'real-beat-detroit-102',
+    loopPackId: 'cymatics-trap-140',
+    label:  'Detroit 102',
+    genre:  'Real Beat / Detroit',
+    performers: { lead: 'guitar-clean', chord: 'piano' },
+    bpm:    102,
+    mode:   OrganismMode.Heat,
+    subGenre: 'detroit',
+    allowedTemplateIds: ['trap-tag', 'hook-heavy', 'classic'],
+    energy: 'high',
+    icon:   '🎸',
+    physics: makePhysics({
+      mode:     OrganismMode.Heat,
+      pulse:    102,
+      bounce:   0.70,
+      swing:    0.04,
+      pocket:   0.36,
+      presence: 0.74,
+      density:  0.48,
+    }),
+  },
 ]
 
 /** Look up a preset by id, returns undefined if not found. */

@@ -37,8 +37,10 @@ export interface GrooveParams {
 
 export type HipHopSubGenre =
   | 'boom-bap'      // Classic 90s MPC, heavy swing
+  | 'aftermath'     // Dre-era (Eminem, 50 Cent), tight 16th hats, clap layer
   | 'trap'          // Atlanta 808s, hi-hat rolls
   | 'drill'         // UK/Chicago drill, sliding 808s
+  | 'detroit'       // Detroit / Flint syncopated kick-stutter & sparse hats
   | 'lo-fi'         // Dusty, detuned, tape feel
   | 'west-coast'    // G-funk, Parliament bounce
   | 'dirty-south'   // Crunk, heavy bass, call-response
@@ -182,10 +184,10 @@ export interface MusicalState {
 // picks from these based on physics signals.
 
 export const MODE_SUBGENRES: Record<string, HipHopSubGenre[]> = {
-  heat:   ['trap', 'dirty-south', 'phonk', 'jersey-club'],
+  heat:   ['trap', 'detroit', 'dirty-south', 'phonk', 'jersey-club'],
   ice:    ['lo-fi', 'chill', 'west-coast'],
-  smoke:  ['boom-bap', 'west-coast', 'afrobeat', 'dirty-south'],
-  gravel: ['drill', 'phonk', 'trap'],
+  smoke:  ['boom-bap', 'west-coast', 'aftermath', 'afrobeat', 'dirty-south'],
+  gravel: ['aftermath', 'drill', 'detroit', 'phonk', 'trap'],
   glow:   ['boom-bap', 'lo-fi', 'reggaeton', 'bounce'],
 }
 
@@ -198,6 +200,10 @@ export const SUBGENRE_GROOVES: Record<HipHopSubGenre, GrooveParams> = {
     swing: 0.60, humanize: 22, accentWeight: 0.8, ghostDensity: 0.6,
     instrumentSwing: { kick: -0.03, snare: 0.0, hat: 0.02, bass: -0.02, melody: 0.01 },
   },
+  'aftermath': {
+    swing: 0.06, humanize: 6, accentWeight: 0.85, ghostDensity: 0.0,
+    instrumentSwing: { kick: 0.0, snare: 0.01, hat: 0.0, bass: 0.0, melody: 0.0 },
+  },
   'trap': {
     swing: 0.20, humanize: 12, accentWeight: 0.7, ghostDensity: 0.4,
     instrumentSwing: { kick: 0.0, snare: 0.0, hat: 0.0, bass: 0.0, melody: 0.02 },
@@ -205,6 +211,10 @@ export const SUBGENRE_GROOVES: Record<HipHopSubGenre, GrooveParams> = {
   'drill': {
     swing: 0.22, humanize: 10, accentWeight: 0.75, ghostDensity: 0.35,
     instrumentSwing: { kick: 0.02, snare: 0.0, hat: -0.01, bass: 0.03, melody: 0.0 },
+  },
+  'detroit': {
+    swing: 0.04, humanize: 4, accentWeight: 0.82, ghostDensity: 0.0,
+    instrumentSwing: { kick: 0.0, snare: 0.0, hat: 0.0, bass: 0.0, melody: 0.0 },
   },
   'lo-fi': {
     swing: 0.48, humanize: 28, accentWeight: 0.65, ghostDensity: 0.5,
@@ -248,8 +258,10 @@ export const SUBGENRE_GROOVES: Record<HipHopSubGenre, GrooveParams> = {
 
 export const SUBGENRE_BPM: Record<HipHopSubGenre, [number, number]> = {
   'boom-bap':    [85, 100],
+  'aftermath':   [88, 100],
   'trap':        [130, 160],
   'drill':       [140, 150],
+  'detroit':     [100, 150],
   'lo-fi':       [70, 90],
   'west-coast':  [90, 108],
   'dirty-south': [70, 85],

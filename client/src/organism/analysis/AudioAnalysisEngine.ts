@@ -124,12 +124,21 @@ export class AudioAnalysisEngine {
     // OrganismProvider's own comment calls "Windows suspends it due to audio
     // session contention". That is why the ENTIRE mix distorted when the mic came
     // on, not just the vocal. Let the browser hand us the device's own rate.
+    //
+    // And open it RAW, for the same device-session reason (2026-10-10, SM58 into
+    // an interface): voice-call processing here made the live mic and the whole
+    // mix distort when React to Voice turned on. Chrome's auto-gain on Windows
+    // moves the SYSTEM mic level — the interface's input gain — so the direct
+    // monitor clipped, and it drifts the level the adaptive VAD threshold
+    // calibrated against. Echo cancellation puts the device in call processing.
+    // Beat bleed, the only reason to want this on an analysis path, is handled
+    // by that adaptive threshold. See AudioAnalysisEngine.micProcessing.test.ts.
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
       },
     })
 

@@ -479,3 +479,24 @@ boundary, and that a pitched part landing mid-chord lands on a tone of the chord
 that is sounding rather than from the top of its own phrase. They cannot prove
 it sounds like a real tune, and they cannot prove a move was made at the right
 moment — that is the user's ear, and it is the only acceptance test that counts.
+
+---
+
+## Organism Live — the performance surface, built (added 2026-10-23)
+
+This is the "performance surface" this spec has always called for. The user
+designed it in Claude Design, played it, and asked for it **exactly**, replacing
+the old Command Center outright — no second Organism UI.
+
+- Design (final, high fidelity): `new design for organism/design_handoff_organism_live/`
+  (`README.md` = layout, tokens and behaviour; `Organism Live.dc.html` = reference).
+- Beat rules underneath: `new design for organism/design_handoff_rap_beats/`
+  (its own 10-step plan; the demo's toy engine already behaves this way —
+  bass on the kick, one chord per bar, a repeating motif).
+- The demo's Web Audio engine is a stand-in and is NOT shipped. Every control
+  drives the real Organism.
+- Plan: `docs/superpowers/plans/2026-10-23-organism-live-surface.md`.
+
+Rules that carry over from this spec: extend existing systems (no new engines,
+no new always-running audio nodes); quiet must never mean off (a level of 0
+mutes, it does not disable a generator); one swing source.

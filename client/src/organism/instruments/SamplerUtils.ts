@@ -1,4 +1,5 @@
 import * as Tone from 'tone';
+import { warnSoundFailed } from '@/lib/soundWarnings';
 
 // Soundfonts are self-hosted under client/public/soundfonts/ so the app stops
 // depending on a third-party CDN (gleitz.github.io) at runtime. Only the 20
@@ -107,6 +108,7 @@ export function createSoundfontSampler(
     },
     onerror: (err) => {
       console.error(`💥 Failed to load sampler: ${instrumentName}`, err);
+      warnSoundFailed(resolvedInstrument.replace(/_/g, ' '));
       resolveLoaded!();
     }
   }) as LoadableSampler;
@@ -144,6 +146,7 @@ export function createMultisampleSampler(
     },
     onerror: (err) => {
       console.error('💥 Failed to load multisample sampler', err);
+      warnSoundFailed('An instrument');
       resolveLoaded!();
     },
   }) as LoadableSampler;

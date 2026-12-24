@@ -134,6 +134,17 @@ describe('ChordGenerator (Phase 4 — passive Conductor reader)', () => {
     expect(part?.loopEnd).toBe('4m')
   })
 
+  it.each(['lead', 'support'] as const)('a %s comp fills every bar of its loop — no silent second half', (role) => {
+    const gen = new ChordGenerator()
+    gen.setRole(role)
+    gen.onStateTransition(OState.Flow, makePhysics())
+    const partMock = Tone.Part as unknown as {
+      mock: { calls: Array<[unknown, Array<{ time: string }>]>; instances: Array<{ loopEnd: string }> }
+    }
+    const bars = new Set(partMock.mock.calls.at(-1)![1].map(e => Number(String(e.time).split(':')[0])))
+    expect(bars.size).toBe(parseInt(partMock.mock.instances.at(-1)!.loopEnd, 10))
+  })
+
   it('authored mode still applies section technique automation', () => {
     const gen = new ChordGenerator()
     const physics = makePhysics({ mode: OrganismMode.Smoke })

@@ -25,7 +25,7 @@ import {
   defaultMelodyArticulation,
 } from '../techniques/articulations'
 import type { ArticulationContext } from '../techniques/types'
-import { getLivePartStart, livePartStartOffset, msUntilTransportTime, quantizeGridTime } from './CompositionClock'
+import { getLivePartStart, livePartStartOffset, quantizeGridTime, ticksFromTransportTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import {
   conformNoteToInstrument,
@@ -54,8 +54,11 @@ import {
   type PhraseCharacter,
 } from './melody/performerExpression'
 import { applyVoiceLeading } from './melody/voiceLeading'
+import { getRapStyle } from './rap/rapStyles'
+import { HarmonyTimeline, flourishIndex, leadLift, settleOnChord } from './melody/chordFit'
 import { applySoloistEmbellishments } from './melody/soloistEmbellishments'
 import { retirePart } from './partLifecycle'
+import { emitNote } from '../performance/performanceStream'
 
 const normalizePitchClass = (pitchClass: number): number =>
   ((Math.round(pitchClass) % 12) + 12) % 12
@@ -171,6 +174,10 @@ export class MelodyGenerator extends GeneratorBase {
 
   getPhraseVariation(): number { return this.phraseVariation }
   isPhraseLocked(): boolean { return this.phraseLocked }
+  /** A rap lead is one riff for the whole beat; only a soloist moves on from it. */
+  private get holdsRiff(): boolean {
+    return !this.isSoloMode && getRapStyle(getConductor().getScoreFrame().subGenre) !== null
+  }
   // Set by onSectionChange: bias the chorus/hook to a contrasting bank.
   private preferredMotifBankKey: string | null = null
   // ── Freeplay (2026-07-04) ── melody now uses the shared improviser by
@@ -243,6 +250,11 @@ export class MelodyGenerator extends GeneratorBase {
     heat: 0.10, gravel: 0.11, smoke: 0.28, ice: 0.24, glow: 0.19,
   }
   private currentSwing: number = 0.35
+  private kickAnchors: number[] = []
+
+  setKickAnchors(slots: number[]): void {
+    this.kickAnchors = [...slots]
+  }
 
   // Rebuild throttle — prevent rapid Part rebuilds from overlapping.
   private lastRebuildTime: number = -Infinity
@@ -274,6 +286,9 @@ export class MelodyGenerator extends GeneratorBase {
   // Articulation — per-note transform applied on each Tone.Part callback.
   // Defaults to 'none' (identity pass-through), preserving legacy behavior.
   private currentArticulationId: string = DEFAULT_ARTICULATION_ID
+  /** Which chord is HEARD when; see chordFit.ts. */
+  private readonly harmony = new HarmonyTimeline()
+  private lift = 0
   private articulationOverridden: boolean = false
   private lastModeForArticulation: string = ''
 
@@ -445,9 +460,24 @@ export class MelodyGenerator extends GeneratorBase {
     // deliberate user intent.
     this.syncFromConductor(false)
     this.lastProgressionVersion = getConductor().getProgressionVersion()
-    this.unsubscribeConductor = getConductor().onChordChange(() => {
+    this.unsubscribeConductor = getConductor().onChordChange((chord) => {
+      this.noteChordChange(chord.pitches)
       this.syncFromConductor(true)
     })
+  }
+
+  setReverbSendAmount(amount01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount01) ? amount01 : 0.3))
+    // 0.3 is the design default → unity over tuned default 0.08
+    const target = Math.min(0.6, 0.08 * (clamped / 0.3))
+    this.reverbSend.gain.rampTo(target, 0.05)
+  }
+
+  setDelaySendAmount(amount01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount01) ? amount01 : 0.2))
+    // 0.2 is the design default → unity over tuned default 0.10
+    const target = Math.min(0.65, 0.10 * (clamped / 0.2))
+    this.delaySend.gain.rampTo(target, 0.05)
   }
 
   private syncFromConductor(triggerRebuild: boolean): void {
@@ -574,6 +604,11 @@ export class MelodyGenerator extends GeneratorBase {
     this.explicitPerformerId = instrumentId
     this.applyModeVoice(this.currentModeName)
     if (this.lastOutputGain > 0) this.scaleDirty = true
+  }
+
+  /** Re-cast the lead (e.g. the style changed); keeps an explicit pick. */
+  refreshPerformer(): void {
+    this.setInstrumentPerformer(this.explicitPerformerId)
   }
 
   /**
@@ -801,7 +836,10 @@ export class MelodyGenerator extends GeneratorBase {
     // Update Phrasing: Vibrato depth scales with performer energy.
     // Tone.Vibrato.depth is 0–1; cap around 0.06 so high energy adds breath
     // without sounding seasick.
-    this.vibrato.depth.rampTo(this.lastPerformerEnergy * 0.06, 0.4)
+    // Only instruments that can bend a held note get it: on a plucked string or a
+    // key it is a wobble no player could make.
+    const canVibrato = getPerformerExpressionConfig(this.currentPerformer?.family).vibratoDepthCap !== null
+    this.vibrato.depth.rampTo(canVibrato ? this.lastPerformerEnergy * 0.06 : 0, 0.4)
   }
 
   /** Who is playing this seat right now (preset pick, user pick or router pick). */
@@ -847,7 +885,7 @@ export class MelodyGenerator extends GeneratorBase {
       return
     }
     if (to === OState.Breathing || to === OState.Flow) {
-      this.currentScale = [...(MODE_SCALES[physics.mode] ?? MODE_SCALES.glow)]
+      this.currentScale = [...(getConductor().getUserScale() ?? MODE_SCALES[physics.mode] ?? MODE_SCALES.glow)]
       this.updateChordDegreesCache()
       
       // Only re-apply voice if the mode has changed to prevent glitchy 
@@ -879,7 +917,7 @@ export class MelodyGenerator extends GeneratorBase {
     this.stopPart()
     this.activityLevel   = 0
     this.currentBehavior = MelodyBehavior.Rest
-    this.currentScale    = [...MODE_SCALES.glow]
+    this.currentScale    = [...(getConductor().getUserScale() ?? MODE_SCALES.glow)]
     this.hasStartedPlayback = false
     this.lastRebuildTime = -Infinity
     this.sectionBehavior = null
@@ -932,7 +970,7 @@ export class MelodyGenerator extends GeneratorBase {
    * — `processFrame` uses this to preserve `scaleDirty` so user-initiated
    * emotional/scale changes are not silently consumed by the throttle race.
    *
-   * The seamless handoff (oldPart.stop(startAt) → new part.start(startAt))
+   * The seamless handoff (handOverPart(oldPart, startAt) → new part.start(startAt))
    * guarantees the previous Tone.Part is fully stopped and disposed before
    * the new one fires its first event — there is no event overlay on a
    * running buffer.
@@ -966,7 +1004,8 @@ export class MelodyGenerator extends GeneratorBase {
     // that is supposed to identify the loop. When locked, the length is a pure
     // function of the take, so the phrase keeps its shape and the ear can learn
     // it. Unlocked (the soloist) it still varies, which is what a soloist does.
-    const lengthDrift = this.phraseLocked ? 0 : (this.currentChordTones[0] ?? 0) + currentBar
+    const holdsRiff = this.holdsRiff
+    const lengthDrift = this.phraseLocked || holdsRiff ? 0 : (this.currentChordTones[0] ?? 0) + currentBar
     const seedVal = this.sessionSeed + this.rootPitchClass + lengthDrift
     const lengthHash = Math.sin(seedVal * 12.34) * 1000
     const lengthRand = lengthHash - Math.floor(lengthHash)
@@ -989,7 +1028,7 @@ export class MelodyGenerator extends GeneratorBase {
     // Try 16 (one bar) if two bars still reads as long.
     const HOOK_PHRASE_16THS = 32
     let phraseLength = this.currentBehavior === MelodyBehavior.Lead
-      ? (this.phraseLocked
+      ? (this.phraseLocked || holdsRiff
           ? HOOK_PHRASE_16THS
           : Math.max(this.isSoloMode ? 64 : 32, selectedLength))
       : selectedLength
@@ -1015,9 +1054,11 @@ export class MelodyGenerator extends GeneratorBase {
     // shared dynamics/breath (how loud/where to rest), THEN articulations
     // (how to play) below.
     if (this.isGuitar()) {
-      notes = developGuitarPhrase(notes, this.guitarPhraseCounter++)
+      notes = developGuitarPhrase(notes, holdsRiff ? 0 : this.guitarPhraseCounter++)
     }
-    notes = this.applyPerformerExpression(notes)
+    // The riff was written with its own rests and shape; the shared pass re-cast
+    // its register and dropped notes per section, which turned it into another tune.
+    if (!holdsRiff) notes = this.applyPerformerExpression(notes)
 
     // Cross-phrase voice-leading (2026-06-16 spec §4, wired in 2026-07-06 — the
     // module existed and was unit-tested but was never called from here). Runs
@@ -1033,7 +1074,9 @@ export class MelodyGenerator extends GeneratorBase {
       const maxLeapSemitones = isSustainedPitch(this.currentPerformer?.family) ? 4 : 7
       const breakAt = this.lastPhraseCharacter === 1 ? Math.floor(notes.length * 0.66) : null
 
-      notes = applyVoiceLeading(notes, {
+      // The riff's steps are already small; folding it note by note dropped its
+      // question an octave below its answer. leadLift seats it as a whole.
+      if (!holdsRiff) notes = applyVoiceLeading(notes, {
         maxLeapSemitones,
         floorMidi,
         ceilingMidi,
@@ -1044,6 +1087,16 @@ export class MelodyGenerator extends GeneratorBase {
       if (notes.length > 0) {
         const lastMidi = noteToMidi(notes[notes.length - 1].pitch)
         if (lastMidi != null) this.lastPhraseEndMidi = lastMidi
+      }
+
+      // Last, so nothing above has to know about it: seat the line over the chords.
+      const midis = notes.map((n) => noteToMidi(n.pitch)).filter((m): m is number => m != null)
+      this.lift = leadLift(midis, this.currentPerformer?.range ?? null, this.lift)
+      if (this.lift) {
+        notes = notes.map((n) => {
+          const midi = noteToMidi(n.pitch)
+          return midi == null ? n : { ...n, pitch: midiToNote(midi + this.lift) }
+        })
       }
     }
 
@@ -1068,12 +1121,7 @@ export class MelodyGenerator extends GeneratorBase {
     const oldPart = this.part
     if (oldPart) {
       if (transport.state === 'started' && this.hasStartedPlayback && startAt !== 0) {
-        oldPart.stop(startAt)
-        // startAt is a ticks TransportTime (see CompositionClock.getLivePartStart).
-        // Dispose only AFTER the boundary, generously padded — disposing early
-        // destroys the incoming part's handoff window; disposing late is free.
-        const msUntilStart = msUntilTransportTime(startAt)
-        window.setTimeout(() => oldPart.dispose(), Math.max(50, msUntilStart + 250))
+        this.handOverPart(oldPart, startAt)
       } else {
         // Transport "now" can float-round to ~-2e-10 right after Transport.stop();
         // Tone rejects negative times with an uncaught RangeError that aborts the
@@ -1086,20 +1134,25 @@ export class MelodyGenerator extends GeneratorBase {
 
     const loopBars = Math.max(1, Math.ceil(phraseLength / 16))
 
-    this.part = new Tone.Part((time, event) => {
+    this.part = this.createLivePart((time, event) => {
       const presenceDuck = Math.max(0.3, 1 - this.currentPresence * 0.5)
       const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
       // Touch (see buildHumanizeTemplate): the seeded per-slot scale is applied
       // below once sixteenthPos is known — a lead played at one uniform velocity
       // is the clearest "beginner" tell there is.
       const baseVel = event.vel * presenceDuck
+      const fitted = this.fitToChord(event.note, event.dur, time)
       const playableNote = this.currentPerformer
-        ? conformNoteToInstrument(event.note, this.currentPerformer)
-        : event.note
+        ? conformNoteToInstrument(fitted, this.currentPerformer)
+        : fitted
 
       // Guitar (M2.6 slice 2): a per-note idiomatic ornament overrides the global
       // articulation. Non-guitar leads keep their single currentArticulationId.
-      const artId = (event.art as string | undefined) ?? this.currentArticulationId
+      const heldArt = this.currentArticulationId
+      const artId = (event.art as string | undefined)
+        ?? (heldArt === 'grace-flick' && (!event.flourish || this.currentPerformer?.family === 'plucked')
+          ? DEFAULT_ARTICULATION_ID // a flick is a breath gesture; on a pluck it is a second, misfired pluck
+          : heldArt)
 
       // Slice 2 — expressive vibrato. Done at the top so it applies on BOTH the
       // fast-path and the articulation path (violin runs legato-slur, not default).
@@ -1110,16 +1163,20 @@ export class MelodyGenerator extends GeneratorBase {
       const beat = parseFloat(parts[1] ?? '0')
       const sub  = parseFloat(parts[2] ?? '0')
       const sixteenthPos = Math.floor(beat * 4 + sub) % 16
-      const pocketOffset = applyGroovePocket(0, sixteenthPos, this.groovePocket)
-        + (this.human.timeMs[sixteenthPos] ?? 0) / 1000
+      const pocketOffset = event.microShift !== undefined
+        ? event.microShift
+        : applyGroovePocket(0, sixteenthPos, this.groovePocket) + (this.human.timeMs[sixteenthPos] ?? 0) / 1000
       const finalVel = Math.min(1, Math.max(0.05,
         baseVel * (this.human.velScale[sixteenthPos] ?? 1)))
 
       // Fast-path: default articulation skips the transform for zero overhead.
       if (artId === DEFAULT_ARTICULATION_ID) {
         const t = Math.max(0, time + pocketOffset)
+        const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
+        const midi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 60 } })()
+        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: finalVel })
         voice.triggerAttackRelease(playableNote, event.dur, t, finalVel)
-        this.lastNoteEndSec = t + Tone.Time(event.dur).toSeconds()
+        this.lastNoteEndSec = t + durSec
         return
       }
 
@@ -1140,15 +1197,29 @@ export class MelodyGenerator extends GeneratorBase {
         artCtx
       )
       for (const n of scheduled) {
-        const note = this.conformArticulatedNote(n.note)
+        const note = this.conformArticulatedNote(n.timeOffset < 0
+          ? snapNoteToScale(n.note, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'down')
+          : n.note)
         // Clamp to ≥0 — float-negative times (and pre-beat offsets) throw
         // Tone's "value must be within [0, Infinity]" and silence the voice.
         const t = Math.max(0, time + n.timeOffset + pocketOffset)
+        const durSec = (() => { try { return Tone.Time(n.duration).toSeconds() } catch { return 0.25 } })()
+        const midi = (() => { try { return Math.round(Tone.Frequency(note).toMidi()) } catch { return 60 } })()
+        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: n.velocity })
         voice.triggerAttackRelease(note, n.duration, t, n.velocity)
-        this.lastNoteEndSec = t + Tone.Time(n.duration).toSeconds()
+        this.lastNoteEndSec = t + durSec
       }
     }, (() => {
-      const events = notes.map((n, i) => ({ time: quantizeGridTime(n.time, loopBars), note: n.pitch, dur: n.duration, vel: n.velocity, art: guitarArtIds ? guitarArtIds[i] : undefined }));
+      const flourishAt = flourishIndex(notes.map((n) => this.durationSeconds(n.duration)))
+      const events = notes.map((n, i) => ({
+        flourish: i === flourishAt,
+        time: quantizeGridTime(n.time, loopBars),
+        note: n.pitch,
+        dur: n.duration,
+        vel: n.velocity,
+        microShift: n.microShift,
+        art: guitarArtIds ? guitarArtIds[i] : undefined,
+      }));
       this.busySlots16ths = extractBusySlots16ths(events);
       // Hand the phrase to the capture sink, exactly as bass and chords do.
       // Without this the melody reached the speakers but never the editor:
@@ -1291,6 +1362,33 @@ export class MelodyGenerator extends GeneratorBase {
     return shaped
   }
 
+  private durationSeconds(dur: string): number {
+    try { return Tone.Time(dur).toSeconds() } catch { return 0 }
+  }
+
+  /** A change is announced a bar early; it is heard where the chord part hands
+   *  over, so the lead must switch on that same bar line. */
+  private noteChordChange(pitches: readonly number[]): void {
+    const tick = ticksFromTransportTime(getLivePartStart(this.hasStartedPlayback))
+    if (tick === null) this.harmony.clear()
+    this.harmony.set(tick ?? 0, pitches)
+  }
+
+  /** Held and on-the-beat notes settle onto the chord; quick off-beat notes may
+   *  pass through as written. */
+  private fitToChord(note: string, dur: string, time: number): string {
+    const midi = noteToMidi(note)
+    if (midi == null) return note
+    const transport = Tone.getTransport()
+    const tick = transport.getTicksAtTime?.(time) ?? transport.ticks
+    const onBeat = Math.abs(tick / transport.PPQ - Math.round(tick / transport.PPQ)) < 0.06
+    const held = this.durationSeconds(dur) >= 30 / (transport.bpm.value || 90) - 0.01
+    if (!onBeat && !held) return note
+    const pcs = this.harmony.at(tick) ?? new Set(getConductor().chordTones().map((m) => ((m % 12) + 12) % 12))
+    const settled = settleOnChord(midi, pcs)
+    return settled === midi ? note : midiToNote(settled)
+  }
+
   private conformArticulatedNote(note: string | number): string | number {
     if (!this.currentPerformer) return note
 
@@ -1362,7 +1460,8 @@ export class MelodyGenerator extends GeneratorBase {
       // answer shift) under this seed, so leaving it out meant A' reused the
       // same contour and shifted only its rests — inaudible. The user: "this
       // melody is just a 4 bar loop that never changes."
-      const seed = hashString(
+      const holdsRiff = this.holdsRiff
+      const seed = holdsRiff ? hashString(`riff:${score.subGenre}`) : hashString(
         `melody:${this.currentSectionName}:${score.subGenre}:${behavior}:v${this.phraseLocked ? this.phraseVariation : 0}`,
       )
 
@@ -1378,7 +1477,7 @@ export class MelodyGenerator extends GeneratorBase {
           : behavior === 'respond' ? 0.48 : 0.22,
         sectionName: this.currentSectionName,
         motifSeed: seed,
-        kickTimes16ths: [],
+        kickTimes16ths: this.kickAnchors,
         // Locked: the SAME stream every rebuild, so the phrase repeats exactly.
         // Unlocked: the counter advances and the soloist develops. Note the
         // increment must not happen while locked, or unlocking would jump.
@@ -1388,7 +1487,7 @@ export class MelodyGenerator extends GeneratorBase {
         // advances every rebuild and the soloist never repeats itself.
         rng: mulberry32(
           seed + getSessionSalt()
-          + (this.phraseLocked ? this.phraseVariation * 7919 : this.freeplayPhraseCounter++),
+          + (holdsRiff ? 0 : this.phraseLocked ? this.phraseVariation * 7919 : this.freeplayPhraseCounter++),
         ),
         scaleIntervals: this.currentScale,
         keyPitchClass: this.rootPitchClass,
@@ -1652,6 +1751,7 @@ export class MelodyGenerator extends GeneratorBase {
   // Matches GeneratorBase's `abstract stopPart(): void` — must not be private,
   // since GeneratorOrchestrator calls it directly on generator instances.
   stopPart(): void {
+    this.silenceRetiringParts()
     this.part = retirePart(this.part)
     if (this.phraseRefreshEventId !== null) {
       try { Tone.getTransport().clear(this.phraseRefreshEventId) } catch { /* */ }

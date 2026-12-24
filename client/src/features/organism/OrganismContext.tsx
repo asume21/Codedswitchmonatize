@@ -110,7 +110,8 @@ export interface OrganismContextValue {
   lastSessionDNA: SessionDNA | null
 
   // Actions
-  start:       () => Promise<void>
+  /** Pass `bpm` to play at the user's tempo and hold their tempo/key while the mic is on. */
+  start:       (options?: { bpm?: number }) => Promise<void>
   stop:        () => void
   capture:     () => Promise<SessionDNA | null>
   downloadMidi: () => void
@@ -163,7 +164,10 @@ export interface OrganismContextValue {
 
   // Input source
   inputSource:       InputSourceType
-  setInputSource:    (type: InputSourceType, file?: File) => void
+  /** Resolves false if the source could not open; a running band keeps playing. */
+  setInputSource:    (type: InputSourceType, file?: File) => Promise<boolean>
+  /** Mic + voice reaction on or off, without stopping the beat. */
+  setListening:      (on: boolean) => Promise<boolean>
   autoEnergy:        'chill' | 'medium' | 'intense'
   setAutoEnergy:     (energy: 'chill' | 'medium' | 'intense') => void
   micMonitoringEnabled: boolean

@@ -58,12 +58,14 @@ const MODE_SWING: Record<string, number> = {
 }
 
 const SUBGENRE_SWING: Record<string, number> = {
-  'boom-bap':    0.30,
-  'trap':        0.10,
-  'drill':       0.11,
-  'lo-fi':       0.24,
-  'west-coast':  0.26,
-  'dirty-south': 0.18,
+  'boom-bap':    0.28,
+  'aftermath':   0.06,
+  'trap':        0.03,
+  'drill':       0.0,
+  'detroit':     0.04,
+  'lo-fi':       0.30,
+  'west-coast':  0.20,
+  'dirty-south': 0.12,
   'phonk':       0.14,
   'jersey-club': 0.08,
   'bounce':      0.21,
@@ -631,8 +633,10 @@ export function buildBassNotes(behavior: BassBehavior, rootMidi: number, density
 /** Maps sub-genre + organism state to the appropriate bass behavior */
 const SUBGENRE_BASS_MAP: Record<string, Record<string, BassBehavior>> = {
   'boom-bap':    { BREATHING: BassBehavior.Dub,        FLOW: BassBehavior.Walk },
+  'aftermath':   { BREATHING: BassBehavior.Lock,       FLOW: BassBehavior.Lock },
   'trap':        { BREATHING: BassBehavior.Trap,       FLOW: BassBehavior.Slide808 },
   'drill':       { BREATHING: BassBehavior.Slide808,   FLOW: BassBehavior.Lock },
+  'detroit':     { BREATHING: BassBehavior.Trap,       FLOW: BassBehavior.Lock },
   'lo-fi':       { BREATHING: BassBehavior.Breathe,    FLOW: BassBehavior.Walk },
   'west-coast':  { BREATHING: BassBehavior.WestCoast,  FLOW: BassBehavior.Funk },
   'dirty-south': { BREATHING: BassBehavior.DirtySouth, FLOW: BassBehavior.DirtySouth },
@@ -702,8 +706,10 @@ export function getBassFilterCutoff(mode: OrganismMode | string, pocket: number)
 /** Sub-genre specific filter cutoff targets */
 export const SUBGENRE_BASS_FILTER: Record<string, number> = {
   'boom-bap':    600,
+  'aftermath':   650,
   'trap':        800,
   'drill':       700,
+  'detroit':     850,
   'lo-fi':       400,
   'west-coast':  650,
   'dirty-south': 900,

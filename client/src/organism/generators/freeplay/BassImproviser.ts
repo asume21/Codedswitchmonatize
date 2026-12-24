@@ -3,9 +3,10 @@
 
 import type { ScheduledNote } from '../types'
 import type { FreeplayContext } from './types'
-import { midiToNote, swungTime, jitterVel, sectionKind, SectionKind } from './utils'
+import { midiToNote, swungTime, jitterVel, sectionKind, SectionKind, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
-import { bassVelocityForJob } from './score'
+import { bassVelocityForJob, slotsToDur } from './score'
+import { getRapStyle, type RapStyle } from '../rap/rapStyles'
 
 /** Same register rule as BassGenerator.bassRootFromMidi (33..48, pitch class kept). */
 function clampToBassRegister(midi: number): number {
@@ -48,7 +49,184 @@ function approachTone(nextRoot: number, ascending: boolean): number {
  *  - everything else (boom-bap/lo-fi/jazzy): a walking line through the chord's
  *    real tones into a chromatic approach on beat 4.
  */
+function bassPocketShiftSec(style: RapStyle, rng: () => number): number {
+  const baseMs = style.pocketMs.bass ?? 0
+  const jitMs = style.jitterMs > 0 ? (rng() * 2 - 1) * style.jitterMs : 0
+  return (baseMs + jitMs) / 1000
+}
+
+function kicksInBarForRap(ctx: FreeplayContext, bar: number, style: RapStyle, kind: SectionKind): number[] {
+  const fromCtx: number[] = []
+  for (const abs of ctx.kickTimes16ths) {
+    if (Math.floor(abs / 16) === bar) {
+      fromCtx.push(((Math.floor(abs) % 16) + 16) % 16)
+    }
+  }
+  const raw = fromCtx.length > 0
+    ? [...new Set(fromCtx)].sort((a, b) => a - b)
+    : [...(bar % 2 === 0 ? style.kicksA : style.kicksB)].sort((a, b) => a - b)
+
+  // Keep intro / breakdown spacious while still 100% kick-locked (subset of kicks)
+  if (kind === 'intro' || kind === 'breakdown') {
+    return raw.slice(0, 1)
+  }
+  return raw
+}
+
+/** Shortest written length that covers a gap; the next hit cuts the rest. */
+function heldDur(slots: number): string {
+  return [[2, '8n'], [3, '8n.'], [4, '4n'], [6, '4n.'], [8, '2n'], [12, '2n.']]
+    .find(([size]) => (size as number) >= slots)?.[1] as string ?? '1m'
+}
+
+/** The 16th where a held 808 starts sliding home, in every answer bar. */
+const HOME_SLIDE_SLOT = 14
+
+/** Where the 808 slides at the end of the answer bar, in semitones from the
+ *  root: onto the next chord's root when the harmony moves, otherwise up to the
+ *  chord's fifth or the octave and back down on the 1. Always a chord root,
+ *  fifth or octave, so always in key. The choice belongs to the section. */
+function homeSlide(ctx: FreeplayContext, root: number, nextRoot: number): number {
+  const up = ((nextRoot - root) % 12 + 12) % 12
+  if (up !== 0) return up > 7 ? up - 12 : up
+  const hasFifth = ctx.chordIntervals.includes(7)
+  return hasFifth && mulberry32(ctx.motifSeed + getSessionSalt() * 17)() < 0.5 ? 7 : 12
+}
+
+function buildRapBassNotes(ctx: FreeplayContext, style: RapStyle): ScheduledNote[] {
+  const root = clampToBassRegister(ctx.rootMidi)
+  const nextRoot = ctx.nextRootMidi === undefined ? root : clampToBassRegister(ctx.nextRootMidi)
+  const harmonyMoves = nextRoot !== root
+  const ascending = nextRoot > root
+  const kind = sectionKind(ctx.sectionName)
+  const seventh = ctx.chordIntervals.includes(11) && !ctx.chordIntervals.includes(10) ? 11 : 10
+  const slides = style.glideMs > 0 && (style.bass === 'kick808' || style.bass === 'drillSlide')
+  const home = slides ? homeSlide(ctx, root, nextRoot) : 0
+  const notes: ScheduledNote[] = []
+
+  // Collect per-bar kick slots first so legato durations can look ahead to the next bar's downbeat
+  const barKicks: number[][] = []
+  for (let bar = 0; bar < ctx.bars; bar++) {
+    barKicks.push(kicksInBarForRap(ctx, bar, style, kind))
+  }
+
+  for (let bar = 0; bar < ctx.bars; bar++) {
+    const isFinalBar = bar === ctx.bars - 1
+    const kicks = barKicks[bar]
+    const nextBarFirstKick = bar + 1 < ctx.bars ? (barKicks[bar + 1][0] ?? 0) : 0
+    const snareSet = new Set(style.snares)
+
+    kicks.forEach((slot, idx) => {
+      const isLastKickInPhrase = isFinalBar && idx === kicks.length - 1
+      const nextSlotAbs = idx + 1 < kicks.length
+        ? bar * 16 + kicks[idx + 1]
+        : (bar + 1) * 16 + nextBarFirstKick
+      const gapSlots = Math.max(1, nextSlotAbs - (bar * 16 + slot))
+
+      // Pitch selection: root by default. On the last kick before a chord change,
+      // play nextRoot (808 styles) or an approach tone (boom-bap / aftermath / lo-fi / g-funk).
+      let pitchMidi = root
+      // Only a late kick may lean into the next chord. A sparse section keeps one
+      // kick per bar, and that one would drag the next root across the whole bar.
+      let legato = false
+      const slidesHome = slides && bar % 2 === 1 && idx === kicks.length - 1
+      if (slides) {
+        if (slidesHome && slot > HOME_SLIDE_SLOT - 2 && idx > 0) {
+          // Too late in the bar to hold and bend: slide INTO this hit instead.
+          pitchMidi = root + home
+          legato = true
+        } else if (style.bass === 'drillSlide' && bar % 2 === 1 && idx === 1 && !slidesHome && ctx.chordIntervals.includes(7)) {
+          // Drill's mid-bar move: the first note slides up to the fifth.
+          pitchMidi = root + 7
+          legato = true
+        }
+      } else if (isLastKickInPhrase && harmonyMoves && slot >= 10) {
+        const is808Style = style.bass === 'kick808' || style.bass === 'drillSlide' || style.bass === 'kickStutter'
+        pitchMidi = is808Style ? nextRoot : approachTone(nextRoot, ascending)
+      } else if (style.bass === 'kickStutter' && slot !== 0 && idx % 3 === 2) {
+        pitchMidi = clampToBassRegister(root + 7)
+      } else if (style.bass === 'kick808' && slot >= 10 && bar % 2 === 1 && idx === kicks.length - 1 && ctx.rng() < 0.35) {
+        // Optional octave jump on one non-downbeat kick per 2 bars (kept same pitch class!)
+        pitchMidi = Math.min(52, root + 12)
+      }
+
+      let duration = '8n'
+      let slideSemitones: number | undefined
+      let slideAt16ths: number | undefined
+      if (style.bass === 'kickShort') {
+        const shortSlots = Math.max(1, Math.min(4, Math.round(gapSlots * 0.7)))
+        duration = slotsToDur(shortSlots)
+      } else if (slides) {
+        duration = heldDur(gapSlots)
+        if (slidesHome && !legato) {
+          slideSemitones = home
+          slideAt16ths = HOME_SLIDE_SLOT - slot
+        }
+      } else if (style.bass === 'kick808' || style.bass === 'drillSlide') {
+        // Legato 808: runs to the next kick, floored at an eighth ('8n') and simplified to standard sustained values ('8n' / '4n' / '2n' / '1m')
+        duration = gapSlots >= 12 ? '1m' : gapSlots >= 6 ? '2n' : gapSlots >= 3 ? '4n' : '8n'
+      } else if (style.bass === 'gfunkMelodic') {
+        duration = slotsToDur(Math.max(1, Math.min(4, Math.round(gapSlots * 0.75))))
+      } else if (style.bass === 'kickStutter') {
+        duration = gapSlots >= 3 ? '8n' : '16n'
+      }
+
+      notes.push({
+        pitch: midiToNote(pitchMidi),
+        duration,
+        velocity: bassVelocityForJob({
+          slot,
+          bar,
+          bars: ctx.bars,
+          kickSlots: ctx.kickTimes16ths,
+          leadBusy: ctx.leadBusy16ths,
+          energy: ctx.energy,
+          isResolution: isLastKickInPhrase,
+        }),
+        time: swungTime(bar, slot, ctx.swing),
+        microShift: bassPocketShiftSec(style, ctx.rng),
+        ...(style.glideMs > 0 ? { glideMs: style.glideMs } : {}),
+        ...(slideSemitones !== undefined ? { slideSemitones, slideAt16ths } : {}),
+        ...(legato ? { legato } : {}),
+      })
+    })
+
+    // G-funk melodic pickups: up to 2 short 16th pops per bar in kick gaps (slots 3, 11, 14, or 15), never on 4 or 12
+    if (style.bass === 'gfunkMelodic' && kind !== 'intro' && kind !== 'breakdown') {
+      const kickSet = new Set(kicks)
+      const pickupPool = [3, 11, 14, 15].filter(s => !kickSet.has(s) && !snareSet.has(s) && s !== 4 && s !== 12)
+      const maxPickups = ctx.density >= 0.55 ? 2 : 1
+      const chosen = pickupPool.filter(() => ctx.rng() < 0.65).slice(0, maxPickups)
+      for (const pSlot of chosen) {
+        // Octave pop or chord seventh (stays strictly a chord tone when 7th is in chordIntervals)
+        const hasSeventh = ctx.chordIntervals.includes(seventh)
+        const popMidi = hasSeventh && ctx.rng() < 0.45
+          ? clampToBassRegister(root + seventh)
+          : Math.min(52, root + 12)
+        notes.push({
+          pitch: midiToNote(popMidi),
+          duration: '16n',
+          velocity: jitterVel(0.58, ctx.rng),
+          time: swungTime(bar, pSlot, ctx.swing),
+          microShift: bassPocketShiftSec(style, ctx.rng),
+          ...(style.glideMs > 0 ? { glideMs: style.glideMs } : {}),
+        })
+      }
+    }
+  }
+
+  return notes.sort((a, b) => {
+    const [ba, bea, sa] = a.time.split(':').map(parseFloat)
+    const [bb, beb, sb] = b.time.split(':').map(parseFloat)
+    return (ba * 16 + bea * 4 + sa) - (bb * 16 + beb * 4 + sb)
+  })
+}
+
 export function buildFreeplayBassNotes(ctx: FreeplayContext): ScheduledNote[] {
+  const rapStyle = getRapStyle(ctx.subGenre)
+  if (rapStyle) {
+    return buildRapBassNotes(ctx, rapStyle)
+  }
   const root = clampToBassRegister(ctx.rootMidi)
   const kind = sectionKind(ctx.sectionName)
   const sustained = SUSTAINED_SUBGENRES.has(ctx.subGenre)

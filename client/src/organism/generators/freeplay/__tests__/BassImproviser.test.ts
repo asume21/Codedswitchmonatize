@@ -127,8 +127,8 @@ describe('BassImproviser', () => {
     // depends on the song cell's spacing (the bass lands on the shared idea, so
     // the gaps are no longer a fixed [0, 8]); what matters is that nothing is
     // shorter than an eighth.
-    expect(drop.every((n) => n.duration === '2n' || n.duration === '4n' || n.duration === '8n')).toBe(true)
-    expect(drop.some((n) => n.duration === '2n' || n.duration === '4n')).toBe(true)
+    expect(drop.every((n) => n.duration !== '16n')).toBe(true)
+    expect(drop.some((n) => n.duration.startsWith('2n') || n.duration.startsWith('4n'))).toBe(true)
     // The drop's weight is register, not note count.
     expect(new Set(drop.map((n) => n.pitch)).size).toBeLessThanOrEqual(2)
   })
@@ -171,29 +171,29 @@ describe('BassImproviser', () => {
   }
   const finalBar = (notes: { time: string }[]) => notes.filter(n => n.time.startsWith('3:'))
 
-  it('harmony HOLDING (next root == root) → the bass hits, it does not walk', () => {
+  it('harmony HOLDING (next root == root) → the bass locks to kicks on the root, it does not walk', () => {
     const notes = buildFreeplayBassNotes(ctx({ sectionName: 'verse', nextRootMidi: 36 }))
-    // verse hit pattern is [0, 8]; the final bar keeps both and adds no walk.
-    expect(finalBar(notes).length).toBeLessThanOrEqual(2)
+    // Final bar locks to the 3 kick anchors in ctx.kickTimes16ths (slots 0, 6, 10) on the root only
+    expect(finalBar(notes).length).toBe(3)
     const pitchClasses = new Set(notes.map(n => midiOf(n.pitch) % 12))
     expect(pitchClasses.size).toBe(1)   // root only — nothing to connect
   })
 
-  it('harmony MOVING → the final bar walks into the next root', () => {
-    // C2 (36) → Ab (44 in bass register): descending... 44 > 36, so ascending.
+  it('harmony MOVING → the final kick of boom-bap lands on a chromatic approach tone into the next root', () => {
+    // C2 (36) → Ab (44 in bass register): ascending, so approach tone is 44 - 1 = 43.
     const notes = buildFreeplayBassNotes(ctx({ subGenre: 'boom-bap', nextRootMidi: 44 }))
     const last = finalBar(notes)
-    expect(last.length).toBe(4)                       // root, fifth, third, approach
-    // The walk lands on the chromatic leading tone into the new root.
-    expect(midiOf(last[last.length - 1].pitch)).toBe(43)   // 44 - 1, approached from below
+    expect(last.length).toBe(3) // locked to the 3 kick slots in bar 3
+    expect(midiOf(last[last.length - 1].pitch)).toBe(43)
   })
 
-  it('trap MOVING → the 808 holds, then slides onto the next root', () => {
+  it('trap MOVING → the 808 locks to the kicks, holds its chord, and slides to the next root', () => {
     const notes = buildFreeplayBassNotes(ctx({ subGenre: 'trap', nextRootMidi: 41 }))
     const last = finalBar(notes)
-    expect(last.length).toBe(2)
-    expect(last[0].duration).toBe('2n')               // the 808 holds
-    expect(midiOf(last[1].pitch)).toBe(41)            // glides ONTO the next root
+    expect(last.length).toBe(3) // locked to the 3 kick slots in bar 3
+    const final = last[last.length - 1]
+    expect(midiOf(final.pitch) % 12).toBe(0) // still on its own chord when it hits
+    expect((midiOf(final.pitch) + final.slideSemitones!) % 12).toBe(41 % 12) // then slides home
   })
 
   it('the walk uses the chord\'s real third — major chord, no minor clash', () => {

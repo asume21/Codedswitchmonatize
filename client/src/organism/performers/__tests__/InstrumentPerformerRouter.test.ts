@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RAP_STYLES } from '../../generators/rap/rapStyles'
 import {
   canPerformRole,
   conformChordToInstrument,
@@ -6,9 +7,35 @@ import {
   midiToNote,
   noteToMidi,
   selectInstrumentPerformer,
+  setPerformerStyle,
 } from '../InstrumentPerformerRouter'
 import { INSTRUMENT_PERFORMERS } from '../InstrumentRegistry'
 import { INSTRUMENT_PERFORMERS_BY_ID } from '../InstrumentRegistry'
+
+describe('casting by the style the performer picked', () => {
+  afterEach(() => setPerformerStyle(null))
+
+  it('every style casts only its own band, whatever the mode', () => {
+    for (const [id, style] of Object.entries(RAP_STYLES)) {
+      setPerformerStyle(id)
+      for (const role of ['lead', 'bass', 'chord'] as const) {
+        for (const performer of style.band[role]) {
+          expect(canPerformRole(INSTRUMENT_PERFORMERS_BY_ID.get(performer)!, role), `${id} ${role} ${performer}`).toBe(true)
+        }
+        for (let i = 0; i < 15; i++) {
+          reseedPerformerSelection()
+          const pick = selectInstrumentPerformer({ role, mode: 'heat', energy: 0.8 })
+          expect(style.band[role], `${id} ${role}`).toContain(pick.id)
+        }
+      }
+    }
+  })
+
+  it('an instrument picked by hand still wins', () => {
+    setPerformerStyle('trap')
+    expect(selectInstrumentPerformer({ role: 'lead', mode: 'heat', energy: 0.5, explicitId: 'sax' }).id).toBe('sax')
+  })
+})
 
 describe('InstrumentPerformerRouter', () => {
   // Selection carries a per-start variety seed (reseedPerformerSelection).

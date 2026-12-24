@@ -32,6 +32,8 @@ import {
 } from '@shared/arrangement'
 import { setActiveArrangementTemplate, setArrangementFromPlan } from '../state/ProducerArrangement'
 import { voiceChord, type Voicing, type VoicingStyle } from './voicing'
+import { getRapStyle, type RapStyle } from '../generators/rap/rapStyles'
+import { getSessionSalt } from '../generators/freeplay/utils'
 
 // ── Music-theory primitives ──────────────────────────────────────────
 
@@ -127,10 +129,12 @@ function progressionSignature(prog: ParsedProgression): string {
 // Hip-hop and rap lean heavily on natural minor and Dorian. Major exists
 // for chill / lo-fi sub-genres but isn't the default.
 const SCALE_INTERVALS = {
-  minor:  [0, 2, 3, 5, 7, 8, 10],   // natural minor (Aeolian)
-  dorian: [0, 2, 3, 5, 7, 9, 10],   // boom-bap / jazz-rap default
-  major:  [0, 2, 4, 5, 7, 9, 11],   // lo-fi / chill
-  phrygian: [0, 1, 3, 5, 7, 8, 10], // darker — phonk / drill
+  minor:          [0, 2, 3, 5, 7, 8, 10],   // natural minor (Aeolian)
+  harmonic_minor: [0, 2, 3, 5, 7, 8, 11],   // Aftermath / Drill dark leading tone
+  dorian:         [0, 2, 3, 5, 7, 9, 10],   // boom-bap / G-funk / jazz-rap
+  major:          [0, 2, 4, 5, 7, 9, 11],   // lo-fi / chill
+  phrygian:       [0, 1, 3, 5, 7, 8, 10],   // darker — dirty-south / phonk / gravel
+  lydian:         [0, 2, 4, 6, 7, 9, 11],   // glow
 } as const
 
 export type ScaleType = keyof typeof SCALE_INTERVALS
@@ -160,9 +164,11 @@ export function scaleNotesForKey(
 const DEFAULT_PROGRESSIONS: Record<string, string[]> = {
   'boom-bap':    ['Cm7', 'Fm7', 'G7', 'Cm7'],
   'boom bap':    ['Cm7', 'Fm7', 'G7', 'Cm7'],
+  'aftermath':   ['Cm', 'Ab', 'Cm', 'G'],
   'lo-fi':       ['Cmaj7', 'Em7', 'Fmaj7', 'G7'],
   'trap':        ['Cm', 'Ab', 'Bb', 'Cm'],
   'drill':       ['Cm', 'Gm', 'Bb', 'Ab'],
+  'detroit':     ['Ab', 'Bb', 'Cm', 'Cm'],
   'r&b':         ['Cmaj7', 'Am7', 'Dm7', 'G7'],
   'r&b-soul':    ['Cmaj7', 'Am7', 'Dm7', 'G7'],
   'soul':        ['Am7', 'Dm7', 'G7', 'Cmaj7'],
@@ -181,17 +187,19 @@ const DEFAULT_PROGRESSIONS: Record<string, string[]> = {
 // Scales each sub-genre prefers. Generators read this so passing notes feel
 // idiomatic — boom-bap wants dorian sevenths, drill wants phrygian flats.
 const SUB_GENRE_SCALES: Record<string, ScaleType> = {
-  'boom-bap':    'dorian',
+  'boom-bap':    'minor',
   'boom bap':    'dorian',
-  'lo-fi':       'major',
+  'aftermath':   'harmonic_minor',
+  'lo-fi':       'dorian',
   'trap':        'minor',
-  'drill':       'phrygian',
+  'drill':       'harmonic_minor',
+  'detroit':     'minor',
   'r&b':         'major',
   'r&b-soul':    'major',
   'soul':        'dorian',
   'chill':       'major',
   'west-coast':  'dorian',
-  'dirty-south': 'minor',
+  'dirty-south': 'phrygian',
   'phonk':       'phrygian',
   'afrobeat':    'minor',
   'afrobeats':   'minor',
@@ -341,14 +349,58 @@ export class Conductor {
     this.progression = this.buildProgression()
   }
 
+  /** Scale the performer chose by hand (null = follow the style). */
+  private userScale: number[] | null = null
+
+  getUserScale(): readonly number[] | null {
+    return this.userScale
+  }
+
+  setUserScale(intervals: number[] | null): void {
+    if (JSON.stringify(intervals) === JSON.stringify(this.userScale)) return
+    this.userScale = intervals ? [...intervals] : null
+    if (getRapStyle(this.subGenre)) this.pickNewProgression()
+  }
+
+  /** Switch style AND its harmony now. setSubGenre() alone loads the generic default. */
+  switchStyle(subGenre: string): void {
+    this.setSubGenre(subGenre)
+    this.pickNewProgression()
+  }
+
   // ── Building progressions ────────────────────────────────────────
+
+  private buildRapProgression(style: RapStyle): ParsedChord[] {
+    // Thirds are stacked by scale step, so only a 7-note scale can voice chords.
+    const scale = this.userScale?.length === 7 ? this.userScale : style.scale
+    const L = scale.length
+    const progs = style.progressions
+    const degrees = progs[Math.abs(getSessionSalt()) % progs.length] ?? progs[0]
+    const keyPC = this.getKeyPitchClass()
+    const events: ChordEvent[] = degrees.map((deg) => {
+      const semiAt = (step: number) => {
+        const oct = Math.floor(step / L)
+        const idx = ((step % L) + L) % L
+        return oct * 12 + scale[idx]
+      }
+      const rootOffset = ((semiAt(deg) % 12) + 12) % 12
+      const third = semiAt(deg + 2) - semiAt(deg)
+      const fifth = semiAt(deg + 4) - semiAt(deg)
+      const intervals = [0, third, fifth]
+      if (style.extensions.includes(7)) intervals.push(semiAt(deg + 6) - semiAt(deg))
+      if (style.extensions.includes(9)) intervals.push(semiAt(deg + 8) - semiAt(deg))
+      const rootName = NOTE_NAMES[((keyPC + rootOffset) % 12 + 12) % 12]
+      const qual = third === 3 ? (style.extensions.includes(9) ? 'm9' : style.extensions.includes(7) ? 'm7' : 'm')
+        : third === 4 ? (style.extensions.includes(9) ? 'maj9' : style.extensions.includes(7) ? 'maj7' : '')
+        : 'dim'
+      return { rootOffset, intervals, label: `${rootName}${qual}` }
+    })
+    return events.map((ev) => chordEventToParsed(ev, keyPC))
+  }
 
   private buildProgression(): ParsedChord[] {
     const symbols = DEFAULT_PROGRESSIONS[this.subGenre]
                  ?? DEFAULT_PROGRESSIONS['hip-hop']
-    // The default-library path always clears the bank signature so a
-    // subsequent setKeyByPitchClass() rebuilds via the same library, not
-    // by re-voicing a stale bank progression.
     this.lastBankSignature = null
     return symbols
       .map((symbol) => this.transposeToKey(symbol))
@@ -456,6 +508,7 @@ export class Conductor {
    * returns [0, 2, 3, 5, 7, 8, 10]. Melody uses this as `currentScale`.
    */
   scaleIntervals(): number[] {
+    if (this.userScale) return [...this.userScale]
     return [...SCALE_INTERVALS[this.scale]]
   }
 
@@ -621,6 +674,15 @@ export class Conductor {
    */
   pickNewProgression(): void {
     if (this.progressionLocked) return
+    const rapStyle = getRapStyle(this.subGenre)
+    if (rapStyle && rapStyle.progressions.length > 0) {
+      this.progression = this.buildRapProgression(rapStyle)
+      this.chordIndex = 0
+      this.progressionVersion++
+      const chord = this.currentChord()
+      for (const cb of this.chordChangeListeners) cb(chord)
+      return
+    }
     const mode = this.scoreContext.mode || 'smoke'
     const keyPC = this.getKeyPitchClass()
     let chosen: ParsedProgression | null = null

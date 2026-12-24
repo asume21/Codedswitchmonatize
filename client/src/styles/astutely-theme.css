@@ -190,8 +190,11 @@ div:not(.absolute):not(.relative):not(.flex):not(.flex-col):not(.flex-row) {
   transition: box-shadow 0.2s ease !important;
 }
 
-/* BUTTONS - Global Override */
-button, .btn, [class*="Button"], [role="button"], [data-radix-collection-item] {
+/* BUTTONS - Global Override
+   .organism-live styles its own controls: these !important rules
+   beat its inline styles and hid Wake and every on/off state. :where() keeps the exclusion at
+   zero specificity so nothing else in the studio changes. */
+button:not(:where(.organism-live *)), .btn:not(:where(.organism-live *)), [class*="Button"]:not(:where(.organism-live *)), [role="button"]:not(:where(.organism-live *)), [data-radix-collection-item]:not(:where(.organism-live *)) {
   letter-spacing: 0.02em !important;
   font-weight: 500 !important;
   font-size: 0.9rem !important;
@@ -202,7 +205,7 @@ button, .btn, [class*="Button"], [role="button"], [data-radix-collection-item] {
   transition: all 0.16s ease !important;
 }
 
-button:hover, .btn:hover, [role="button"]:hover, [class*="Button"]:hover {
+button:hover:not(:where(.organism-live *)), .btn:hover:not(:where(.organism-live *)), [role="button"]:hover:not(:where(.organism-live *)), [class*="Button"]:hover:not(:where(.organism-live *)) {
   background: rgba(6, 182, 212, 0.1) !important;
   border-color: rgba(6, 182, 212, 0.35) !important;
   box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.12) !important;
@@ -219,7 +222,7 @@ button:hover, .btn:hover, [role="button"]:hover, [class*="Button"]:hover {
 }
 
 /* INPUTS & FORM ELEMENTS */
-input, textarea, select, [class*="Input"], [class*="Textarea"], [class*="Select"] {
+input:not(:where(.organism-live *)), textarea:not(:where(.organism-live *)), select:not(:where(.organism-live *)), [class*="Input"]:not(:where(.organism-live *)), [class*="Textarea"]:not(:where(.organism-live *)), [class*="Select"]:not(:where(.organism-live *)) {
   background: rgba(0, 0, 0, 0.7) !important;
   border: 1px solid rgba(6, 182, 212, 0.4) !important;
   color: #f8fafc !important;
@@ -227,7 +230,7 @@ input, textarea, select, [class*="Input"], [class*="Textarea"], [class*="Select"
   padding: 0.5rem !important;
 }
 
-input:focus, textarea:focus, select:focus {
+input:focus:not(:where(.organism-live *)), textarea:focus:not(:where(.organism-live *)), select:focus:not(:where(.organism-live *)) {
   border-color: #06b6d4 !important;
   box-shadow: 0 0 15px rgba(6, 182, 212, 0.3) !important;
   outline: none !important;

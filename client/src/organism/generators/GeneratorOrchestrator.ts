@@ -17,12 +17,12 @@ import { MusicalDirector }     from '../state/MusicalDirector'
 import type { MusicalState, HipHopSubGenre } from '../state/MusicalState'
 import { SUBGENRE_BPM } from '../state/MusicalState'
 import { getProducerArrangementTotalBars, getProducerArrangementSlot, setArrangementFromPlan, clearArrangementFromPlan } from '../state/ProducerArrangement'
-import { buildSubGenrePattern, mutatePattern, swingForSubGenre } from './patterns/DrumPatternLibrary'
+import { buildSubGenrePattern, mutatePattern, swingForSubGenre, setGlobalSwingOverride } from './patterns/DrumPatternLibrary'
 import { setBassSwingFromSubGenre } from './patterns/BassPatternLibrary'
 import { orgLog } from '../../lib/perf/organismLog'
 import { pickIntroLead, introMultipliers, type IntroRole } from './introBuild'
 import type { InstrumentPerformerId } from '../performers'
-import { reseedPerformerSelection } from '../performers'
+import { reseedPerformerSelection, setPerformerStyle } from '../performers'
 import { getConductor } from '../conductor/Conductor'
 import { planPreDropMoment, planDropEntryBoost } from './freeplay/ArrangementMoments'
 import { planAnswer, planInstrumentalAnswer, melodyIsQuiet, type DuetCue } from '../conductor/duet'
@@ -34,6 +34,8 @@ import { GeneratorBase } from './GeneratorBase'
 import type { GeneratorEvent } from '../session/types'
 import type { MelodicLoopPlayer } from '../loops/MelodicLoopPlayer'
 import type { AceStemLayer } from '../loops/AceStemLayer'
+import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
+import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey } from './freeplay/utils'
 import { clearMotifs } from './freeplay/motif'
 import { setSampleCell, cellFromOnsetGrid, setSongCellStyle } from './freeplay/songCell'
@@ -380,7 +382,7 @@ export class GeneratorOrchestrator {
       // a brief audio gap right at the section boundary ("sound dies on
       // the pocket"). Idempotency check fixes it cleanly.
       const currentSubGenre = this.director.getState().subGenre
-      if (preset.drumPattern !== currentSubGenre) {
+      if (!this.stylePinned && preset.drumPattern !== currentSubGenre) {
         this.director.forceSubGenre(preset.drumPattern as HipHopSubGenre)
       }
     })
@@ -684,6 +686,8 @@ export class GeneratorOrchestrator {
     // (deterministic motif seeding), over the SAME default progression.
     reseedPerformerSelection()
     this.melody.reseed()
+    this.texture.castForNewBeat(getSessionSalt())
+    this.drum.castForNewBeat(getSessionSalt())
     getConductor().pickNewProgression()
 
     if (this._loopPack) {
@@ -1686,9 +1690,17 @@ export class GeneratorOrchestrator {
 
   getHookSeat(): HookSeat { return this.hookSeat }
 
-  /** Loops a melody phrase holds before varying (1 = vary every loop). */
+  /** Loops a melody phrase holds before varying (0 = locked forever; 1..32 = vary every N loops). */
   setMelodyEvolveLoops(loops: number): number {
+    if (!Number.isFinite(loops) || loops <= 0) {
+      this.melodyEvolveLoops = 0
+      this.melody.setPhraseVariation(0)
+      this.melody.setPhraseLocked(true)
+      orgLog('melodyEvolve', { loops: 0, locked: true })
+      return 0
+    }
     this.melodyEvolveLoops = Math.max(1, Math.min(32, Math.round(loops)))
+    this.applyPhraseLocks()
     orgLog('melodyEvolve', { loops: this.melodyEvolveLoops })
     return this.melodyEvolveLoops
   }
@@ -2147,6 +2159,7 @@ export class GeneratorOrchestrator {
     if (this.drumEnabled)   this.drum.processFrame(physics, organism)
     if (this.bassEnabled)   this.bass.processFrame(physics, organism)
     if (this.melodyEnabled) this.melody.processFrame(physics, organism)
+    this.texture.setChordPerformer(this.chord.getPerformerId())
     this.texture.processFrame(physics, organism)
     if (this.chordEnabled) {
       this.syncLeadBusyToChords()
@@ -2212,35 +2225,25 @@ export class GeneratorOrchestrator {
     setBassSwingFromSubGenre(subGenre)
     this.chord.setSwing(swing)
     this.melody.setSwing(swing)
-    this.bass.setSubGenre(subGenre)
+    const rapStyle = getRapStyle(subGenre)
+    if (rapStyle) {
+      this.barsPerChord = rapStyle.barsPerChord
+    }
     // Tell the drum kit which genre we're in so it re-ranks voice pools
     // by DSP profile score (sub weight, punch, brightness) not hardcoded names.
     this.drum.setGenreTarget(subGenre)
-    // Jam mode (no arrangement): this is the band's style — publish it as the
-    // one authoritative song-cell key so all generators share one idea.
-    //
-    // The guard makes that comment true. Unguarded, this also fired in song mode,
-    // where scoreSection() (see setSongCellStyle below, ~line 1949) is the real
-    // owner and publishes `aiOverride?.subGenre ?? musicalState.subGenre`. With an
-    // AIDirector directive live the two disagree — this writes the physics
-    // classifier's sub-genre, that writes the AI's — and since a DIFFERENT style
-    // re-rolls the salt, the whole band's cell key could change partway through a
-    // section that is supposed to be a locked loop.
     if (!this.arrangementEnabled) {
       setSongCellStyle(subGenre)
     }
 
-    // Rebuild drum pattern with sub-genre-specific variant.
-    // force=true bypasses the 500ms throttle so a preset's subgenre pattern
-    // always wins even when called immediately after a state-transition rebuild.
-    // The drumEnabled gate ensures sub-genre changes can't resurrect drums the
-    // user has soloed off — DrumGenerator.loadGeneratedPattern enforces the
-    // same invariant, this is belt-and-suspenders.
+    // Step 5 (Diagnosis #2 fix): ALWAYS build drums FIRST so buildDrumHits pushes
+    // fresh setKickAnchors to bass, chords, and melody BEFORE bass.setSubGenre()
+    // triggers a bass Part rebuild!
+    const nextHits = this.buildDrumHits(subGenre, this.director.getState().drums.variantIndex)
     if (this.drumEnabled) {
-      this.drum.loadGeneratedPattern(this.buildDrumHits(subGenre, this.director.getState().drums.variantIndex), true)
+      this.drum.loadGeneratedPattern(nextHits, true)
     }
-
-    // Bass is rebuilt immediately above so the rhythm section changes as one.
+    this.bass.setSubGenre(subGenre)
 
     // Emit event for UI
     window.dispatchEvent(new CustomEvent('organism:subgenre-change', {
@@ -2282,6 +2285,7 @@ export class GeneratorOrchestrator {
     const anchors = extractKickSlots(mutated)
     this.bass.setKickAnchors(anchors)
     this.chord.setKickAnchors(anchors)
+    this.melody.setKickAnchors(anchors)
     const pocket = this.drum.getGroovePocket()
     this.bass.setGroovePocket(pocket)
     this.chord.setGroovePocket(pocket)
@@ -2338,6 +2342,7 @@ export class GeneratorOrchestrator {
     )
     this.bass.setKickAnchors(anchors)
     this.chord.setKickAnchors(anchors)
+    this.melody.setKickAnchors(anchors)
     const pocket = this.drum.getGroovePocket()
     this.bass.setGroovePocket(pocket)
     this.chord.setGroovePocket(pocket)
@@ -2485,18 +2490,64 @@ export class GeneratorOrchestrator {
   }
 
   /**
+   * The performer picked the style by name: keep it until they pick another, and
+   * cast the band from it. Unpinning hands style, cast and scale back to presets.
+   */
+  setStylePinned(pinned: boolean): void {
+    this.stylePinned = pinned
+    this.director.setSubGenrePinned(pinned)
+    if (!pinned) {
+      setPerformerStyle(null)
+      this.playTypeBeat(null)
+      getConductor().setUserScale(null)
+    }
+  }
+  private stylePinned = false
+
+  /** Riffs and rhythms are remembered per family, so without the clear a second
+   *  type beat of the same family would open with the first one's ideas. */
+  private playTypeBeat(style: RapStyle | null): void {
+    if (!setActiveRapStyle(style)) return
+    clearMotifs()
+    clearCompCounters()
+    clearMelodyMotifs()
+  }
+
+  /** The mic went away: drop its last frame's biases instead of freezing on them. */
+  clearPerformerState(): void {
+    this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier)
+    this.drum.setHatDensityMultiplier(this.hatDensityMultiplier * this.hatArcMultiplier)
+    this.melody.setPerformerFeatures(0.5, 0.5, 4)
+    this.chord.setPerformerEnergy(0.5)
+  }
+
+  /**
    * Live preset swap — change sub-genre + BPM without teardown. Patterns
    * rebuild via the director's sub-genre listener, and an explicit
    * regenerateAll() ensures bass/melody/chord rebuild as well.
    */
-  swapSubGenre(subGenre: HipHopSubGenre, bpm?: number): void {
+  swapSubGenre(subGenre: HipHopSubGenre, bpm?: number, typeBeat: RapStyle | null = null): void {
     if (bpm != null) this.setBpm(bpm)
     // A preset swap is a CLEAN CUT, not a section crossfade. Stop the outgoing
     // preset's parts immediately so they can't keep looping for the ~1–2 bars of
     // the seamless-handoff lead and stack audibly over the incoming preset (the
     // "presets pile over each other" bug on a live swap). The rebuild below then
     // builds fresh parts for the new sub-genre.
-    this.cutActivePartsForSwap()
+    // Exception: a style picked by name mid-performance. Cutting there left up to
+    // two bars of dead air, so the old beat carries to the next downbeat, where
+    // every generator hands off on the same tick (see getLivePartStart).
+    if (!this.stylePinned || !this.running) this.cutActivePartsForSwap()
+    this.clearAIDirectives()   // written for the outgoing style
+    this.playTypeBeat(this.stylePinned ? typeBeat : null)
+    // Harmony, song cell and cast switch WITH the drums. With Song Mode on they
+    // used to wait for the next section, so a new style played the old chords.
+    getConductor().switchStyle(subGenre)
+    setSongCellStyle(subGenre)
+    if (this.stylePinned) {
+      setPerformerStyle(subGenre)
+      this.melody.refreshPerformer()
+      this.chord.refreshPerformer()   // bass re-casts itself on every rebuild
+    }
     this.isForcingSubGenre = true
     try {
       this.director.forceSubGenre(subGenre)
@@ -2610,7 +2661,9 @@ export class GeneratorOrchestrator {
       // figure or a fresh one every rebuild. Derived from the bar count, so it
       // can only change ON a loop boundary and never part-way through a phrase.
       const loopIndex = Math.floor(barNumber / DRUM_CORE_BARS)
-      const variation = Math.floor(loopIndex / this.melodyEvolveLoops) % MELODY_VARIATIONS
+      const variation = this.melodyEvolveLoops <= 0
+        ? 0
+        : Math.floor(loopIndex / this.melodyEvolveLoops) % MELODY_VARIATIONS
       this.melody.setPhraseVariation(variation)
       // Chords evolve on the SAME clock, so the band varies together rather
       // than each seat drifting on its own schedule.
@@ -2725,9 +2778,12 @@ export class GeneratorOrchestrator {
     // Merge AI directive if one was buffered for this section
     const aiOverride = this.aiDirectiveOverrides.get(section.name)
     const musicalState = this.director.getState()
-    const scoreSubGenre = aiOverride?.subGenre ?? musicalState.subGenre
+    // A style the performer picked outranks the AI's: otherwise drums played the
+    // pick while chords and melody played whatever the AI had named.
+    const aiStyle = this.stylePinned ? undefined : aiOverride
+    const scoreSubGenre = aiStyle?.subGenre ?? musicalState.subGenre
     const scoreEnergy = aiOverride?.energy ?? musicalState.energy
-    const scoreGroove = aiOverride?.groove ?? scoreSubGenre
+    const scoreGroove = aiStyle?.groove ?? scoreSubGenre
 
     const conductor = getConductor()
     conductor.setSubGenre(scoreSubGenre)
@@ -2772,19 +2828,13 @@ export class GeneratorOrchestrator {
       } else {
         conductor.pickNewProgression()
       }
-    } else if (sectionBar % 4 === 3) {
-      // Harmonic rhythm = one chord per FOUR bars. Two-bar changes rebuilt the
-      // melody/bass/chord parts every ~3s at trap tempos — no phrase ever
-      // completed, producing the "constant restart" feel. Four bars matches
-      // real hip-hop pacing: the groove locks in, the melody develops over
-      // it, and the chord shift on bar 5 feels like a natural musical breath.
-      //
-      // Advance on the bar BEFORE the 4-bar boundary (sectionBar % 4 === 3)
-      // so generators rebuild on the next processFrame and their new parts
-      // land exactly on the even downbeat (getLivePartStart adds one bar of
-      // lead). Advancing on the boundary itself shifted the audible chord
-      // change a full bar late.
-      conductor.advanceChord()
+    } else {
+      const styleBarsPerChord = getRapStyle(this.director.getState().subGenre)?.barsPerChord ?? 4
+      if (sectionBar % styleBarsPerChord === styleBarsPerChord - 1) {
+        // Advance on the bar BEFORE the style's barsPerChord boundary (1 or 2 for rap styles,
+        // 4 for non-rap) so generators rebuild on the next processFrame and land on the bar line.
+        conductor.advanceChord()
+      }
     }
 
     const drumsMultiplier = featuredArrangementMultiplier(
@@ -3376,11 +3426,37 @@ export class GeneratorOrchestrator {
     this.melody.setRootAndScale(rootPitchClass, intervals)
     this.chord.setRootPitchClass(rootPitchClass)
     this.director.setScale(rootPitchClass, intervals)
-    // Conductor must track the detected key too — before Phase 4 it stayed at
-    // its default 'C' regardless of vocal pitch, which meant bass and melody
-    // (which already read Conductor) were silently locked to C. Re-voices the
-    // active progression so harmony pitches up/down with the detected key.
     getConductor().setKeyByPitchClass(rootPitchClass)
+  }
+
+  /** Thin live-surface setters over existing generator nodes (no new audio nodes). */
+  setKeyScale(root: number, intervals: number[]): void {
+    const safeRoot = ((Math.trunc(Number.isFinite(root) ? root : 0) % 12) + 12) % 12
+    const safeIntervals = Array.isArray(intervals) && intervals.length > 0 ? intervals : [0, 2, 3, 5, 7, 8, 10]
+    getConductor().setUserScale(safeIntervals)
+    this.setDetectedScale(safeRoot, safeIntervals)
+  }
+
+  setReverbAmount(amount01: number): void {
+    this.chord.setReverbSendAmount(amount01)
+    this.melody.setReverbSendAmount(amount01)
+  }
+
+  setDelayAmount(amount01: number): void {
+    this.melody.setDelaySendAmount(amount01)
+  }
+
+  /** Route live Swing slider through the single swingForSubGenre source. */
+  setLiveSwing(swing01: number | null): void {
+    setGlobalSwingOverride(swing01)
+    const subGenre = this.director.getState().subGenre as HipHopSubGenre
+    const effective = swingForSubGenre(subGenre)
+    setBassSwingFromSubGenre(subGenre)
+    this.chord.setSwing(effective)
+    this.melody.setSwing(effective)
+    if (this.running) {
+      this.regenerateAll()
+    }
   }
 
   /**

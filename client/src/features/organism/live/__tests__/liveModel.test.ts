@@ -1,0 +1,142 @@
+import { describe, it, expect } from 'vitest'
+import { OState } from '../../../../organism/state/types'
+import {
+  stateCells,
+  sectionIndex,
+  voiceLabel,
+  chordLabel,
+  tapTempo,
+  levelToMultiplier,
+  DEFAULT_LEVELS,
+  loadScenes,
+  saveScenes,
+  cloneDefaultScenes,
+  createSafeEngineActions,
+  sceneStorageKey,
+} from '../liveModel'
+
+function makeFakeStorage(initial: Record<string, string> = {}) {
+  const map = new Map<string, string>(Object.entries(initial))
+  return {
+    map,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v)
+    },
+  }
+}
+
+describe('liveModel (Task 3)', () => {
+  it('computes stateCells tones accurately for dormant and active states', () => {
+    const dormant = stateCells(OState.Dormant, false)
+    expect(dormant.map((c) => c.tone)).toEqual(['current', 'idle', 'idle', 'idle'])
+
+    const flow = stateCells(OState.Flow, true)
+    expect(flow.map((c) => c.tone)).toEqual(['passed', 'passed', 'passed', 'current'])
+  })
+
+  it('maps engine section names onto the 5 section strip indices', () => {
+    expect(sectionIndex('intro')).toBe(0)
+    expect(sectionIndex('verse')).toBe(1)
+    expect(sectionIndex('build')).toBe(2)
+    expect(sectionIndex('hook')).toBe(2)
+    expect(sectionIndex('breakdown')).toBe(3)
+    expect(sectionIndex('drop')).toBe(4)
+    expect(sectionIndex('drop2')).toBe(4)
+    expect(sectionIndex('outro')).toBe(-1)
+    expect(sectionIndex('none')).toBe(-1)
+  })
+
+  it('formats voiceLabel and chordLabel cleanly', () => {
+    expect(voiceLabel(false, true)).toBe('Mic off')
+    expect(voiceLabel(true, false)).toBe('Waiting')
+    expect(voiceLabel(true, true)).toBe('Active')
+
+    expect(chordLabel(null)).toBe('—')
+    expect(chordLabel({ rootOffset: 0, intervals: [0, 3, 7], label: 'i' }, 5)).toBe('Fm')
+    expect(chordLabel({ symbol: 'Cm7' })).toBe('Cm7')
+  })
+
+  it('levelToMultiplier never returns 0 (quiet never means off)', () => {
+    for (const role of Object.keys(DEFAULT_LEVELS) as Array<keyof typeof DEFAULT_LEVELS>) {
+      expect(levelToMultiplier(role, 0)).toBeGreaterThan(0)
+      // Untouched slider = the tuned mix, so Wake doesn't re-balance the band
+      expect(levelToMultiplier(role, DEFAULT_LEVELS[role])).toBeCloseTo(1, 5)
+      expect(levelToMultiplier(role, 1)).toBeGreaterThan(1)
+    }
+  })
+
+  it('Review Focus 5: tapTempo requires >=3 taps within 2.5s and clamps to 60–180 BPM', () => {
+    let state = tapTempo([], 1000)
+    expect(state.bpm).toBeNull()
+    state = tapTempo(state.taps, 1500)
+    expect(state.bpm).toBeNull() // only 2 taps -> no BPM change
+    state = tapTempo(state.taps, 2000)
+    expect(state.bpm).toBe(120)
+
+    // Fast taps (100 ms apart = 600 BPM) clamp to 180
+    let fast = tapTempo([], 0)
+    fast = tapTempo(fast.taps, 100)
+    fast = tapTempo(fast.taps, 200)
+    expect(fast.bpm).toBe(180)
+
+    // Slow taps (2000 ms apart = 30 BPM) clamp to 60
+    let slow = tapTempo([], 0)
+    slow = tapTempo(slow.taps, 2000)
+    slow = tapTempo(slow.taps, 4000)
+    expect(slow.bpm).toBe(60)
+
+    // Gap > 2500 ms resets tap window
+    const reset = tapTempo(slow.taps, 7000)
+    expect(reset.taps).toEqual([7000])
+    expect(reset.bpm).toBeNull()
+  })
+
+  it('Review Focus 4: loadScenes ignores another user key, malformed JSON, out-of-range numbers, and guests never write', () => {
+    const scenesA = cloneDefaultScenes()
+    scenesA[0].name = 'User A Custom'
+    scenesA[0].bpm = 155
+
+    const storage = makeFakeStorage()
+    expect(saveScenes('user-a', scenesA, storage)).toBe(true)
+
+    // Guest cannot write and always gets defaults
+    expect(saveScenes(null, scenesA, storage)).toBe(false)
+    expect(loadScenes(null, storage)[0].name).toBe('Cypher')
+
+    // User B does NOT read User A's scenes
+    expect(loadScenes('user-b', storage)[0].name).toBe('Cypher')
+    expect(loadScenes('user-a', storage)[0].name).toBe('User A Custom')
+
+    // Malformed JSON -> defaults
+    const badJson = makeFakeStorage({ [sceneStorageKey('user-a')]: '{bad json' })
+    expect(loadScenes('user-a', badJson)[0].bpm).toBe(142)
+
+    // Out-of-range numbers (bpm: 9999) -> defaults
+    const outOfRange = cloneDefaultScenes()
+    ;(outOfRange[0] as any).bpm = 9999
+    const hostileBpm = makeFakeStorage({ [sceneStorageKey('user-a')]: JSON.stringify(outOfRange) })
+    expect(loadScenes('user-a', hostileBpm)[0].bpm).toBe(142)
+  })
+
+  it('Review Focus 1: safe engine actions no-op cleanly when engines are null before first Wake', () => {
+    const actions = createSafeEngineActions({
+      orchestrator: null,
+      mixEngine: null,
+      physicsEngine: null,
+    })
+
+    expect(() => {
+      actions.setBpm(140)
+      actions.setKeyScale(5, 'minor')
+      actions.setStyle('trap', 140)
+      actions.setMode('heat')
+      actions.setChannelMuted('drum', true)
+      actions.setSolo('bass')
+      actions.setMasterLevel(0.8)
+      actions.setFx({ reverb: 0.3, delay: 0.2, drive: 0.2, cutoff: 1 })
+      actions.setMutationRate(0.5)
+      actions.setSwing(0.15)
+    }).not.toThrow()
+  })
+})

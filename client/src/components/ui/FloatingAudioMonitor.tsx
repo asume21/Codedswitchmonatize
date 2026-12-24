@@ -23,6 +23,7 @@ import {
   setMonitorVolume as setMonitorGainVolume,
 } from '@/lib/micMonitor';
 import { useOrganismActivation, useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
+import { useLiveWake } from '@/features/organism/live/liveSession';
 
 // Mic monitoring lives in lib/micMonitor.ts — it is audio plumbing, not UI, and
 // as module globals in here it could not be tested. The version that lived here
@@ -42,6 +43,7 @@ let audioIdCounter = 0;
 
 function OrganismMiniControls() {
   const organism = useOrganismSafe();
+  const wake = useLiveWake();
   const { isActivated, activate } = useOrganismActivation();
   const [elapsed, setElapsed] = useState(0);
   const elapsedRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -99,7 +101,7 @@ function OrganismMiniControls() {
   }
 
   const {
-    isRunning, isRecording, start, stop, startRecording, stopRecording,
+    isRunning, isRecording, stop, startRecording, stopRecording,
     downloadSession, lastSavedSession,
     latchMode, setLatchMode,
     isPatternLocked, toggleStoryMode,
@@ -132,7 +134,7 @@ function OrganismMiniControls() {
       {/* Control buttons */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <button
-          onClick={isRunning ? stop : start}
+          onClick={() => (isRunning ? stop() : void wake())}
           className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-bold transition-colors ${
             isRunning
               ? 'bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30'

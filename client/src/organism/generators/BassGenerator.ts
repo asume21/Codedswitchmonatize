@@ -44,6 +44,7 @@ import {
 import { getConductor } from '../conductor/Conductor'
 import { applyGroovePocket } from './groove'
 import { retirePart } from './partLifecycle'
+import { emitNote } from '../performance/performanceStream'
 
 export class BassGenerator extends GeneratorBase {
   /** The performer's real multisample when it has one, else its sampler preset. */
@@ -514,7 +515,7 @@ export class BassGenerator extends GeneratorBase {
     const modeStr = this.currentMode.toString()
     const sg = (this.currentSubGenre ?? '').toLowerCase()
     const use808 = !this.explicitPerformerId &&
-      (modeStr === 'heat' || modeStr === 'gravel' || sg === 'trap' || sg === 'drill' || sg === 'bounce')
+      (modeStr === 'heat' || modeStr === 'gravel' || sg === 'trap' || sg === 'drill' || sg === 'detroit' || sg === 'dirty-south' || sg === 'bounce')
     const realNotes = use808 ? null : getRealInstrumentNotes(performer)
     const nextVoiceKey = use808
       ? '808:synth'
@@ -694,6 +695,8 @@ export class BassGenerator extends GeneratorBase {
   }
 
   private lastRebuildTime: number = -Infinity
+  /** The root the sounding Part was written for. */
+  private partRootMidi: number | null = null
   private static readonly MIN_REBUILD_INTERVAL_MS = 900
 
   private resolveBassBehavior(organismState: OState): BassBehavior {
@@ -725,10 +728,15 @@ export class BassGenerator extends GeneratorBase {
     // bass loop length ever changes.
     const BASS_LOOP_BARS = 4
     const events = cappedNotes.map(n => ({
-      time: quantizeGridTime(n.time, BASS_LOOP_BARS),
-      note: n.pitch,
-      dur:  n.duration,
-      vel:  n.velocity,
+      time:           quantizeGridTime(n.time, BASS_LOOP_BARS),
+      note:           n.pitch,
+      dur:            n.duration,
+      vel:            n.velocity,
+      microShift:     n.microShift,
+      glideMs:        n.glideMs,
+      slideSemitones: n.slideSemitones,
+      slideAt16ths:   n.slideAt16ths,
+      legato:         n.legato,
     }))
     this.emitNoteEvents(events)
 
@@ -738,10 +746,22 @@ export class BassGenerator extends GeneratorBase {
     // (GeneratorOrchestrator.ts:400 "floods the audio scheduler and causes crackling").
     // The callback reads all live state off `this.*` at fire time, so only the
     // events need updating.
+    //
+    // EXCEPT when the harmony moved. The orchestrator announces the next chord one
+    // bar EARLY so every part can land it on the bar line; an in-place swap plays
+    // it on the spot, a bar ahead of the chords. Hand over at the bar line instead,
+    // the way chords and melody do.
     if (this.part && this.hasStartedPlayback) {
-      this.updatePartEvents(this.part, events)
-      return true
+      const landAt = this.rootMidi === this.partRootMidi ? 0 : getLivePartStart(true)
+      this.partRootMidi = this.rootMidi
+      if (landAt === 0) {
+        this.updatePartEvents(this.part, events)
+        return true
+      }
+      this.handOverPart(this.part, landAt)
+      this.part = null
     }
+    this.partRootMidi = this.rootMidi
 
     // FIRST BUILD (no Part yet, or it was dropped on stop). This is the ONLY place
     // the bass Part is (re)started. Defensive: if a Part somehow survived without
@@ -761,7 +781,7 @@ export class BassGenerator extends GeneratorBase {
     let lastNoteEndTime = 0
     let lastNoteFreq = 0
 
-    this.part = new Tone.Part((time, event) => {
+    this.part = this.createLivePart((time, event) => {
       const pocketVelocity = event.vel * Math.max(0.35, 1 - this.currentPocket * 0.45)
       const voice = this.getActiveVoice()
       const timeStr = String(event.time ?? '0:0:0')
@@ -769,7 +789,10 @@ export class BassGenerator extends GeneratorBase {
       const beat = parseFloat(parts[1] ?? '0')
       const sub  = parseFloat(parts[2] ?? '0')
       const sixteenthPos = Math.floor(beat * 4 + sub) % 16
-      const scheduledTime = time + LAY_BACK_SEC + applyGroovePocket(0, sixteenthPos, this.groovePocket)
+      const pocketOffset = event.microShift !== undefined
+        ? event.microShift
+        : applyGroovePocket(0, sixteenthPos, this.groovePocket)
+      const scheduledTime = time + LAY_BACK_SEC + pocketOffset
       let playableNote = this.currentPerformer
         ? conformNoteToInstrument(event.note, this.currentPerformer)
         : event.note
@@ -785,6 +808,10 @@ export class BassGenerator extends GeneratorBase {
         if (midi >= 38) playableNote = Tone.Frequency(midi - 12, 'midi').toNote()
       }
 
+      const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
+      const emitMidi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 36 } })()
+      emitNote({ role: 'bass', time: Math.max(0, scheduledTime), dur: durSec, midi: emitMidi, vel: pocketVelocity })
+
       const noteFreq = Tone.Frequency(playableNote).toFrequency()
 
       // Sub layer — reinforce the fundamental in octave 1 so the style has weight.
@@ -797,20 +824,53 @@ export class BassGenerator extends GeneratorBase {
         }
       }
 
-      // Fast-path: default articulation skips the transform.
-      if (this.currentArticulationId === DEFAULT_ARTICULATION_ID) {
+      // Fast-path: default articulation skips the transform. An 808 always takes
+      // it unless the user chose an articulation: its slides are written into the
+      // phrase, and the synth bass's default ornament (a note two semitones below,
+      // before every hit) both skipped them and stepped out of key.
+      if (this.currentArticulationId === DEFAULT_ARTICULATION_ID
+        || (this.use808Active && !this.articulationOverridden)) {
+        const glideSec = event.glideMs ? event.glideMs / 1000 : this.glideRate
+        const slideAtSec = event.slideAt16ths === undefined
+          ? durSec * 0.5
+          : event.slideAt16ths * 15 / (Tone.getTransport().bpm.value || 90)
+        if (event.slideSemitones) {
+          emitNote({ role: 'bass', time: Math.max(0, scheduledTime) + slideAtSec, dur: Math.max(0.05, durSec - slideAtSec), midi: emitMidi + event.slideSemitones, vel: pocketVelocity })
+        }
+        if (voice instanceof Real808BassSampler) {
+          voice.triggerAttackRelease(playableNote, event.dur, Math.max(0, scheduledTime), pocketVelocity, {
+            legato: event.legato,
+            glideSec,
+            ...(event.slideSemitones ? { bend: { atSec: slideAtSec, semitones: event.slideSemitones } } : {}),
+            // A written phrase says where it slides; everything else uses the style's portamento.
+            ...(event.glideMs !== undefined ? { portamentoSec: 0 } : {}),
+          })
+          return
+        }
+        if (voice instanceof Tone.MonoSynth && event.glideMs !== undefined) {
+          voice.portamento = glideSec
+        }
         const isOverlap = lastNoteEndTime > 0 && scheduledTime < lastNoteEndTime
-        if (isOverlap && voice instanceof Tone.MonoSynth) {
+        const written = event.glideMs !== undefined && this.use808Active
+        if ((written ? event.legato : isOverlap) && lastNoteFreq > 0 && voice instanceof Tone.MonoSynth && glideSec > 0) {
           // Slide the frequency using Tone's audio-rate scheduling (smooth glide, no envelope retrigger)
           voice.frequency.cancelScheduledValues(scheduledTime)
           voice.frequency.setValueAtTime(lastNoteFreq, scheduledTime)
-          voice.frequency.rampTo(noteFreq, this.glideRate, scheduledTime)
+          voice.frequency.rampTo(noteFreq, glideSec, scheduledTime)
         } else {
           // Normal attack
           voice.triggerAttackRelease(playableNote, event.dur, Math.max(0, scheduledTime), pocketVelocity)
         }
 
-        const durSec = Tone.Time(event.dur).toSeconds()
+        // Bend the held note to its second pitch over glideMs
+        if (event.slideSemitones && voice instanceof Tone.MonoSynth) {
+          const bendStart = Math.max(0, scheduledTime + slideAtSec)
+          const targetFreq = noteFreq * Math.pow(2, event.slideSemitones / 12)
+          const bendDur = Math.max(0.04, glideSec)
+          voice.frequency.setValueAtTime(noteFreq, bendStart)
+          voice.frequency.exponentialRampTo(targetFreq, bendDur, bendStart)
+        }
+
         lastNoteEndTime = scheduledTime + durSec
         lastNoteFreq = noteFreq
         return
@@ -846,6 +906,7 @@ export class BassGenerator extends GeneratorBase {
 
     this.part.loop      = true
     this.part.loopEnd   = `${BASS_LOOP_BARS}m`
+    this.markPartEvents(this.part, events)
     // Phase-aligned: continue the 4-bar pattern from the current musical bar
     // instead of restarting at bar 0 on every chord-change rebuild.
     this.part.start(startAt, livePartStartOffset(startAt, 4))
@@ -965,6 +1026,7 @@ export class BassGenerator extends GeneratorBase {
   /** Public so the orchestrator can hard-cut the part on a live preset swap
    *  (see GeneratorOrchestrator.cutActivePartsForSwap). Otherwise internal. */
   stopPart(): void {
+    this.silenceRetiringParts()
     this.part = retirePart(this.part)
 
     try {

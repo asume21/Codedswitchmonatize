@@ -1,4 +1,5 @@
 import { INSTRUMENT_PERFORMERS, INSTRUMENT_PERFORMERS_BY_ID } from './InstrumentRegistry'
+import { getRapStyle } from '../generators/rap/rapStyles'
 import type {
   InstrumentPerformerId,
   InstrumentPerformerProfile,
@@ -76,6 +77,14 @@ function seededJitter(profileId: string): number {
   return (h / 9973) * 3   // 0..3 — reorders near-tied candidates, not the field
 }
 
+/** The style the performer picked by name, or null to cast by mode. */
+let performerStyle: string | null = null
+
+/** Without this, switching Trap to Boom bap changed the notes but not one instrument. */
+export function setPerformerStyle(subGenre: string | null): void {
+  performerStyle = subGenre
+}
+
 /** Seeded 0..1 roll keyed by a string — stable within a session like the jitter. */
 function seededRoll(key: string): number {
   let h = performerSessionSeed
@@ -148,20 +157,28 @@ export function selectInstrumentPerformer(ctx: PerformerSelectionContext): Instr
   // the point. (If we later want brass on the harmony it should be an
   // arpeggiation or a section patch, not a silently-collapsed block.)
   const allCandidates = INSTRUMENT_PERFORMERS.filter(profile => canPerformRole(profile, ctx.role))
-  const modePool = MODE_ROLE_DEFAULTS[ctx.mode]?.[ctx.role]
+  const stylePool = performerStyle && ctx.role !== 'texture'
+    ? getRapStyle(performerStyle)?.band[ctx.role]
+    : undefined
+  const modePool = stylePool ?? MODE_ROLE_DEFAULTS[ctx.mode]?.[ctx.role]
   const preferred = modePool ?? [DEFAULT_BY_ROLE[ctx.role]]
   // Wildcard start: the preferred pool becomes advisory, not a gate — the mild
   // energy/brightness/mode-bias scoring below still keeps the pick sensible.
   // Scope: lead/chord only (instrument COLOR lives there; the low-end is
   // structural genre identity), and only when the mode actually has a pool —
   // an unknown mode keeps its stable piano default.
+  // A style chosen by name is a promise about the sound, so no wildcards there.
   const wildcard = modePool !== undefined
+    && stylePool === undefined
     && (ctx.role === 'lead' || ctx.role === 'chord')
     && seededRoll(`wildcard:${ctx.role}:${ctx.mode}`) < WILDCARD_CHANCE
   const safeWildcardIds = AUTO_TASTE_SAFE_BY_ROLE[ctx.role]
-  const candidates = wildcard && safeWildcardIds
-    ? allCandidates.filter(profile => safeWildcardIds.has(profile.id))
-    : allCandidates
+  const styleCandidates = stylePool ? allCandidates.filter(profile => stylePool.includes(profile.id)) : []
+  const candidates = styleCandidates.length > 0
+    ? styleCandidates
+    : wildcard && safeWildcardIds
+      ? allCandidates.filter(profile => safeWildcardIds.has(profile.id))
+      : allCandidates
   let best = candidates[0] ?? INSTRUMENT_PERFORMERS_BY_ID.get(DEFAULT_BY_ROLE[ctx.role])!
   let bestScore = -Infinity
 

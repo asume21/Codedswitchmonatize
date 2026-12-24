@@ -1,4 +1,5 @@
-import React, { Suspense, useCallback, useMemo } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo } from 'react';
+import { warnAboutMissingSounds } from '@/lib/soundWarnings';
 import { Redirect, useLocation } from 'wouter';
 import { Mic, Music, Users, FolderOpen, Command, Brain } from 'lucide-react';
 
@@ -69,6 +70,7 @@ function parseSurfaceFromPath(pathname: string): Surface | null {
 }
 
 export default function StudioShell() {
+  useEffect(() => { void warnAboutMissingSounds(); }, []);
   const [location, navigate] = useLocation();
   const isMobile = useIsMobile();
 

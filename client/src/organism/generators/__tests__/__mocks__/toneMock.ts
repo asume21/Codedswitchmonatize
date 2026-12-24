@@ -336,5 +336,6 @@ export function createToneMock() {
       })
     }),
     now: vi.fn().mockReturnValue(0),
+    immediate: vi.fn().mockReturnValue(0),
   }
 }

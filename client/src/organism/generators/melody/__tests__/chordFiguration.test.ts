@@ -22,11 +22,11 @@ describe('voiceChordHit — the shared contract', () => {
     }
   })
 
-  it('never smears a chord beyond a human gesture (90ms)', () => {
+  it('never smears a chord beyond a human gesture (24ms)', () => {
     for (const family of ['plucked', 'keyboard', 'bowed', 'brass', 'synth']) {
       for (let hit = 0; hit < 8; hit++) {
         for (const note of voice(family, hit, () => 0.999)) {
-          expect(note.timeOffset, `${family} hit ${hit}`).toBeLessThanOrEqual(0.09)
+          expect(note.timeOffset, `${family} hit ${hit}`).toBeLessThanOrEqual(0.0241)
         }
       }
     }
@@ -76,16 +76,11 @@ describe('guitar — alternating strum', () => {
   })
 })
 
-describe('piano — two hands, occasional roll', () => {
-  it('blocks by default: both hands land within a few milliseconds', () => {
-    const spread = Math.max(...voice('keyboard', 0).map(n => n.timeOffset))
-    expect(spread).toBeLessThan(0.02)
-  })
-
-  it('rolls roughly every fourth hit, spreading much wider', () => {
-    const blocked = Math.max(...voice('keyboard', 0).map(n => n.timeOffset))
-    const rolled = Math.max(...voice('keyboard', 3).map(n => n.timeOffset))
-    expect(rolled).toBeGreaterThan(blocked * 3)
+describe('piano — two hands', () => {
+  it('lands both hands together on every hit: no late top note', () => {
+    for (let hit = 0; hit < 8; hit++) {
+      expect(Math.max(...voice('keyboard', hit, () => 0.999).map(n => n.timeOffset))).toBeLessThan(0.012)
+    }
   })
 
   it('the left hand lands heaviest — the bass note is the anchor', () => {

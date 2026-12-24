@@ -195,12 +195,15 @@ export function extractKickSlots(
  *  Higher would make every verse unique, which stops it being one beat. */
 export const SECTION_LOCKS = 2
 
-/** The `<lock>:<pass>` half of a section's seed key. */
-export function sectionVariantKey(occurrence: number, pass: number): string {
+/** The `<lock>` half of a section's seed key.
+ *  Step 8 (Planned arrangement): `pass` is intentionally ignored so returning
+ *  sections (especially the Hook!) replay the exact same locked musical material
+ *  every pass through the form, while `occurrence` (0 vs 1) provides A / A'
+ *  alternation within a pass. */
+export function sectionVariantKey(occurrence: number, _pass = 0): string {
   const safeOcc = Number.isFinite(occurrence) ? Math.trunc(occurrence) : 0
-  const safePass = Number.isFinite(pass) ? Math.max(0, Math.trunc(pass)) : 0
   const lock = ((safeOcc % SECTION_LOCKS) + SECTION_LOCKS) % SECTION_LOCKS
-  return `${lock}:${safePass}`
+  return `${lock}`
 }
 
 /** Full motif key for one part's locked section loop. */

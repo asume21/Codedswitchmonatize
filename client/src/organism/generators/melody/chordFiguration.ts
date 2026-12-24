@@ -17,9 +17,12 @@
 // hit's window, so no second rhythm engine exists and freeplay's anti-loop
 // machinery — 4-bar phrases, lead-dodging, pocket — is untouched.
 //
-// Anti-loop: every gesture varies per hit. A guitarist alternates down- and
-// up-strokes; a pianist rolls some chords and blocks others. `hitIndex` drives
-// the alternation and `rng` jitters the spread, so consecutive hits differ.
+// The gesture varies from hit to hit (a guitarist alternates down- and
+// up-strokes) but belongs to its PLACE in the loop: the caller derives
+// `hitIndex` and `rng` from the hit's position, so the feel comes round the same
+// every time. Rolled piano chords and slow rakes were cut 2026-12-23: the top
+// note, the one the ear follows, landed 45 ms late in some bars and not others,
+// and it was heard as the player hesitating.
 
 /** One note of a voiced chord hit, positioned relative to the hit's own time. */
 export interface FiguredNote {
@@ -41,8 +44,8 @@ export interface FigurationOptions {
   midiOf: (note: string) => number
 }
 
-/** Longest a human gesture may smear a chord. Beyond this it stops being one hit. */
-const MAX_SPREAD_SEC = 0.09
+/** Longest a gesture may smear a chord. Beyond this the last note sounds late. */
+const MAX_SPREAD_SEC = 0.024
 
 /**
  * Voice ONE chord hit for the instrument actually playing it.
@@ -52,9 +55,8 @@ const MAX_SPREAD_SEC = 0.09
  *   strings (a real player's up-stroke rarely reaches the bass strings). The
  *   direction alternates per hit, which is what makes a strummed part groove
  *   instead of chug.
- * - keyboard (piano/rhodes) — mostly BLOCK (both hands land together, a few ms
- *   apart), occasionally ROLLED low→high across ~60ms for colour. The bass note
- *   lands a touch early and louder: that's the left hand.
+ * - keyboard (piano/rhodes) — BLOCK: both hands land together, a few ms apart.
+ *   The bass note lands a touch early and louder: that's the left hand.
  * - bowed (strings) — a BLOOM. No strum: bows land together and the section
  *   swells in, with small per-desk attack scatter.
  * - brass — a STAB. Tight and together; a section hits as one.
@@ -68,7 +70,7 @@ export function voiceChordHit(notes: string[], opts: FigurationOptions): Figured
 
   switch (family) {
     case 'plucked': return strum(low, hitIndex, rng)
-    case 'keyboard': return keyboard(low, hitIndex, rng)
+    case 'keyboard': return keyboard(low, rng)
     case 'bowed': return bloom(low, rng)
     case 'brass': return stab(low, rng)
     default: return block(low, rng)
@@ -89,7 +91,11 @@ function strum(low: string[], hitIndex: number, rng: () => number): FiguredNote[
   const sounded = isDownStroke ? order : order.slice(0, Math.max(2, order.length - 1))
 
   // Rake speed: down-strokes dig in a little slower, up-strokes flick.
-  const perNote = (isDownStroke ? 0.014 : 0.009) + rng() * 0.006
+  // The whole rake fits the window however many strings it crosses.
+  const perNote = Math.min(
+    (isDownStroke ? 0.014 : 0.009) + rng() * 0.006,
+    MAX_SPREAD_SEC / Math.max(1, sounded.length - 1),
+  )
 
   return sounded.map((note, i) => ({
     note,
@@ -101,12 +107,9 @@ function strum(low: string[], hitIndex: number, rng: () => number): FiguredNote[
   }))
 }
 
-/** PIANO — two hands landing together; an occasional rolled chord for colour. */
-function keyboard(low: string[], hitIndex: number, rng: () => number): FiguredNote[] {
-  // Roll roughly one hit in four, and never twice in a row (hitIndex gates it),
-  // so the roll reads as an expressive choice rather than a tic.
-  const rolled = hitIndex % 4 === 3 && rng() < 0.75
-  const perNote = rolled ? 0.018 + rng() * 0.012 : 0.002 + rng() * 0.004
+/** PIANO — two hands landing together. */
+function keyboard(low: string[], rng: () => number): FiguredNote[] {
+  const perNote = 0.001 + rng() * 0.002
 
   return low.map((note, i) => ({
     note,

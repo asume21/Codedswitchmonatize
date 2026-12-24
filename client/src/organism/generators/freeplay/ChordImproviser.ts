@@ -7,6 +7,7 @@ import { getSectionMotif, varyMotif, type RhythmMotif } from './motif'
 import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
+import { getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -25,14 +26,14 @@ import { slotsToDur } from './score'
 // sessions. Callers may override via ctx.compGesture for explicit control.
 // ── Genre-specific gesture weights ───────────────────────────────────
 const GENRE_GESTURE_WEIGHTS: Record<string, Partial<Record<CompGesture, number>>> = {
-  classical:    { sustain: 0.35, roll: 0.35, stabs: 0.10, 'phrase-end': 0.10, 'call-response': 0.10 },
-  jazz:         { roll: 0.30, sustain: 0.25, stabs: 0.15, 'call-response': 0.15, alternate: 0.15 },
-  gospel:       { sustain: 0.30, roll: 0.25, stabs: 0.20, 'call-response': 0.15, 'phrase-end': 0.10 },
-  funk:         { stabs: 0.40, 'call-response': 0.25, alternate: 0.20, roll: 0.10, sustain: 0.05 },
-  house:        { stabs: 0.35, roll: 0.25, sustain: 0.20, alternate: 0.10, 'phrase-end': 0.10 },
-  dnb:          { stabs: 0.30, roll: 0.30, sustain: 0.20, 'phrase-end': 0.10, alternate: 0.10 },
-  pop:          { alternate: 0.30, sustain: 0.25, stabs: 0.20, roll: 0.15, 'call-response': 0.10 },
-  electronic:   { roll: 0.30, stabs: 0.25, sustain: 0.20, alternate: 0.15, 'phrase-end': 0.10 },
+  classical:     { sustain: 0.35, roll: 0.35, stabs: 0.10, 'phrase-end': 0.10, 'call-response': 0.10 },
+  jazz:          { roll: 0.30, sustain: 0.25, stabs: 0.15, 'call-response': 0.15, alternate: 0.15 },
+  gospel:        { sustain: 0.30, roll: 0.25, stabs: 0.20, 'call-response': 0.15, 'phrase-end': 0.10 },
+  funk:          { stabs: 0.40, 'call-response': 0.25, alternate: 0.20, roll: 0.10, sustain: 0.05 },
+  house:         { stabs: 0.35, roll: 0.25, sustain: 0.20, alternate: 0.10, 'phrase-end': 0.10 },
+  dnb:           { stabs: 0.30, roll: 0.30, sustain: 0.20, 'phrase-end': 0.10, alternate: 0.10 },
+  pop:           { alternate: 0.30, sustain: 0.25, stabs: 0.20, roll: 0.15, 'call-response': 0.10 },
+  electronic:    { roll: 0.30, stabs: 0.25, sustain: 0.20, alternate: 0.15, 'phrase-end': 0.10 },
 }
 
 function pickWeightedGesture(motifSeed: number, weights: Partial<Record<CompGesture, number>>): CompGesture {
@@ -46,7 +47,7 @@ function pickWeightedGesture(motifSeed: number, weights: Partial<Record<CompGest
 }
 
 export function pickCompGesture(motifSeed: number, subGenre?: string): CompGesture {
-  const weights = GENRE_GESTURE_WEIGHTS[subGenre ?? '']
+  const weights = getRapStyle(subGenre ?? '')?.compWeights ?? GENRE_GESTURE_WEIGHTS[subGenre ?? '']
   if (weights) return pickWeightedGesture(motifSeed, weights)
   const r = mulberry32(motifSeed + getSessionSalt() * 7)()
   if (r < 0.30) return 'stabs'
@@ -61,12 +62,16 @@ export interface CompEvent {
   time: string
   dur: string
   vel: number
-  /** Anticipation: render with the NEXT chord's voicing (pickup into the change).
-   *  CURRENTLY NEVER SET: the comp Part loops shorter than the harmonic rhythm
-   *  can guarantee, so a baked-in anticipation fires early with the wrong
-   *  chord's notes — measured as the user's "not in key" (2026-07-02).
-   *  Re-enable only from a scheduler that knows the real chord boundary. */
+  /** Optional per-hit micro-timing offset in seconds (RAP_STYLES pocketMs.keys ± jitterMs). */
+  microShift?: number
   useNextVoicing?: boolean
+}
+
+function keysPocketShiftSec(style: RapStyle | null, rng: () => number): number | undefined {
+  if (!style) return undefined
+  const baseMs = style.pocketMs.keys ?? 0
+  const jitMs = style.jitterMs > 0 ? (rng() * 2 - 1) * style.jitterMs : 0
+  return (baseMs + jitMs) / 1000
 }
 
 // Per-section call counter → legacy 1-bar mode repeats A-A-A'-A across
@@ -89,16 +94,19 @@ const BACKBEAT = new Set([4, 12])
  * listener can lock onto — and still leaves 4 and 12 to the snare.
  */
 const COMP_FIGURES: Record<string, number[][]> = {
-  'boom-bap':   [[0, 6, 14], [0, 6, 10], [0, 10, 14]],   // Rhodes on the "and"s
-  'lo-fi':      [[0, 6, 14], [0, 10], [2, 6, 10, 14]],
-  'r&b-soul':   [[0, 6, 10, 14], [0, 6, 14], [2, 10]],
-  'west-coast': [[0, 6, 10], [0, 14], [0, 6, 10, 14]],
-  'trap':       [[0, 14], [0, 6], [0, 10, 14]],           // sparse, pushes the change
-  'drill':      [[0, 14], [0, 10], [0, 6, 14]],
-  'phonk':      [[0, 14], [0, 6, 14], [0, 10]],
-  'house':      [[2, 6, 10, 14], [0, 6, 10, 14]],         // offbeat stabs
-  'funk':       [[2, 6, 10, 14], [0, 6, 14], [0, 2, 10]],
-  'default':    [[0, 6, 14], [0, 10], [0, 6, 10, 14]],
+  'boom-bap':    [[0, 6, 14], [0, 6, 10], [0, 10, 14]],   // Rhodes on the "and"s
+  'aftermath':   [[0, 6, 10], [0, 2, 6, 14], [0, 10, 14]],
+  'lo-fi':       [[0, 6, 14], [0, 10], [2, 6, 10, 14]],
+  'r&b-soul':    [[0, 6, 10, 14], [0, 6, 14], [2, 10]],
+  'west-coast':  [[0, 6, 10], [0, 14], [0, 6, 10, 14]],
+  'dirty-south': [[0, 6, 14], [0, 10], [0, 2, 10]],
+  'trap':        [[0, 14], [0, 6], [0, 10, 14]],          // sparse, pushes the change
+  'drill':       [[0, 14], [0, 6], [0, 10, 14]],          // avoids slot 8 half-time snare via snareSlots
+  'detroit':     [[0, 6, 14], [0, 2, 14], [0, 10, 14]],   // avoids slot 8 half-time snare via snareSlots
+  'phonk':       [[0, 14], [0, 6, 14], [0, 10]],
+  'house':       [[2, 6, 10, 14], [0, 6, 10, 14]],        // offbeat stabs
+  'funk':        [[2, 6, 10, 14], [0, 6, 14], [0, 2, 10]],
+  'default':     [[0, 6, 14], [0, 10], [0, 6, 10, 14]],
 }
 
 /** The section's committed comp figure. Deterministic per style+seed, like the
@@ -143,12 +151,15 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   const bars = Math.max(1, Math.floor(ctx.bars) || 1)
   const hook = ctx.hookMode === true
   const vel = hook ? clampHookVel : clampVel
+  const rapStyle = getRapStyle(ctx.subGenre)
+  const snareSlots = rapStyle ? new Set(rapStyle.snares) : BACKBEAT
+  const withShift = (ev: CompEvent): CompEvent => {
+    const ms = keysPocketShiftSec(rapStyle, ctx.rng)
+    return ms !== undefined ? { ...ev, microShift: ms } : ev
+  }
 
-  // Low energy: one pad per bar. Space is comping too — the re-attack each bar
-  // (slightly softer) keeps the pad breathing instead of freezing. In hook mode
-  // the threshold drops: a hook has to speak even in laid-back sections.
   if (ctx.energy < (hook ? 0.25 : 0.4)) {
-    return Array.from({ length: bars }, (_, bar) => ({
+    return Array.from({ length: bars }, (_, bar) => withShift({
       time: swungTime(bar, 0, ctx.swing),
       dur: '1m',
       vel: bar === 0 ? 0.5 : 0.44,
@@ -158,30 +169,16 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   const rawGesture = ctx.compGesture ?? pickCompGesture(ctx.motifSeed, ctx.subGenre)
   const gesture = hook ? toHookGesture(rawGesture, ctx.motifSeed) : rawGesture
 
-  // Band awareness (shared by every gesture). Kick slots come from the drum
-  // pattern (same channel the bass uses): a keys player comps in the pockets
-  // BETWEEN the kicks — doubling a syncopated kick just thickens it into mud.
-  // Downbeat is exempt: chord + kick on beat 1 is the head-nod, not a clash.
   const kickSet = new Set(ctx.kickTimes16ths.map(s => ((Math.floor(s) % 16) + 16) % 16))
   const collides = (slot: number) => slot !== 0 && kickSet.has(slot)
+  const isSnare = (slot: number) => snareSlots.has(slot)
 
-  // Lead awareness: slots the melody occupies. Dodging the kick is a RULE
-  // (doubling it is mud); dodging the lead is a PREFERENCE — if the melody is
-  // everywhere, comp anyway rather than vanish. Downbeat exempt as ever.
-  // In hook mode the priority inverts: the comp OWNS the space and the melody
-  // (disciplined to sparse answers by the orchestrator) dodges around it.
-  // ABSOLUTE slots (bar*16 + slot), so the check is per-bar. Folding them into one
-  // 16-slot mask meant a melody note anywhere in the phrase blocked that slot in
-  // EVERY bar — the comp thinned out against notes that were not playing.
   const leadBusy = new Set((ctx.leadBusy16ths ?? []).map(s => Math.floor(s)))
   const leadRoom = (bar: number, slot: number) =>
     hook || slot === 0 || !leadBusy.has(bar * 16 + slot)
 
-  // Bed-like gestures don't need the motif machinery at all.
   if (gesture === 'sustain') {
-    // Legato bed: whole-bar holds, breathing velocity. The hook lives
-    // elsewhere (melody motif / texture pluck), so the keys stay smooth.
-    return Array.from({ length: bars }, (_, bar) => ({
+    return Array.from({ length: bars }, (_, bar) => withShift({
       time: swungTime(bar, 0, ctx.swing),
       dur: '1m',
       vel: bar % 2 === 0 ? 0.55 : 0.48,
@@ -189,34 +186,31 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   }
 
   if (gesture === 'roll') {
-    // Rolling movement: re-attack at the half-bar so chords flow into each
-    // other instead of freezing (voice-leading between chords comes free
-    // from the Conductor's voicing engine at the next harmony change).
     const events: CompEvent[] = []
     for (let bar = 0; bar < bars; bar++) {
-      events.push({ time: swungTime(bar, 0, ctx.swing), dur: '2n', vel: vel(bar === 0 ? 0.56 : 0.5) })
-      events.push({ time: swungTime(bar, 8, ctx.swing), dur: '2n', vel: vel(0.46) })
+      events.push(withShift({ time: swungTime(bar, 0, ctx.swing), dur: '2n', vel: vel(bar === 0 ? 0.56 : 0.5) }))
+      const midSlot = pocketSlot(rapStyle, isSnare(8) ? 10 : 8)
+      events.push(withShift({ time: swungTime(bar, midSlot, ctx.swing), dur: '2n', vel: vel(0.46) }))
     }
     return events
   }
 
   if (gesture === 'phrase-end') {
-    // Quiet whole-bar bed all phrase, then a small stab burst into the
-    // turnaround — ref-#4's bell-motif placement, voiced as the chord. The
-    // burst still obeys the shared rules: back-half slots that dodge the
-    // backbeat (snare), the kick, and the lead.
-    const events: CompEvent[] = Array.from({ length: bars }, (_, bar) => ({
+    const events: CompEvent[] = Array.from({ length: bars }, (_, bar) => withShift({
       time: swungTime(bar, 0, ctx.swing),
       dur: '1m',
       vel: 0.45,
     }))
     const finalBar = bars - 1
-    const burstSlots = [9, 10, 11, 13, 14, 15]
-      .filter(s => !BACKBEAT.has(s) && !collides(s) && leadRoom(finalBar, s))
+    const burstCandidates = rapStyle ? [10, 14, 6] : [9, 10, 11, 13, 14, 15]
+    const burstSlots = burstCandidates
+      .filter(s => !isSnare(s) && !collides(s) && leadRoom(finalBar, s))
       .slice(0, 3)
+      .map(s => pocketSlot(rapStyle, s))
+      .sort((a, b) => a - b)
     let burstVel = 0.48
     for (const s of burstSlots) {
-      events.push({ time: swungTime(finalBar, s, ctx.swing), dur: '8n', vel: clampVel(burstVel) })
+      events.push(withShift({ time: swungTime(finalBar, s, ctx.swing), dur: '8n', vel: clampVel(burstVel) }))
       burstVel += 0.04
     }
     return events
@@ -250,11 +244,8 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
 
   const events: CompEvent[] = []
   for (let bar = 0; bar < bars; bar++) {
-    // 'alternate' (ref #5): odd bars are a whole-bar pad hold instead of
-    // stabs, so the keys speak every OTHER bar with air between. The stab
-    // bars still run the motif path below.
     if (gesture === 'alternate' && bar % 2 === 1) {
-      events.push({ time: swungTime(bar, 0, ctx.swing), dur: '1m', vel: 0.46 })
+      events.push(withShift({ time: swungTime(bar, 0, ctx.swing), dur: '1m', vel: 0.46 }))
       continue
     }
 
@@ -267,49 +258,32 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
           : (bar % 4) === 2 ? 'develop'
           : 'answer')
 
-    // §14 — the FIGURE is the part. It is identical in every bar so the ear can
-    // lock onto it; `role` below still shapes velocity and duration, so the comp
-    // breathes without the placement wandering.
-    //
-    // Avoidance is now a TIEBREAKER on a single hit, never the generator of the
-    // rhythm: a hit that lands on a kick slides to the next 8th (or the previous
-    // one), and only drops if both are taken. The figure survives intact.
     const taken = new Set<number>()
     const nudged: number[] = []
     for (const slot of figure) {
       let placed = -1
-      if (!collides(slot) && !taken.has(slot)) {
+      if (!collides(slot) && !isSnare(slot) && !taken.has(slot)) {
         placed = slot
       } else {
-        // Slide to a free neighbouring 8th. `taken` matters: without it two hits
-        // can nudge onto the SAME slot (house [2,6,10,14] put 6→8 and 10→8,
-        // giving a duplicated 8) — two notes stacked on one beat, not a figure.
         for (const alt of [slot + 2, slot - 2]) {
           const wrapped = ((alt % 16) + 16) % 16
-          if (!collides(wrapped) && !BACKBEAT.has(wrapped) && !taken.has(wrapped)) { placed = wrapped; break }
+          if (!collides(wrapped) && !isSnare(wrapped) && !taken.has(wrapped)) { placed = wrapped; break }
         }
       }
       if (placed >= 0) { taken.add(placed); nudged.push(placed) }
     }
 
-    // Lead dodging stays a PREFERENCE: thin against the melody only while at
-    // least one hit survives, otherwise comp anyway rather than vanish.
     const roomy = nudged.filter(s => leadRoom(bar, s))
     let pool = roomy.length > 0 ? roomy : nudged
 
-    // 'call-response' (ref #6): the keys "answer" in the back half of the bar.
-    // Keep the downbeat anchor, then restrict the rest to slots >= 8 so the
-    // comp reads as a response to the front-of-bar drums rather than doubling
-    // them. If the motif landed nothing in the back half, synthesize one
-    // answer there (dodging kick/backbeat/lead) — falling back to the motif's
-    // front-half slots would defeat the whole gesture.
     if (gesture === 'call-response') {
       const anchor = pool.includes(0) ? [0] : []
-      const backHalf = pool.filter(s => s >= 8)
+      const backHalf = pool.filter(s => s >= 8 && !isSnare(s))
       if (backHalf.length > 0) {
         pool = [...anchor, ...backHalf]
       } else {
-        const answer = [10, 8, 14, 9, 11, 13].find(s => !collides(s) && !BACKBEAT.has(s) && leadRoom(bar, s))
+        const answerPool = rapStyle ? [10, 14] : [10, 8, 14, 9, 11, 13]
+        const answer = answerPool.find(s => !collides(s) && !isSnare(s) && leadRoom(bar, s))
         pool = [...anchor, ...(answer !== undefined ? [answer] : [])]
       }
     }
@@ -319,45 +293,23 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
     const limit = role === 'echo' ? Math.max(1, baseLimit - 1)
       : role === 'answer' ? Math.max(2, baseLimit - 1)
       : baseLimit
-    // The figure plays WHOLE. Role no longer trims or reorders the placement —
-    // per-bar reordering is what stopped it being a figure at all.
-    //
-    // TURNAROUND: the last bar of each 4-bar phrase adds one push into the next
-    // phrase. Same shape as the drum tiling — the loop is sacred, the phrase
-    // still resolves, and the ear gets "same beat, going somewhere" instead of
-    // either four identical bars or four different ones.
     const isTurnaround = bars >= 4 && (bar % 4) === 3
     const base = pool.slice(0, Math.max(limit, pool.length))
     let slots = base
     if (isTurnaround) {
-      const push = [14, 10, 6, 2].find(s => !base.includes(s) && !collides(s) && !BACKBEAT.has(s))
-      // If every push position is already taken, resolve the phrase by OPENING a
-      // hole instead — drop the last hit. Silence is a turnaround too, and it
-      // guarantees the phrase always resolves rather than silently restating
-      // (boom-bap [0,6,14] had no free push slot and got no turnaround at all).
+      const push = [14, 10, 6, 2].find(s => !base.includes(s) && !collides(s) && !isSnare(s))
       slots = push !== undefined
         ? [...base, push]
         : base.length > 1 ? base.slice(0, -1) : base
     }
-    slots = [...slots].sort((a, b) => a - b)
+    slots = [...new Set(slots.map(s => pocketSlot(rapStyle, s)))].sort((a, b) => a - b)
 
     slots.forEach((slot, i) => {
-      const isStatementBar = role === 'statement'
       const isDevBar = role === 'develop'
       const isAnswerBar = role === 'answer'
-      // LET IT RING (2026-08-06). Every hit used to be a FIXED length, and
-      // ChordBehavior.Stab sets ctx.energy to 0.85, so `energy > 0.7` made every
-      // single note a short '8n' no matter where the next one fell. The user:
-      // "every note it plays is just a short sound and it's annoying."
-      //
-      // A comping player holds a chord until the next one arrives; only
-      // deliberate staccato is short. Duration now comes from the FIGURE — the
-      // gap to the next hit (or to the end of the bar for the last one) — so the
-      // chord sustains through the space it owns instead of stabbing and
-      // leaving a hole. Capped at a bar, floored at an 8th.
       const nextSlot = i + 1 < slots.length ? slots[i + 1] : 16
       const gap16ths = Math.max(2, Math.min(16, nextSlot - slot))
-      events.push({
+      events.push(withShift({
         time: swungTime(bar, slot, ctx.swing),
         dur: slotsToDur(gap16ths),
         vel: vel(
@@ -367,22 +319,12 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
           - (role === 'echo' ? 0.03 : 0)
           - (isAnswerBar ? 0.02 : 0),
         ),
-      })
+      }))
     })
-
-    // REMOVED 2026-08-04 (§14): a per-bar COIN FLIP (rng() < 0.85 on develop,
-    // < 0.65 on answer) used to add a mid-bar push here. That is randomness
-    // mutating the figure bar to bar — the same class of problem as generating
-    // placement by subtraction, and part of why the comp never settled into
-    // something the ear could hold. The deterministic turnaround on the last bar
-    // of each 4-bar phrase (above) serves the same musical purpose: it pushes
-    // into the next phrase, but at a position you can predict.
   }
 
-  // Kick-heavy patterns can filter a sparse motif to nothing — always leave at
-  // least the downbeat anchor so the harmony never vanishes for a whole cycle.
   if (events.length === 0) {
-    events.push({ time: swungTime(0, 0, ctx.swing), dur: '2n', vel: 0.55 })
+    events.push(withShift({ time: swungTime(0, 0, ctx.swing), dur: '2n', vel: 0.55 }))
   }
 
   return events

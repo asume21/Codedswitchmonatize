@@ -8,6 +8,7 @@ import type { OState }        from '../state/types'
 import { roleCeiling, type InstrumentRole } from './arrangementRole'
 import type { LoopClip } from '@shared/loopPack'
 import type { GeneratorEvent } from '../session/types'
+import { msUntilTransportTime, ticksFromTransportTime } from './CompositionClock'
 
 export abstract class GeneratorBase {
   private static bufferCache = new Map<string, AudioBuffer>()
@@ -539,6 +540,54 @@ export abstract class GeneratorBase {
       part.add(event as any)
     }
     GeneratorBase.scheduledSig.set(part as unknown as object, sig)
+  }
+
+  /** Parts handed over but still playing out their last bar. */
+  private readonly retiringParts = new Map<Tone.Part, { untilTicks: number }>()
+  private readonly partGates = new WeakMap<object, { untilTicks: number }>()
+
+  /** A Part that can be handed over at a bar line without losing notes. */
+  protected createLivePart<E>(callback: (time: number, event: E) => void, events: E[]): Tone.Part {
+    const gate = { untilTicks: Infinity }
+    const gated = (time: number, event: E) => {
+      if (gate.untilTicks !== Infinity && Tone.getTransport().getTicksAtTime(time) >= gate.untilTicks - 1) return
+      callback(time, event)
+    }
+    const part = new Tone.Part(gated as never, events as never) as unknown as Tone.Part
+    this.partGates.set(part, gate)
+    return part
+  }
+
+  /**
+   * Hand a running Part over at `landAt`: it plays everything before that tick and
+   * nothing after.
+   *
+   * NOT part.stop(landAt). Tone fires notes in batches of lookAhead/2 (0.4s here),
+   * while transport.ticks already includes the look-ahead. stop() reschedules every
+   * event from transport.ticks, so whatever sat in the unfired batch was discarded:
+   * each hand-over could eat up to 0.4s of notes, on every part, every chord change.
+   */
+  protected handOverPart(part: Tone.Part, landAt: Tone.Unit.Time): void {
+    const gate = this.partGates.get(part)
+    const ticks = ticksFromTransportTime(landAt)
+    if (!gate || ticks === null) { part.stop(landAt) } else { gate.untilTicks = ticks; this.retiringParts.set(part, gate) }
+    // Dispose after the last batch has gone out; late is free, early eats notes.
+    globalThis.setTimeout(() => {
+      this.retiringParts.delete(part)
+      part.dispose()
+    }, msUntilTransportTime(landAt) + 1000)
+  }
+
+  /** Playback is stopping: parts still playing out must not survive into the next start. */
+  protected silenceRetiringParts(): void {
+    for (const gate of this.retiringParts.values()) gate.untilTicks = -1
+    this.retiringParts.clear()
+  }
+
+  /** Record what a freshly built Part already holds, so the next identical
+   *  rebuild is a no-op instead of a wipe. */
+  protected markPartEvents(part: Tone.Part, events: Array<{ time: string; [k: string]: unknown }>): void {
+    GeneratorBase.scheduledSig.set(part as unknown as object, JSON.stringify(events))
   }
 
   abstract processFrame(physics: PhysicsState, organism: OrganismState): void

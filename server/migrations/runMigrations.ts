@@ -36,8 +36,12 @@ export async function runMigrations() {
         last_usage_reset TIMESTAMP DEFAULT NOW(),
         credits INTEGER DEFAULT 10,
         total_credits_spent INTEGER DEFAULT 0,
+        onboarding_completed BOOLEAN DEFAULT false,
         created_at TIMESTAMP DEFAULT NOW()
       )
+    `;
+    await sql`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN DEFAULT false
     `;
     console.log('✅ Migration: users table ensured');
 

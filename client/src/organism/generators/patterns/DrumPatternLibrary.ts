@@ -11,6 +11,7 @@ import { DrumInstrument, type DrumHit } from '../types'
 import { humanizePattern } from '../groove'
 import type { OrganismMode } from '../../physics/types'
 import type { HipHopSubGenre, GrooveParams } from '../../state/MusicalState'
+import { getRapStyle, RAP_STYLES } from '../rap/rapStyles'
 
 export interface DrumPattern {
   hits:   DrumHit[]
@@ -70,12 +71,14 @@ const P = DrumInstrument.Perc
 // far beyond human swing; MPC-equivalent ~80%). Scaled to musical range:
 // 0.33 ≈ full triplet feel, 0.25-0.30 ≈ heavy MPC swing, ≤0.12 ≈ near-straight.
 const SWING: Record<string, number> = {
-  'boom-bap':    0.30,   // classic MPC / J Dilla pocket (heavy but human)
-  'trap':        0.10,   // trap is mostly straight 16ths
-  'drill':       0.11,   // UK drill — near-straight
-  'lo-fi':       0.24,   // dusty lo-fi — slightly laid-back
-  'west-coast':  0.26,   // G-funk bounce
-  'dirty-south': 0.18,   // crunk — moderate swing
+  'boom-bap':    RAP_STYLES['boom-bap'].swing,
+  'aftermath':   RAP_STYLES['aftermath'].swing,
+  'trap':        RAP_STYLES['trap'].swing,
+  'drill':       RAP_STYLES['drill'].swing,
+  'detroit':     RAP_STYLES['detroit'].swing,
+  'lo-fi':       RAP_STYLES['lo-fi'].swing,
+  'west-coast':  RAP_STYLES['west-coast'].swing,
+  'dirty-south': RAP_STYLES['dirty-south'].swing,
   'phonk':       0.14,   // Memphis — slightly swung
   'jersey-club': 0.08,   // jersey club — nearly straight, fast
   'bounce':      0.21,   // NOLA bounce — moderate
@@ -84,6 +87,18 @@ const SWING: Record<string, number> = {
   'chill':       0.19,   // atmospheric / dream
 } as const
 
+let swingOverride: number | null = null
+
+/** Optional global swing override (used by Organism Live's Swing slider so
+ *  every generator continues reading one authoritative swing source). */
+export function setGlobalSwingOverride(swing: number | null): void {
+  swingOverride = swing === null ? null : Math.max(0, Math.min(0.65, swing))
+}
+
+export function getGlobalSwingOverride(): number | null {
+  return swingOverride
+}
+
 /**
  * THE groove anchor — drums define the sub-genre's swing, and every other
  * generator must swing by this same amount or the band plays "loose" (chords/
@@ -91,7 +106,8 @@ const SWING: Record<string, number> = {
  * reads as "the generators aren't playing together").
  */
 export function swingForSubGenre(subGenre: string): number {
-  return SWING[subGenre] ?? 0.35
+  if (swingOverride !== null) return swingOverride
+  return getRapStyle(subGenre)?.swing ?? SWING[subGenre] ?? 0.35
 }
 
 /** Create a hi-hat 32nd roll (4 hits in the space of two 16th notes / one 8th note) */
@@ -898,8 +914,10 @@ function reggaetonPattern2(sw = SWING['reggaeton']): DrumHit[] {
 
 export const SUBGENRE_PATTERNS: Record<HipHopSubGenre, Array<() => DrumHit[]>> = {
   'boom-bap':    [boomBapPattern, boomBapPattern2],
+  'aftermath':   [westCoastPattern, boomBapPattern],
   'trap':        [trapPattern, trapPattern2],
   'drill':       [drillPattern, grittyPattern],
+  'detroit':     [trapPattern2, grittyPattern],
   'lo-fi':       [minimalPattern, glowPattern],
   'west-coast':  [westCoastPattern, westCoastPattern2],
   'dirty-south': [dirtySouthPattern, dirtySouthPattern2],

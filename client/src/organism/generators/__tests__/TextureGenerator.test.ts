@@ -8,7 +8,7 @@ import { createToneMock, mockGainRampTo, mockFilterFreqRampTo } from './__mocks_
 
 vi.mock('tone', () => createToneMock())
 
-import { TextureGenerator, buildTextureBedVoicing } from '../TextureGenerator'
+import { TextureGenerator, buildTextureBedVoicing, castPad } from '../TextureGenerator'
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
@@ -168,5 +168,30 @@ describe('buildTextureBedVoicing', () => {
   it('allows a featured texture to carry a fuller four-note voicing', () => {
     expect(buildTextureBedVoicing([48, 52, 55, 59], { leadPocketed: false, featured: true }))
       .toEqual([48, 52, 55, 59])
+  })
+})
+
+describe('casting the pad', () => {
+  it('never doubles the chord instrument or repeats the last beat', () => {
+    for (const chord of ['strings', 'organ', 'choir', 'rhodes', null]) {
+      for (const previous of ['strings', 'choir', 'organ', 'french-horn', null]) {
+        for (let r = 0; r <= 1; r += 0.05) {
+          const pick = castPad(r, chord, previous)
+          expect(pick).toBeTruthy()
+          expect(pick).not.toBe(chord)
+          expect(pick).not.toBe(previous)
+        }
+      }
+    }
+  })
+
+  it('changes from beat to beat, and replays for the same seed', () => {
+    const gen = new TextureGenerator() as any
+    const heard: string[] = []
+    for (let salt = 1; salt <= 12; salt++) { gen.castForNewBeat(salt); heard.push(gen.padPerformerId) }
+    expect(new Set(heard).size).toBeGreaterThanOrEqual(3)
+    for (let i = 1; i < heard.length; i++) expect(heard[i]).not.toBe(heard[i - 1])
+    gen.castForNewBeat(12)
+    expect(gen.padPerformerId).toBe(heard[11])
   })
 })

@@ -1,10 +1,12 @@
 import * as Tone from 'tone'
+import { warnSoundFailed } from '@/lib/soundWarnings'
 
-// Neumann bass pack — 159 chromatic WAV files served from server/Assets/neumann-bass/
-// Files are numbered 0000.wav–0158.wav, each representing one MIDI semitone.
-// BASE_MIDI is the MIDI note that 0000.wav was recorded at.
-// If the bass sounds sharp/flat, adjust BASE_MIDI by ±1 semitone.
-const BASE_MIDI = 24  // C1 — assumption; adjust if samples sound off-pitch
+// Neumann bass pack: a bass guitar from its low E, one file per semitone.
+// 0000.wav is E1 (measured 2026-12-23). It was assumed to be C1, which played
+// every note a major third sharp of the band, and the top octave three octaves low.
+// Files past 0039 are a second run and then slides and noises.
+const LOWEST_MIDI = 28  // E1
+const HIGHEST_MIDI = 67 // G4
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
@@ -15,29 +17,27 @@ function midiToNoteName(midi: number): string {
 }
 
 function fileId(midiNote: number): string {
-  const idx = midiNote - BASE_MIDI
-  if (idx < 0 || idx > 158) return ''
-  return String(idx).padStart(4, '0') + '.wav'
+  return `${String(midiNote - LOWEST_MIDI).padStart(4, '0')}.wav`
 }
 
-// Load one sample per octave across the bass register (C1–C5).
-// Tone.Sampler pitch-shifts to fill the gaps between reference notes.
-const REFERENCE_MIDI_NOTES = [24, 36, 48, 60, 72]  // C1, C2, C3, C4, C5
+// Every fourth semitone: close enough that no note is stretched far.
+export const REFERENCE_MIDI_NOTES = Array.from(
+  { length: Math.floor((HIGHEST_MIDI - LOWEST_MIDI) / 4) + 1 },
+  (_, i) => LOWEST_MIDI + i * 4,
+)
+
+export function neumannBassUrls(): Record<string, string> {
+  return Object.fromEntries(REFERENCE_MIDI_NOTES.map((midi) => [midiToNoteName(midi), `/api/neumann-bass/${fileId(midi)}`]))
+}
 
 export function createNeumannBassSampler(
   onLoad?: () => void,
 ): Tone.Sampler {
-  const urls: Record<string, string> = {}
-
-  for (const midi of REFERENCE_MIDI_NOTES) {
-    const id = fileId(midi)
-    if (id) urls[midiToNoteName(midi)] = `/api/neumann-bass/${id}`
-  }
-
   return new Tone.Sampler({
-    urls,
+    urls: neumannBassUrls(),
     release: 1.2,
     attack: 0.01,
     onload: onLoad,
+    onerror: () => warnSoundFailed('The bass'),
   })
 }

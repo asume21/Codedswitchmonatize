@@ -131,6 +131,39 @@ const weblogBrowserSessions   = new Map<string, Response>();      // userId → 
 const mcpSessions             = new Map<string, McpSession>();    // sessionId → Claude SSE
 
 const pendingCaptures         = new Map<string, PendingCapture>(); // WebEar captures
+
+// ── Commands (the "hands", spec §14) ────────────────────────────────────────────
+// Same request/response shape as a capture, but the browser answers with JSON
+// instead of a blob. `userId` is stored so a result can only be posted by the
+// user who issued the command — a random id alone is not authorization.
+interface PendingCommand {
+  userId: string;
+  resolve: (r: { ok: boolean; data?: unknown; error?: string }) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+const pendingCommands = new Map<string, PendingCommand>();
+const COMMAND_TIMEOUT_MS = 10_000;
+const MAX_COMMAND_SOURCE = 2000;       // mirrors client/src/lib/webearCommands.ts
+const MAX_COMMAND_RESULT_BYTES = 64 * 1024;
+
+/** Push a whitelisted command to the user's tab and wait for its JSON answer. */
+async function sendBrowserCommand(
+  userId: string, kind: 'csbl.play' | 'csbl.clear' | 'state.read', payload: Record<string, unknown>,
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const browserRes = browserSessions.get(userId);
+  if (!browserRes) {
+    return { ok: false, error: 'No browser tab is connected. Open CodedSwitch in a browser while logged in.' };
+  }
+  const commandId = crypto.randomBytes(8).toString('hex');
+  browserRes.write(`event: command\ndata: ${JSON.stringify({ commandId, kind, payload })}\n\n`);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingCommands.delete(commandId);
+      resolve({ ok: false, error: `The tab did not answer within ${COMMAND_TIMEOUT_MS / 1000}s. It may be an older build without command support — reload it.` });
+    }, COMMAND_TIMEOUT_MS);
+    pendingCommands.set(commandId, { userId, resolve, timer });
+  });
+}
 const pendingWebeyeCaptures   = new Map<string, PendingCapture>(); // WebEye captures
 const pendingWebsenseCaptures = new Map<string, PendingCapture>(); // WebSense captures
 const pendingWebnerveCaptures = new Map<string, PendingCapture>(); // WebNerve captures
@@ -691,6 +724,30 @@ async function handleMcpMessage(
               required: ['capture_id_a', 'capture_id_b'],
             },
           },
+          {
+            name: 'play_csbl',
+            description:
+              'Play a CSBL line on the live CodedSwitch Organism, in the user\'s open tab. CSBL is the CodedSwitch beat language: ' +
+              'genre.role("vibe") e.g. trap.hats("2-step"), or with an explicit pattern: trap.hats("2-step") >> "t---t---t---t---". ' +
+              'Chords are scale degrees (i, bVI, V7), never chord names. Returns the compile result, or the error with the offending character index. Free.',
+            inputSchema: {
+              type: 'object',
+              properties: { source: { type: 'string', description: 'One CSBL line (max 2000 chars).' } },
+              required: ['source'],
+            },
+          },
+          {
+            name: 'clear_csbl',
+            description: 'Stop the CSBL audition and hand the band back to the Organism\'s own improvisers. Free.',
+            inputSchema: { type: 'object', properties: {} },
+          },
+          {
+            name: 'app_state',
+            description:
+              'Read-only snapshot of the live CodedSwitch tab: audio health (render-thread stalls), per-generator channel levels, ' +
+              'CSBL state, WebEar bridge status, current route. Use it to check whether the music is actually playing. Free.',
+            inputSchema: { type: 'object', properties: {} },
+          },
         ],
       },
     };
@@ -699,6 +756,24 @@ async function handleMcpMessage(
   if (method === 'tools/call') {
     const toolName = params?.name as string;
     const args     = params?.arguments ?? {};
+
+    // ── play_csbl / clear_csbl / app_state (spec §14) ────────────────────────
+    if (toolName === 'play_csbl' || toolName === 'clear_csbl' || toolName === 'app_state') {
+      let kind: 'csbl.play' | 'csbl.clear' | 'state.read';
+      let payload: Record<string, unknown> = {};
+      if (toolName === 'play_csbl') {
+        const source = args.source;
+        if (typeof source !== 'string' || source.trim() === '') return mcpErr(id, 'source must be a non-empty string');
+        if (source.length > MAX_COMMAND_SOURCE) return mcpErr(id, `source is ${source.length} chars; the limit is ${MAX_COMMAND_SOURCE}`);
+        kind = 'csbl.play';
+        payload = { source };
+      } else {
+        kind = toolName === 'clear_csbl' ? 'csbl.clear' : 'state.read';
+      }
+      const result = await sendBrowserCommand(session.userId, kind, payload);
+      if (!result.ok) return mcpErr(id, result.error ?? 'Command failed');
+      return mcpText(id, JSON.stringify(result.data, null, 2));
+    }
 
     // ── capture_audio ────────────────────────────────────────────────────────
     if (toolName === 'capture_audio') {
@@ -2196,6 +2271,41 @@ export function createWebearRelayRoutes(storage: IStorage): Router {
     }
 
     res.json({ ok: true, persisted });
+  });
+
+  // ── 2a. Browser POSTs the JSON answer to a command (spec §14) ───────────────
+  // Keyed AND owner-checked: only the user who issued the command may answer it.
+  router.post('/command-result/:commandId', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
+    const keyRecord = await resolveKey(extractApiKey(req));
+    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
+
+    const pending = pendingCommands.get(req.params.commandId);
+    // Same 404 for "unknown" and "not yours" — don't reveal which ids exist.
+    if (!pending || pending.userId !== keyRecord.userId) return void res.status(404).json({ error: 'Unknown command' });
+
+    const body = (req.body ?? {}) as { ok?: unknown; data?: unknown; error?: unknown };
+    let answer: { ok: boolean; data?: unknown; error?: string };
+    if (body.ok === true) {
+      let serialized = 'null';
+      let byteLen = Infinity;
+      try {
+        serialized = JSON.stringify(body.data ?? null) ?? 'null';
+        byteLen = Buffer.byteLength(serialized, 'utf8');
+      } catch {
+        byteLen = Infinity;
+      }
+      if (byteLen <= MAX_COMMAND_RESULT_BYTES) {
+        answer = { ok: true, data: body.data };
+      } else {
+        answer = { ok: false, error: `Command result exceeds ${MAX_COMMAND_RESULT_BYTES} bytes` };
+      }
+    } else {
+      answer = { ok: false, error: typeof body.error === 'string' ? body.error.slice(0, 500) : 'Command failed' };
+    }
+    clearTimeout(pending.timer);
+    pendingCommands.delete(req.params.commandId);
+    pending.resolve(answer);
+    res.json({ ok: true });
   });
 
   // ── 2b. GET raw captured blob (Dev only / Capture script helper) ───────────

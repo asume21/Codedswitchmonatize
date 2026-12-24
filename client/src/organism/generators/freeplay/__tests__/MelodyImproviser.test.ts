@@ -79,12 +79,14 @@ describe('MelodyImproviser', () => {
     }
   })
 
-  it('states a rhythm idea, answers it, then develops it', () => {
+  it('states a 1-bar riff, repeats it verbatim across bars 0–2, and cadences off-snare in bar 3', () => {
     const notes = buildFreeplayMelodyNotes(ctx())
 
     expect(barSlots(notes, 1)).toEqual(barSlots(notes, 0))
-    expect(barSlots(notes, 2).length).toBeGreaterThanOrEqual(2)
-    expect(barSlots(notes, 3)).toContain(12)
+    expect(barSlots(notes, 2)).toEqual(barSlots(notes, 0))
+    // Boom-bap snare is on 4 and 12, so the turnaround cadence lands on slot 14 (never colliding with snare 12)
+    expect(barSlots(notes, 3)).toContain(14)
+    expect(barSlots(notes, 3)).not.toContain(12)
   })
 
   it('starts on the root and cadences on the fifth', () => {

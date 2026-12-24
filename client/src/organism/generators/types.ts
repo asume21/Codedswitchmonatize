@@ -36,6 +36,8 @@ export interface DrumHit {
   instrument: DrumInstrument
   time:       string
   velocity:   number
+  /** Hats: open or closed. Absent = judged by velocity (hard hits open). */
+  open?:      boolean
   /** Optional per-strike micro-timing offset in seconds. Positive values lay
    *  the hit back behind the grid (hip-hop pocket), negative values push it
    *  ahead. Applied by DrumGenerator's Tone.Part callback as `time + microShift`,
@@ -51,10 +53,20 @@ export enum DrumInstrument {
 }
 
 export interface ScheduledNote {
-  pitch:    string
-  duration: string
-  velocity: number
-  time:     string
+  pitch:       string
+  duration:    string
+  velocity:    number
+  time:        string
+  /** Optional per-note micro-timing offset in seconds (pocketMs + jitterMs). */
+  microShift?: number
+  /** Optional pitch-bend target offset in semitones (e.g. drillSlide ±2..7). */
+  slideSemitones?: number
+  /** Optional glide duration in ms for portamento / pitch bend. */
+  glideMs?:    number
+  /** Bass: when `slideSemitones` happens, in 16ths after the note starts. */
+  slideAt16ths?: number
+  /** Bass: slide the ringing note here instead of striking a new one. */
+  legato?: boolean
 }
 
 export interface ScaleIntervals {

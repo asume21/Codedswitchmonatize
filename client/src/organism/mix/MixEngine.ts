@@ -264,6 +264,27 @@ export class MixEngine {
     return this._soloedRole
   }
 
+  /** User-mute a channel strip at the mix level ("quiet never means off"). */
+  setChannelMuted(role: MixRole, muted: boolean): void {
+    this.getChannel(role).setUserMuted(muted)
+  }
+
+  /** Roles currently user-muted. */
+  getMutedRoles(): MixRole[] {
+    const roles: MixRole[] = ['drum', 'bass', 'chord', 'melody', 'texture']
+    return roles.filter((r) => this.getChannel(r).userMuted)
+  }
+
+  /** Set master saturator drive (0..1) on the existing MasterBus saturator. */
+  setMasterDrive(amount01: number): void {
+    this.master.setDrive(amount01)
+  }
+
+  /** Set master lowpass filter cutoff (0..1 -> 250..19700 Hz) on existing MasterBus hiCut. */
+  setMasterFilter(cutoff01: number): void {
+    this.master.setFilterCutoff01(cutoff01)
+  }
+
   setParallelCompression(thresholdDb: number, ratio: number, attackMs: number, releaseMs: number): void {
     this.drumCompressor.threshold.value = thresholdDb
     this.drumCompressor.ratio.value = ratio

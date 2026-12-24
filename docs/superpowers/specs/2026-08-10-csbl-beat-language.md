@@ -514,3 +514,55 @@ reference-spectrum table alone.
 
 No sound design, no chords, no fusion syntax, no engine wiring. One genre, one role,
 end to end, with tests. Then bass, then chords (as degrees), then Section 8.
+
+---
+
+# SECTION 14 — THE MCP "HANDS": driving CodedSwitch from Claude in CSBL (added 2026-10-22)
+
+WebEar (`server/routes/webearRelay.ts`) is already ~21 tools, but every one is a
+ONE-WAY capture: the browser sends data up, Claude analyzes it. Roblox Studio's MCP
+differs in that Claude can ACT inside the app. This section adds the acting half.
+It extends WebEar and CSBL; it is not a new system. (Platform vision:
+memory `project_ai_perception_platform` — WebEar hears, this gives it hands.)
+
+## 14.1 Target design (best practice)
+
+**CSBL is the control language. There is no `eval`.** A tool that runs arbitrary JS in
+the user's tab is code execution for anyone holding a key. CSBL is a small grammar
+that already fails loudly with the offending index (13.7 #2), so a tool that takes
+CSBL text can only do what the language can express.
+
+Transport reuses what exists — no second connection (a reconnect storm from this very
+bridge once starved the audio scheduler; see the comment above `scheduleReconnect` in
+`client/src/lib/audioDebugBridge.ts`):
+
+    Claude --tools/call--> relay --SSE event "command"--> bridge (already connected)
+                                                            |  whitelist dispatch
+    Claude <--tool result-- relay <--POST /command-result/:id--+  (key-authed, owner-scoped)
+
+Tools (all dispatch on a closed whitelist of `kind`s; unknown kind = error):
+
+| tool            | kind          | does                                                    |
+|-----------------|---------------|---------------------------------------------------------|
+| `play_csbl`     | `csbl.play`   | `window.__csbl(source)`; returns the compile result     |
+| `clear_csbl`    | `csbl.clear`  | `window.__csbl.clear()` — improvisers take over         |
+| `app_state`     | `state.read`  | read-only: `__audioHealth()` + `__orgDebug()` + csbl    |
+
+Two MCP entries in `.mcp.json`: `webear-local` (localhost:4001) and `webear-prod`
+(www.codedswitch.com). The local one only connects while `npm run dev` runs.
+
+## 14.2 Hostile-input checklist (CLAUDE.md rule)
+
+CSBL source and command payloads are user-controlled text entering a NEW place (the
+page). Bound size (source <= 2000 chars), require `typeof === 'string'`, whitelist the
+`kind`, bound the result returned to Claude (<= 64 KB), and scope the result POST to
+the user who issued the command (an id alone is not authorization). Tests carry
+hostile values: oversize, non-string, `__proto__`/`constructor` kinds, unknown kind.
+
+## 14.3 Target vs. Shipped
+
+| Target                                             | Shipped (slice 1)                    | Why deferred                          |
+|----------------------------------------------------|--------------------------------------|---------------------------------------|
+| Whole band in CSBL: all roles + sound-design params | what `auditionCsbl` already plays (drums/bass/chord degrees) | CSBL itself has not wired the rest (see slices above) |
+| Click/screenshot/console the UI                    | none — use Claude-in-Chrome for that | Different problem; avoid a 2nd browser driver |
+| Ear verification                                   | none — Claude cannot hear            | `capture_audio` + the user's ear      |

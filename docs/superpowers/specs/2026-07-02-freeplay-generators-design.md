@@ -429,6 +429,28 @@ to the kick. All four improvisers build onsets from the shared `getSongCell`, so
 bass/drums lock through the cell (`9a76dd1b`). `ctx.kickTimes16ths` is populated but
 unread — redundant plumbing, not a missed signal. §11's ✅ is correct.
 
+### 12.4 Slides on the recorded 808 (2026-12-23)
+
+12.1's "already built" was only true of the synth. The recorded 808 ignored
+`setPortamento`, and the synth bass's default ornament skipped the slide code too.
+
+- Slides are written by `BassImproviser`, not triggered by overlap: trap and drill hold
+  the last hit of bars 2 and 4 and bend it at 16th 14 (`homeSlide`) to the next root, or
+  to the fifth/octave when the harmony holds. If the last hit is too late to hold, it
+  slides INTO that hit instead. Drill adds one glide to the fifth mid-bar.
+- The target is drawn once per section, so it returns in the same spot every loop.
+- `Real808BassSampler` is monophonic: a new hit cuts the ringing one.
+
+### 12.5 The loop brief (user, 2026-12-23)
+
+Beats hold together but are not boring; the loop repeats, so it has to be good enough
+to repeat: it bounces, pulls back to the 1, has a short hummable lead with rests, asks
+and answers, feels played with the SAME feel each time, leaves room for the voice, and
+has one standout sound. Change mostly by dropping parts out and back; small touches at
+4/8 bars, bigger ones at 8/16 with a hint first; nothing new gets busy while someone
+raps. Build: make several loops, score them, play the best, hold it. The score must
+rate the reference beats high first, otherwise fix the score.
+
 ## 13. Hold the Part, mutate it in place — stop the build/teardown/rebuild crackle (2026-08-03)
 
 User's words: *"why does it always have to build tear down and rebuild all the time

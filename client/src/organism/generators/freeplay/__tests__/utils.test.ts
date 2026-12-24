@@ -48,9 +48,10 @@ describe('sectionVariantKey', () => {
     expect(sectionVariantKey(2, 0)).toBe(sectionVariantKey(0, 0))
   })
 
-  it('gives every pass through the form its own material', () => {
-    expect(sectionVariantKey(0, 1)).not.toBe(sectionVariantKey(0, 0))
-    expect(sectionVariantKey(0, 2)).not.toBe(sectionVariantKey(0, 1))
+  it('keeps passes identical so hooks return verbatim across form cycles (Step 8)', () => {
+    expect(sectionVariantKey(0, 1)).toBe(sectionVariantKey(0, 0))
+    expect(sectionVariantKey(0, 2)).toBe(sectionVariantKey(0, 1))
+    expect(sectionVariantKey(1, 2)).toBe(sectionVariantKey(1, 0))
   })
 
   it('never produces a negative lock from a bogus occurrence', () => {
