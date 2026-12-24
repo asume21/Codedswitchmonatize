@@ -1,68 +1,30 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import fs from 'fs'
-import path from 'path'
-import os from 'os'
-import { multisampleInstruments } from '../multisampleInstruments'
+import { describe, it, expect } from 'vitest'
+import { MultisampleInstrumentLibrary, multisampleInstruments } from '../multisampleInstruments'
+import type { ApprovedSounds, SoundEntry } from '../approvedSounds'
 
-describe('multisampleInstruments parser', () => {
-  let tmpDir: string
+const library = (entries: Array<[string, SoundEntry]>) =>
+  new MultisampleInstrumentLibrary(() => ({ under: () => entries }) as unknown as ApprovedSounds)
+const note = (instrument: string, label: string, midi: number): [string, SoundEntry] =>
+  [`audio/loops/${instrument}/${instrument}_${label}.ogg`, { verdict: 'passed', kind: 'note', instrument, midi, file: 'x', sha: 'f00' }]
 
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-test-'))
-    // @ts-expect-error — private field override for isolated testing
-    multisampleInstruments.loopsDir = tmpDir
-    multisampleInstruments['initialized'] = false
+describe('multisampleInstruments', () => {
+  it('names notes by what they sound, not by their file name', () => {
+    const [piano] = library([note('SK_ElPiano01', 'A1', 45), note('SK_ElPiano01', 'C2', 48), note('SK_ElPiano01', 'D#3', 63), note('SK_ElPiano01', 'F4', 77)]).scan()
+    expect(piano).toMatchObject({ id: 'SK_ElPiano01', family: 'keys', noteCount: 4 })
+    expect(Object.keys(piano.notes).sort()).toEqual(['A2', 'C3', 'D#4', 'F5'])
+    expect(piano.notes['A2']).toBe('/api/loops/file?p=SK_ElPiano01%2FSK_ElPiano01_A1.ogg&v=f00')
   })
 
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-    // @ts-expect-error — restore default
-    multisampleInstruments.loopsDir = path.join(process.cwd(), 'audio', 'loops')
-    multisampleInstruments['initialized'] = false
+  it('leaves out loops, uncompressed masters and instruments too thin to play', () => {
+    expect(library([
+      ...['A1', 'C2', 'D#2', 'F#2'].map((n, i) => note('SK_Organ01 (wav)', n, 33 + i * 3)),
+      note('SSO_Harp', 'A2', 45),
+      ['audio/loops/x/120_Em_Cello.wav', { verdict: 'passed', kind: 'loop', file: 'x' }],
+    ]).scan()).toEqual([])
   })
 
-  it('parses Soulful Keys naming (note is last token)', () => {
-    const dir = path.join(tmpDir, 'SK_ElPiano01')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'SK_ElPiano01_A1.ogg'), 'x')
-    fs.writeFileSync(path.join(dir, 'SK_ElPiano01_C2.ogg'), 'x')
-    fs.writeFileSync(path.join(dir, 'SK_ElPiano01_D#3.ogg'), 'x')
-    fs.writeFileSync(path.join(dir, 'SK_ElPiano01_F4.ogg'), 'x')
-
-    const instruments = multisampleInstruments.scan(true)
-    const piano = instruments.find((i) => i.id === 'SK_ElPiano01')
-    expect(piano).toBeDefined()
-    expect(piano!.noteCount).toBe(4)
-    expect(Object.keys(piano!.notes)).toContain('A1')
-    expect(Object.keys(piano!.notes)).toContain('C2')
-    expect(Object.keys(piano!.notes)).toContain('D#3')
-    expect(Object.keys(piano!.notes)).toContain('F4')
-  })
-
-  it('parses VSCO2 naming (note is earlier token)', () => {
-    const dir = path.join(tmpDir, 'VSCO2', 'Keys', 'Upright Piano')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'Player_dyn1_rr1_036.wav'), 'x')
-    fs.writeFileSync(path.join(dir, 'Player_dyn1_rr1_038.wav'), 'x')
-    fs.writeFileSync(path.join(dir, 'Player_dyn1_rr1_040.wav'), 'x')
-    fs.writeFileSync(path.join(dir, 'Player_dyn1_rr1_042.wav'), 'x')
-    fs.writeFileSync(path.join(dir, 'Player_dyn1_rr1_044.wav'), 'x')
-
-    // The parser currently requires the last token to be a note name (A1, C3).
-    // VSCO2 uses MIDI note numbers, so this instrument will NOT be parsed yet.
-    // This test documents the current behaviour and will fail if we ever add
-    // MIDI-number support without updating the assertion.
-    const instruments = multisampleInstruments.scan(true)
-    const piano = instruments.find((i) => i.id === 'Player_dyn1_rr1')
-    expect(piano).toBeUndefined()
-  })
-
-  it('ignores chord/loop files with no note token', () => {
-    const dir = tmpDir
-    fs.writeFileSync(path.join(dir, 'SK_ElPiano01_Chord_Cmaj7.ogg'), 'x')
-    fs.writeFileSync(path.join(dir, 'loop_120bpm_Cmaj.ogg'), 'x')
-
-    const instruments = multisampleInstruments.scan(true)
-    expect(instruments.length).toBe(0)
+  it('still offers every instrument the band asks for by name', () => {
+    const ids = multisampleInstruments.scan().map((i) => i.id)
+    expect(ids).toEqual(expect.arrayContaining(['VCSL_Piano', 'SK_ElPiano01', 'SSO_Harp', 'SSO_Flute', 'SSO_Oboe', 'SSO_Violins1', 'VCSL_TenorSax', 'VSCO2_StringSection']))
   })
 })

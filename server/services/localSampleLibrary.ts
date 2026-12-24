@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { approvedSounds } from './approvedSounds';
 
 /**
  * Local Sample Library Service
@@ -55,9 +56,9 @@ class LocalSampleLibrary {
         // Skip entries whose file is gone, so a stale index can't serve
         // dead previews (378 did — product review L5).
         const present = indexData.samples.filter((s: any) =>
-          fs.existsSync(path.join(this.samplesDir, s.filename)));
+          approvedSounds().usable(`audio/samples/${s.filename}`));
         if (present.length < indexData.samples.length) {
-          console.warn(`⚠️ Sample index lists ${indexData.samples.length - present.length} missing file(s) — run scripts/rebuildSampleIndex.ts`);
+          console.warn(`⚠️ Sample index lists ${indexData.samples.length - present.length} missing or rejected file(s) — see scripts/sound-checkpoint`);
         }
         this.samples = present.map((s: any) => ({
           id: `sample_${s.type}_${s.variant}`,

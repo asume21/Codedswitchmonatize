@@ -43,6 +43,12 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      // Sounds come from the server's approved list, as on the live site.
+      '/soundfonts': {
+        target: 'http://127.0.0.1:4001',
+        changeOrigin: true,
+        secure: false,
+      },
       '/assets': {
         target: 'http://127.0.0.1:4001',
         changeOrigin: true,

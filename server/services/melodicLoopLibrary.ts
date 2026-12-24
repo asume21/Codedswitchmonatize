@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { approvedSounds } from './approvedSounds';
 
 /**
  * Melodic Loop Library
@@ -209,7 +210,9 @@ class MelodicLoopLibrary {
     }
     const files: string[] = [];
     this.walk(this.loopsDir, files);
-    this.loops = files.map((full) => {
+    // Only approved loops, so this list is the same here and on the live site.
+    const approved = files.filter((full) => approvedSounds().usable(`audio/loops/${path.relative(this.loopsDir, full).split(path.sep).join('/')}`));
+    this.loops = approved.map((full) => {
       const relPath = path.relative(this.loopsDir, full).split(path.sep).join('/');
       const parsed = parseLoopName(path.basename(full));
       const durationSec = readWavDurationSec(full);

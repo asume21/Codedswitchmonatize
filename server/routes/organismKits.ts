@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { findOrganismKitSample, getOrganismKitRoot, listOrganismKits, pickBestOrganismKit } from "../services/organismKitLibrary";
+import { listOrganismKits, pickBestOrganismKit } from "../services/organismKitLibrary";
 
 const router = Router();
 
@@ -28,8 +28,9 @@ router.get("/kits", (_req, res) => {
         role: sample.role,
         fileName: sample.fileName,
         relativePath: sample.relativePath,
-        url: sampleUrl(kit.id, sample.relativePath),
+        url: `${sampleUrl(kit.id, sample.relativePath)}?${sample.version}`,
         rootNote: sample.rootNote,
+        hat: sample.hat,
       })),
     };
   });
@@ -38,26 +39,14 @@ router.get("/kits", (_req, res) => {
 
   res.json({
     success: true,
-    rootConfigured: Boolean(getOrganismKitRoot()),
+    rootConfigured: kits.length > 0,
     kitCount: kits.length,
     bestKitId: best?.id ?? null,
     kits,
   });
 });
 
-router.get("/kits/:kitId/samples/*", (req, res) => {
-  const kitId = req.params.kitId;
-  const relativePath = (req.params as Record<string, string>)[0];
-  const sample = findOrganismKitSample(kitId, relativePath);
-
-  if (!sample) {
-    return res.status(404).json({ message: "Sample not found" });
-  }
-
-  res.set("Cache-Control", "private, max-age=604800");
-  res.set("Accept-Ranges", "bytes");
-  return res.sendFile(sample.filePath);
-});
+// The audio itself is served by mountApprovedSounds (services/approvedSounds.ts).
 
 export function createOrganismKitRoutes() {
   return router;

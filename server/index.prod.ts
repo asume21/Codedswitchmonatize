@@ -3,6 +3,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import helmet from "helmet";
 import { registerRoutes } from "./routes";
+import { mountApprovedSounds } from "./services/approvedSounds";
 import { MemStorage, DatabaseStorage, type IStorage } from "./storage";
 import { currentUser, requireAuthExcept } from "./middleware/auth";
 import { VOICE_CONVERT_STREAM_PATTERN } from "./routes/voiceConvert";
@@ -156,6 +157,9 @@ fs.mkdirSync(path.join(LOCAL_OBJECTS_DIR, 'converted'), { recursive: true });
 const dataRoot = path.resolve("data");
 ensureDataRoots(dataRoot);
 app.use("/data", express.static(dataRoot));
+
+// Every sound comes from the approved list; must precede the static folders.
+mountApprovedSounds(app);
 
 // Serve audio assets (Cymatics drum/bass/keys one-shots, loops, etc.) the same
 // way dev (index.ts) does. Without this, /assets/* fell through to the SPA

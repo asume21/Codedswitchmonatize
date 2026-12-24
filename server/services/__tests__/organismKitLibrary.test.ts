@@ -1,17 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { listOrganismKits, pickBestOrganismKit } from '../organismKitLibrary'
-import path from 'path'
 
 describe('organismKitLibrary', () => {
-  beforeAll(() => {
-    // Isolate tests from local premium downloads in the private/ folder
-    const committedPath = path.resolve(process.cwd(), "server", "Assets", "organism-kits")
-    process.env.ORGANISM_KIT_ROOT = committedPath
-  })
-
-  afterAll(() => {
-    delete process.env.ORGANISM_KIT_ROOT
-  })
   it('includes the infinity-real-beat premium kit', () => {
     const kits = listOrganismKits()
     const ids = kits.map((k) => k.id)
@@ -47,5 +37,11 @@ describe('organismKitLibrary', () => {
     // otherwise it masks the committed Cymatics 808 fallback.
     expect(samples.some((s) => s.fileName === '808-bass.wav')).toBe(false)
     expect(samples.some((s) => s.role === 'bass808')).toBe(false)
+  })
+
+  it('says which hats ring, and never lists a rejected sound', () => {
+    const samples = pickBestOrganismKit()?.samples ?? []
+    expect(samples.filter((s) => s.role === 'hat').every((s) => s.hat === 'open' || s.hat === 'closed')).toBe(true)
+    expect(samples.filter((s) => s.role !== 'hat').every((s) => s.hat === undefined)).toBe(true)
   })
 })

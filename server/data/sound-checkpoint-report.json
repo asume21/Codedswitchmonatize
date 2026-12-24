@@ -1,0 +1,107 @@
+{
+ "shipped": {
+  "totals": {
+   "passed": 1941,
+   "fixed": 1331,
+   "rejected": 24
+  },
+  "groups": {
+   "Backup instruments": {
+    "passed": 149,
+    "fixed": 300,
+    "rejected": 11
+   },
+   "Loops": {
+    "passed": 362,
+    "fixed": 75,
+    "rejected": 4
+   },
+   "Real instruments": {
+    "fixed": 481,
+    "passed": 106
+   },
+   "Sample library": {
+    "fixed": 383,
+    "passed": 1127,
+    "rejected": 8
+   },
+   "808 and keys": {
+    "fixed": 1,
+    "passed": 1
+   },
+   "Band drum kit": {
+    "passed": 116,
+    "fixed": 12,
+    "rejected": 1
+   },
+   "Recorded bass": {
+    "fixed": 79,
+    "passed": 80
+   }
+  },
+  "why": {
+   "fixed": {
+    "starts late": 467,
+    "out of tune": 408,
+    "too quiet": 430,
+    "too loud": 127,
+    "wrong octave in the name": 278,
+    "rumble under it": 10,
+    "named closed hat, is open hat": 1,
+    "more than one hit": 5,
+    "named open hat, is closed hat": 1,
+    "does not end on the bar": 21,
+    "off centre": 1
+   },
+   "rejected": {
+    "plays another note than its name": 10,
+    "still out of tune": 1,
+    "does not open": 8,
+    "more than one hit": 1,
+    "almost silent": 4
+   }
+  }
+ },
+ "localOnly": {
+  "totals": {
+   "passed": 1423,
+   "fixed": 371,
+   "rejected": 6
+  },
+  "groups": {
+   "Real instruments": {
+    "passed": 131,
+    "fixed": 192
+   },
+   "Loops": {
+    "passed": 250,
+    "fixed": 27
+   },
+   "Private kits": {
+    "passed": 1042,
+    "fixed": 152,
+    "rejected": 6
+   }
+  },
+  "why": {
+   "fixed": {
+    "wrong octave in the name": 168,
+    "out of tune": 36,
+    "too quiet": 70,
+    "too loud": 92,
+    "starts late": 50,
+    "does not end on the bar": 24,
+    "off centre": 4,
+    "more than one hit": 6,
+    "named open hat, is closed hat": 2,
+    "rumble under it": 1,
+    "named closed hat, is open hat": 1
+   },
+   "rejected": {
+    "more than one hit": 3,
+    "named a snare, sounds like a low drum": 2,
+    "named a kick, has no low end": 1
+   }
+  }
+ }
+}

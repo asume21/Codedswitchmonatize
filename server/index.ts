@@ -9,6 +9,7 @@ import helmet from "helmet";
 import path from "path";
 import fs from "fs";
 import { registerRoutes } from "./routes";
+import { mountApprovedSounds } from "./services/approvedSounds";
 import { setupVite, serveStatic, log } from "./vite";
 import { MemStorage, DatabaseStorage, type IStorage } from "./storage";
 import { currentUser, requireAuthExcept } from "./middleware/auth";
@@ -140,6 +141,9 @@ validateEnv();
 const dataRoot = path.resolve("data");
 ensureDataRoots(dataRoot);
 app.use("/data", express.static(dataRoot));
+
+// Every sound comes from the approved list; must precede the static folders.
+mountApprovedSounds(app);
 
 // Serve audio assets (loops, bass samples, etc.)
 // Resolve from repo root so packaged assets are available in prod.
