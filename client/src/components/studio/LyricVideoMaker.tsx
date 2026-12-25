@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -745,6 +746,7 @@ export default function LyricVideoMaker() {
             >
               <FileText className={cn('h-4 w-4', isTranscribing && 'animate-pulse')} />
               {isTranscribing ? 'Syncing' : 'Sync'}
+              <CreditBadge operation="TRANSCRIPTION" />
             </Button>
           </div>
 

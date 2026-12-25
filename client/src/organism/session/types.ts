@@ -95,6 +95,9 @@ export interface SessionDNA {
 // ── Capture config ────────────────────────────────────────────────────
 
 export interface CaptureConfig {
+  // Keep a copy on the account; off for guests, who have none
+  saveToServer:         boolean   // default true
+
   // How many bars to freeze on capture trigger
   captureBars:          number    // default 8
 
@@ -113,6 +116,7 @@ export interface CaptureConfig {
 }
 
 export const DEFAULT_CAPTURE_CONFIG: CaptureConfig = {
+  saveToServer:         true,
   captureBars:          8,
   autoSnapshotMinutes:  10,
   timelineSampleRate:   10,

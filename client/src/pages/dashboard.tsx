@@ -120,7 +120,7 @@ export default function Dashboard() {
     { href: "/recording-booth",      title: "Recording Booth",   desc: "Record vocals over a live beat", icon: Circle,       color: "bg-pink-500"   },
     { href: "/vulnerability-scanner",title: "Code Scanner",      desc: "Scan for vulnerabilities",      icon: Shield,        color: "bg-green-500"  },
     { href: "/sample-library",       title: "Sample Library",    desc: "Browse & use samples",          icon: Headphones,    color: "bg-teal-600"   },
-    { href: "/pricing",              title: "Upgrade",           desc: "Unlock Pro features",           icon: ShoppingBag,   color: "bg-amber-500"  },
+    { href: "/pricing",              title: "Credits",           desc: "For the heavy AI",           icon: ShoppingBag,   color: "bg-amber-500"  },
   ];
 
   return (
@@ -329,8 +329,8 @@ export default function Dashboard() {
             <div className="flex items-center gap-3">
               <Star className="h-5 w-5 text-amber-400 shrink-0" />
               <div>
-                <p className="text-sm font-bold">Upgrade to Pro</p>
-                <p className="text-xs text-muted-foreground">Unlock unlimited generation, premium AI models, and more credits.</p>
+                <p className="text-sm font-bold">Need the heavy AI?</p>
+                <p className="text-xs text-muted-foreground">The studio is free. A plan adds monthly credits for full songs, AI audio, stems and voices.</p>
               </div>
             </div>
             <Link href="/settings">

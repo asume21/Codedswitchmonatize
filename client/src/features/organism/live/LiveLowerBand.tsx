@@ -4,7 +4,6 @@ import { MODE_CELLS, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
 import type { SavedSession } from '../OrganismContext'
 
 export interface LiveLowerBandProps {
-  disabled: boolean
   swing: number
   density: number
   mutation: number
@@ -36,7 +35,6 @@ export interface LiveLowerBandProps {
 const SCENE_KEYS = ['A', 'B', 'C', 'D'] as const
 
 export function LiveLowerBand({
-  disabled,
   swing,
   density,
   mutation,
@@ -117,7 +115,7 @@ export function LiveLowerBand({
           <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', color: LIVE_TOKENS.muted }}>
             GENERATIVE RULES
           </div>
-          <button type="button" disabled={disabled} onClick={onMutateNow} style={btnStyle}>
+          <button type="button" onClick={onMutateNow} style={btnStyle}>
             Mutate now
           </button>
         </div>
@@ -134,7 +132,6 @@ export function LiveLowerBand({
               min={0}
               max={1}
               step={0.01}
-              disabled={disabled}
               value={g.value}
               onChange={(e) => g.onChange(parseFloat(e.target.value))}
               style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
@@ -171,7 +168,6 @@ export function LiveLowerBand({
               min={0}
               max={1}
               step={0.01}
-              disabled={disabled}
               value={g.value}
               onChange={(e) => onFxChange(g.key, parseFloat(e.target.value))}
               style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
@@ -201,7 +197,6 @@ export function LiveLowerBand({
               <div key={SCENE_KEYS[idx]} style={{ display: 'flex', border: LIVE_TOKENS.border }}>
                 <button
                   type="button"
-                  disabled={disabled}
                   onClick={() => onRecallScene(idx)}
                   style={{
                     flex: 1,
@@ -224,7 +219,6 @@ export function LiveLowerBand({
                 </button>
                 <button
                   type="button"
-                  disabled={disabled}
                   onClick={() => onStoreScene(idx)}
                   style={{
                     padding: '8px 12px',
@@ -258,7 +252,6 @@ export function LiveLowerBand({
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
-              disabled={disabled}
               onClick={onConnectMidi}
               style={{
                 padding: '8px 12px',
@@ -275,7 +268,6 @@ export function LiveLowerBand({
             </button>
             <button
               type="button"
-              disabled={disabled}
               aria-pressed={midiOut}
               onClick={onToggleMidiOut}
               style={{
@@ -317,18 +309,18 @@ export function LiveLowerBand({
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  disabled={disabled || sendingToMix}
+                  disabled={sendingToMix}
                   onClick={onSendTakeToMix}
                   style={btnStyle}
                 >
                   {sendingToMix ? 'Sending…' : 'Send to MIX'}
                 </button>
-                <button type="button" disabled={disabled} onClick={onDownloadMidi} style={btnStyle}>
+                <button type="button" onClick={onDownloadMidi} style={btnStyle}>
                   Export MIDI
                 </button>
                 <button
                   type="button"
-                  disabled={disabled || sharingSession}
+                  disabled={sharingSession}
                   onClick={onShareSession}
                   style={btnStyle}
                 >

@@ -1,6 +1,9 @@
 // Extracted from server/routes.ts — order and behavior preserved.
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
+import { deductCredits, requireCredits } from "../middleware/requireCredits";
+import { storage } from "../storage";
+import { CREDIT_COSTS } from "../services/credits";
 import { aiLimiter, sendError, upload } from "./common";
 
 export function createStemSeparationRoutes() {
@@ -10,7 +13,7 @@ export function createStemSeparationRoutes() {
   // Uses Replicate's Demucs model with base64 file upload (no URL callback needed)
   // This avoids SSL/timeout issues by sending file data directly
   // ============================================
-  router.post("/api/ai/stem-separation", aiLimiter, requireAuth(), async (req: Request, res: Response) => {
+  router.post("/api/ai/stem-separation", aiLimiter, requireAuth(), requireCredits(CREDIT_COSTS.STEM_SEPARATION, storage), async (req: Request, res: Response) => {
     try {
       const { audioUrl, stemCount, qualityMode } = req.body;
 
@@ -95,6 +98,8 @@ export function createStemSeparationRoutes() {
 
       console.log('✅ Stem separation completed!');
       console.log('📁 Stems saved locally:', result);
+
+      await deductCredits(req, 'Stem separation');
 
       // Return the results directly (no polling needed!)
       res.json({

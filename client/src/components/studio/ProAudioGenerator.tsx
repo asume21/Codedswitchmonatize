@@ -1,3 +1,5 @@
+import { CREDIT_COSTS } from '@shared/creditCosts';
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { apiRequest } from '@/lib/queryClient';
 import { transcribeAudioUrl } from '@/lib/audioTranscriber';
@@ -1288,6 +1290,7 @@ export function ProAudioGenerator() {
                   <>
                     <Music className="mr-2 h-5 w-5" />
                     {generateMultiple ? 'Render 3 ACE Options' : 'Render Reference Beat'}
+                    <CreditBadge cost={CREDIT_COSTS.INSTRUMENTAL_GENERATION * (generateMultiple ? 3 : 1)} label="AI beat render" className="ml-2" />
                   </>
                 )}
               </Button>

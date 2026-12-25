@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -590,6 +591,7 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
               <>
                 <Scissors className="w-4 h-4 mr-2" />
                 Separate Stems
+                <CreditBadge operation="STEM_SEPARATION" className="ml-2" />
               </>
             )}
           </Button>
@@ -609,6 +611,7 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
               <>
                 <Sparkles className="w-4 h-4 mr-2" />
                 Clone Vocal + Remix + Master Plan
+                <CreditBadge operation="AI_ENHANCEMENT" className="ml-2" />
               </>
             )}
           </Button>

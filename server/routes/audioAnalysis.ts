@@ -60,7 +60,7 @@ export function createAudioAnalysisRoutes(storage: IStorage) {
   router.post(
     "/api/audio-analysis/pitch-correct",
     requireAuth(),
-    requireCredits(CREDIT_COSTS.AI_ENHANCEMENT, storage),
+    requireCredits(CREDIT_COSTS.PITCH_CORRECTION, storage),
     async (req: Request, res: Response) => {
       try {
         const { objectKey, fileUrl, scale, root, correctionStrength } = req.body;

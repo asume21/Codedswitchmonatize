@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { Loader2, Mic, Music, Star } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useOrganismChords, pitchClassName } from '@/organism/generators/useOrganismChords';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 
@@ -47,7 +46,6 @@ export default function AIVocalMelody({
   const [vocalRange, setVocalRange] = useState('tenor');
   const { toast } = useToast();
   const getAbortSignal = useAbortableRequest();
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const organismChord = useOrganismChords();
 
   const generateMelody = async () => {
@@ -92,19 +90,6 @@ export default function AIVocalMelody({
           description: `Created melody with ${data.melody.notes?.length || 0} notes`,
         });
 
-        // Also generate real AI audio for the vocal melody
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: `Creating professional ${mood} vocal melody via AI...` });
-          const audioResult = await generateRealAudio(`${mood} vocal melody`, { bpm, key });
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, melody data still available:', audioErr);
-        }
       }
     } catch (error: any) {
       if (isAbortError(error)) return;

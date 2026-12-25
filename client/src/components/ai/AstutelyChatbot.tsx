@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 // client/src/components/ai/AstutelyChatbot.tsx
 // ASTUTELY CHATBOT - The Single Source of Truth AI for CodedSwitch
 // A conversational AI assistant that can chat, generate beats, analyze audio, and CONTROL THE ENTIRE DAW
@@ -295,8 +296,6 @@ export default function AstutelyChatbot({ onClose, onBeatGenerated, embedded = f
     stopOrganism,
     captureOrganism,
     generatePattern,
-    generateRealAudio,
-    playGeneratedAudio,
     organismQuickStart,
     organismSetBpm,
     organismSetChordTechnique,
@@ -801,51 +800,14 @@ What would you like to do?`,
 
         sendToProject({ kind: 'notes', notes, bpm: result.bpm, source: 'astutely-chat' });
 
-        // Generate real AI audio for the melody
-        let audioInfo = { provider: 'synth', audioUrl: '' };
-        try {
-          toast({ title: '🎵 Generating audio...', description: 'Creating real melody audio with AI' });
-          const audioResult = await generateRealAudio('Lo-fi chill', { bpm: result.bpm, key: result.key });
-          audioInfo = audioResult;
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Autoplay blocked:', playErr);
-          }
-          const audioTrack: any = {
-            id: `ai-audio-melody-${Date.now()}`,
-            name: `Astutely Melody Audio`,
-            kind: 'audio',
-            lengthBars: Math.ceil(audioResult.duration / (60 / result.bpm) / 4),
-            startBar: 0,
-            payload: {
-              type: 'audio',
-              audioUrl: audioResult.audioUrl,
-              duration: audioResult.duration,
-              bpm: result.bpm,
-              source: 'astutely-audio',
-              provider: audioResult.provider,
-              color: '#3b82f6',
-              volume: 0.9,
-              pan: 0,
-            }
-          };
-          addTrack(audioTrack);
-          await saveTrackToServer(audioTrack);
-        } catch (audioError) {
-          console.warn('Melody audio generation failed, using synth preview:', audioError);
-        }
-
         const assistantMessage: Message = {
           role: 'assistant',
           content: `🎹 Melody created!
 
 Generated a **${result.style}** melody with **${melodyNotes.length} notes** in **${result.key}**.
-${audioInfo.audioUrl ? `🔊 **Real audio generated** via ${audioInfo.provider}!` : ''}
 
 The melody is now in your Piano Roll. Say "play" to hear it!`,
           timestamp: new Date(),
-          audioUrl: audioInfo.audioUrl || undefined,
         };
         setMessages(prev => [...prev, assistantMessage]);
         
@@ -928,7 +890,10 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
           inferStep: 35,
         }),
       });
-      if (!submit.ok) throw new Error(`ACE render failed: ${submit.status}`);
+      if (!submit.ok) {
+        const body = await submit.json().catch(() => null) as { message?: string } | null;
+        throw new Error(submit.status === 402 && body?.message ? body.message : `ACE render failed: ${submit.status}`);
+      }
       const submitted = await submit.json() as { jobId?: string; job_id?: string; prompt?: string };
       const jobId = submitted.jobId ?? submitted.job_id;
       if (!jobId) throw new Error('ACE did not return a job id');
@@ -2162,7 +2127,7 @@ function AstutelyCreateContent({
   renderAceIntent: (intent: AstutelyBeatIntent) => Promise<{ audioUrl: string; duration?: number; prompt: string }>;
   applyBeatIntentToOrganism: (intent: AstutelyBeatIntent) => void;
 }) {
-  const { generatePattern, generateRealAudio, playGeneratedAudio } = useAstutelyCore();
+  const { generatePattern, playGeneratedAudio } = useAstutelyCore();
   const getMelodyAbortSignal = useAbortableRequest();
   const getLyricsAbortSignal = useAbortableRequest();
 
@@ -2329,12 +2294,6 @@ function AstutelyCreateContent({
       addTrack(trackData);
       await saveTrackToServer(trackData);
     }
-    // Also try real audio
-    try {
-      const audioResult = await generateRealAudio(`${bassStyle} bass`, { bpm: transport.tempo || 120 });
-      setGeneratedAudioUrl(audioResult.audioUrl);
-      setAudioProvider(audioResult.provider);
-    } catch {}
     toast({ title: 'Bass Line Generated!', description: `${bassStyle} bass added to timeline` });
   });
 
@@ -2384,12 +2343,6 @@ function AstutelyCreateContent({
       addTrack(trackData);
       await saveTrackToServer(trackData);
     }
-    // Also try real audio
-    try {
-      const audioResult = await generateRealAudio(`${vocalMood} vocal melody`, { bpm: transport.tempo || 120 });
-      setGeneratedAudioUrl(audioResult.audioUrl);
-      setAudioProvider(audioResult.provider);
-    } catch {}
     toast({ title: 'Vocal Melody Generated!', description: `${vocalMood} vocal melody added` });
   });
 
@@ -2468,6 +2421,7 @@ function AstutelyCreateContent({
         >
           <Music className="w-4 h-4" />
           {activeGeneration === 'melody' ? 'Composing...' : 'Generate Melody'}
+          <CreditBadge cost={2} label="AI melody audio" className="ml-2" />
         </button>
       </CreateCard>
 
@@ -2535,6 +2489,7 @@ function AstutelyCreateContent({
         >
           <Volume2 className="w-4 h-4" />
           {activeGeneration === 'audio' || isAceRendering ? 'Rendering ACE...' : 'Render with ACE'}
+          <CreditBadge operation="INSTRUMENTAL_GENERATION" className="ml-2" />
         </button>
       </CreateCard>
 

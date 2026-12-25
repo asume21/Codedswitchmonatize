@@ -29,7 +29,6 @@ import { apiRequest } from '@/lib/queryClient';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { professionalAudio, type MixerChannel, type SendReturn } from '@/lib/professionalAudio';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import SidechainControl from './SidechainControl';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 
@@ -55,7 +54,6 @@ export default function ProfessionalMixer() {
   const { currentSession, setCurrentSessionId } = useSongWorkSession();
   const { tracks, updateTrack: updateStudioTrack } = useTracks();
   const transport = useTransport();
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
 
   const [location] = useLocation();
   const [uploadedStems, setUploadedStems] = useState<File[]>([]);
@@ -141,21 +139,6 @@ export default function ProfessionalMixer() {
 
         setAiMixLayers(Array.isArray(data.layers) ? data.layers : []);
 
-        // Also generate real AI audio for the mix
-        (async () => {
-          try {
-            toast({ title: '🎵 Generating Real Audio', description: 'Creating professional master mix via AI...' });
-            const audioResult = await generateRealAudio('professional mix', { bpm: transport?.tempo || 120 });
-            try {
-              await playGeneratedAudio(audioResult.audioUrl);
-            } catch (playErr) {
-              console.warn('Auto-play blocked:', playErr);
-            }
-            toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-          } catch (audioErr) {
-            console.warn('Real audio generation failed, mix settings still applied:', audioErr);
-          }
-        })();
 
         // Capture returned mix/preview URL if provided by backend; otherwise fallback to first uploaded stem for quick audition
         const candidateUrl = data.mixUrl || data.previewUrl || data.audioUrl || null;

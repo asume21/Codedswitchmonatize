@@ -10,6 +10,10 @@
 
 import { Router, Request, Response } from 'express'
 import * as path from 'path'
+import { requireAuth } from '../middleware/auth'
+import { deductCredits, refundFailedRender, requireCredits } from '../middleware/requireCredits'
+import { CREDIT_COSTS } from '../services/credits'
+import { storage } from '../storage'
 import * as fs from 'fs'
 import { isWorkerReady, submitGeneration, pollJob, AceStepRequest, AceStepTaskType, AceStepTrackName } from '../services/aceStepService'
 import { ensureWorkerReady, jobCompleted } from '../services/runpodService'
@@ -55,6 +59,8 @@ const cleanAcePrompt = (value: unknown) =>
 
 /** ACE tags are short; anything longer is junk or abuse. */
 export const MAX_RAW_PROMPT_CHARS = 1000
+/** Longest render one request may buy (same bound as /api/astutely/generate-audio). */
+const MAX_RENDER_SECONDS = 240
 
 // ── Prompt builder — local deterministic ACE-Step style tags ─────────────────
 function buildDeterministicAceStepPrompt(opts: AcePromptOptions): string {
@@ -230,7 +236,7 @@ export function createAceStepRoutes(): Router {
   })
 
   // Submit generation job
-  router.post('/generate', async (req: Request, res: Response) => {
+  router.post('/generate', requireAuth(), requireCredits(CREDIT_COSTS.INSTRUMENTAL_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const {
         genre = 'trap',
@@ -281,12 +287,15 @@ export function createAceStepRoutes(): Router {
       }
 
       const jobReq: AceStepRequest = {
-        prompt, lyrics, audioDuration, inferStep, seed,
+        prompt, lyrics, inferStep, seed,
+        // One flat price, so the length has to be bounded.
+        audioDuration: Math.max(10, Math.min(Number(audioDuration) || 30, MAX_RENDER_SECONDS)),
         taskType, trackName,
         instrumental: true,
         bpm: taskType === 'text2music' || !taskType ? bpm : undefined,
       }
       const jobId = await submitGeneration(jobReq)
+      await deductCredits(req, 'AI beat render', { renderJobId: jobId })
 
       res.json({ jobId, prompt, taskType: taskType ?? 'text2music', trackName })
     } catch (err: any) {
@@ -305,6 +314,7 @@ export function createAceStepRoutes(): Router {
         'Surrogate-Control': 'no-store',
       })
       const job = await pollJob(req.params.jobId)
+      if (job.status === 'error') await refundFailedRender(storage, req.userId, req.params.jobId)
       if (job.status === 'done' || job.status === 'error') jobCompleted()
       res.json({
         ...job,

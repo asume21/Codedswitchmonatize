@@ -1,7 +1,7 @@
 // Extracted from server/routes.ts — order and behavior preserved.
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
-import { requireCredits } from "../middleware/requireCredits";
+import { deductCredits, requireCredits } from "../middleware/requireCredits";
 import { classifyLocalAudioPath } from "../services/audioPathResolver";
 import { CREDIT_COSTS } from "../services/credits";
 import { applyVoiceConversion, createVoiceIdForFile, generateSpeechPreview, getPreview, storePreview } from "../services/speechCorrection";
@@ -76,6 +76,7 @@ export function createSpeechCorrectionRoutes(storage: IStorage) {
         }
 
         const result = await transcribeAudio(targetPath);
+        await deductCredits(req, "Song transcription");
         const transcriptText = typeof result === "string" ? result : result?.text || "";
         
         // Extract word-level timestamps (not segments)
@@ -145,6 +146,8 @@ export function createSpeechCorrectionRoutes(storage: IStorage) {
           });
         }
 
+        await deductCredits(req, "Voice preview");
+
         const previewId = crypto.randomUUID();
         storePreview({
           previewId,
@@ -169,9 +172,8 @@ export function createSpeechCorrectionRoutes(storage: IStorage) {
   );
 
   router.post(
-    "/api/speech-correction/commit",
+    "/api/speech-correction/commit", // free: keeps a preview that was already paid for
     requireAuth(),
-    requireCredits(CREDIT_COSTS.AI_ENHANCEMENT, storage),
     async (req: Request, res: Response) => {
       try {
         const { previewId } = req.body;

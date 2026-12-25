@@ -284,12 +284,6 @@ export interface OrganismContextValue {
   featuredPerformance: FeaturedPerformance
   setFeaturedPerformance: (feature: FeaturedPerformance) => void
 
-  // Guest experience
-  guestSecondsRemaining: number      // 60→0 countdown while guest is playing
-  isGuestNudgeVisible:   boolean     // true once countdown hits 0
-  isGuestLocked:         boolean     // guest && countdown expired — gate all controls
-  dismissGuestNudge:     () => void
-
   // Session sharing
   shareSession:       (caption: string) => Promise<{ postUrl: string } | null>
   isSharingSession:   boolean

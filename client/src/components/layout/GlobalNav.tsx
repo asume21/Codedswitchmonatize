@@ -104,6 +104,8 @@ export function GlobalNav({ variant = 'dropdown', className = '' }: GlobalNavPro
 
         <button
           onClick={() => setIsOpen(!isOpen)}
+          aria-label="More pages"
+          aria-expanded={isOpen}
           className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-cyan-100/70 hover:text-white hover:bg-cyan-500/10 border border-transparent"
         >
           <Menu className="w-4 h-4" />

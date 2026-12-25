@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { MEMBERSHIP_TIER_INFO } from "@shared/membershipTiers";
+import { CREDIT_COSTS } from "@shared/creditCosts";
 
 interface CreditPackage {
   key: string;
@@ -365,20 +366,22 @@ export default function BuyCreditsPage() {
             <CardContent className="text-purple-200 space-y-2">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <h3 className="font-semibold text-white mb-2">Music Generation:</h3>
+                  <h3 className="font-semibold text-white mb-2">Heavy AI uses credits:</h3>
                   <ul className="space-y-1 text-sm">
-                    <li>• Full Song: 25 credits</li>
-                    <li>• Beat Generation: 5 credits</li>
-                    <li>• Melody: 5 credits</li>
-                    <li>• Instrumental: 8 credits</li>
+                    <li>• Full song: {CREDIT_COSTS.SONG_GENERATION} credits</li>
+                    <li>• AI beat audio: up to {CREDIT_COSTS.BEAT_GENERATION} credits</li>
+                    <li>• Stem separation: {CREDIT_COSTS.STEM_SEPARATION} credits</li>
+                    <li>• Song transcription: {CREDIT_COSTS.TRANSCRIPTION} credits</li>
+                    <li>• Voice conversion: up to {CREDIT_COSTS.VOICE_CONVERT_4STEM} credits</li>
                   </ul>
                 </div>
                 <div>
-                  <h3 className="font-semibold text-white mb-2">Lyrics & Analysis:</h3>
+                  <h3 className="font-semibold text-white mb-2">Free, no credits:</h3>
                   <ul className="space-y-1 text-sm">
-                    <li>• Lyrics Generation: 4 credits</li>
-                    <li>• Lyrics Analysis: 2 credits</li>
-                    <li>• Rhyme Suggestions: 1 credit</li>
+                    <li>• The Organism, no time limit</li>
+                    <li>• The studio, unlimited tracks and exports</li>
+                    <li>• Lyrics, rhymes, chords and beat patterns</li>
+                    <li>• Mastering and code tools</li>
                   </ul>
                 </div>
               </div>

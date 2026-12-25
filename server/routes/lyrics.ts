@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
-import { requireCredits } from '../middleware/requireCredits';
+import { chargeForRender, requireCredits } from '../middleware/requireCredits';
 import { CREDIT_COSTS } from '../services/credits';
 import type { IStorage } from '../storage';
 import { unifiedMusicService } from '../services/unifiedMusicService';
@@ -206,9 +206,7 @@ Write complete, authentic ${genre || 'pop'} lyrics. Include [Verse], [Chorus], [
   );
 
   // Generate Music from Lyrics (Audio)
-  // NOTE: no credit gate here historically — preserving existing behavior.
-  // If this is revenue-negative, add requireCredits in a follow-up slice.
-  router.post('/generate-music', requireAuth(), async (req: Request, res: Response) => {
+  router.post('/generate-music', requireAuth(), requireCredits(CREDIT_COSTS.SONG_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const { lyrics, genre, mood, title } = req.body;
 
@@ -225,6 +223,8 @@ Write complete, authentic ${genre || 'pop'} lyrics. Include [Verse], [Chorus], [
           vocals: true,
         },
       );
+
+      await chargeForRender(req, 'Song from lyrics', result);
 
       res.json({
         success: true,
@@ -243,7 +243,7 @@ Write complete, authentic ${genre || 'pop'} lyrics. Include [Verse], [Chorus], [
   router.post(
     '/generate-beat',
     requireAuth(),
-    requireCredits(CREDIT_COSTS.BEAT_GENERATION, storage),
+    requireCredits(CREDIT_COSTS.BEAT_PATTERN, storage),
     async (req: Request, res: Response) => {
       try {
         const { lyrics, genre, complexity } = req.body;

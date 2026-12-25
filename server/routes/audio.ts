@@ -9,11 +9,10 @@ import { patternGenerator } from "../services/patternGenerator";
 import { generateBassLine } from "../services/bassGenerator";
 import { renderBassToWav } from "../services/bassRenderer";
 import { callAI } from "../services/aiGateway";
-import { requireCredits } from "../middleware/requireCredits";
+import { chargeForRender, requireCredits } from "../middleware/requireCredits";
 import { CREDIT_COSTS } from "../services/credits";
 import { storage } from "../storage";
 import { aiGenerationLimiter, beatGenerationLimiter, lyricsLimiter, analysisLimiter } from "../middleware/rateLimiting";
-import { requireTier } from "../middleware/tierEnforcement";
 import { validatePrompt, validateRequired } from "../middleware/inputValidation";
 import { sanitizePath } from "../utils/security";
 import { recordAIGenerationMetric } from "../services/aiRouteMetrics";
@@ -72,7 +71,7 @@ export function createAudioRoutes() {
   router.post("/songs/generate-professional", 
     requireAuth(), 
     aiGenerationLimiter, 
-    requireTier('pro'), 
+    requireCredits(CREDIT_COSTS.SONG_GENERATION, storage),
     validatePrompt, 
     validateRequired('prompt'), 
     async (req: Request, res: Response) => {
@@ -103,6 +102,8 @@ export function createAudioRoutes() {
         result: song,
       });
 
+      await chargeForRender(req, 'Professional song generation', song);
+
       console.log('✅ Professional song generated');
       res.json({
         success: true,
@@ -120,7 +121,8 @@ export function createAudioRoutes() {
 
   // Generate beat and melody (MusicGen via Replicate)
   router.post("/songs/generate-beat", 
-    requireAuth(), 
+    requireAuth(),
+    requireCredits(CREDIT_COSTS.BEAT_GENERATION, storage), 
     beatGenerationLimiter, 
     validatePrompt, 
     validateRequired('prompt'), 
@@ -150,6 +152,8 @@ export function createAudioRoutes() {
         result,
       });
 
+      await chargeForRender(req, 'Beat audio', result);
+
       console.log('✅ Beat and melody generated');
       res.json({
         status: 'success',
@@ -166,7 +170,7 @@ export function createAudioRoutes() {
 
   // Generate instrumental (Stable Audio or MusicGen via Replicate)
   // Use useStableAudio=true for better quality and more variety
-  router.post("/songs/generate-instrumental", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/songs/generate-instrumental", requireAuth(), requireCredits(CREDIT_COSTS.INSTRUMENTAL_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const { prompt, genre, duration, instruments, energy, projectId, useStableAudio, bpm, key } = req.body;
       
@@ -204,6 +208,8 @@ export function createAudioRoutes() {
         result,
       });
 
+      await chargeForRender(req, 'Instrumental audio', result);
+
       console.log('✅ Instrumental generated');
       res.json({
         status: 'success',
@@ -219,7 +225,7 @@ export function createAudioRoutes() {
   });
 
   // Genre blending (MusicGen via Replicate)
-  router.post("/songs/blend-genres", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/songs/blend-genres", requireAuth(), requireCredits(CREDIT_COSTS.GENRE_BLENDING, storage), async (req: Request, res: Response) => {
     try {
       const { primaryGenre, secondaryGenres, prompt, projectId } = req.body;
       
@@ -238,6 +244,8 @@ export function createAudioRoutes() {
         type: "instrumental",
         result,
       });
+
+      await chargeForRender(req, 'Genre blend', result);
 
       console.log('✅ Genres blended');
       res.json({
@@ -283,7 +291,7 @@ export function createAudioRoutes() {
   });
 
   // Generate drum pattern (MusicGen via Replicate)
-  router.post("/songs/generate-drums", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/songs/generate-drums", requireAuth(), requireCredits(CREDIT_COSTS.BEAT_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const { prompt, genre, bpm, duration, projectId } = req.body;
       
@@ -308,6 +316,8 @@ export function createAudioRoutes() {
         result,
       });
 
+      await chargeForRender(req, 'Drum audio', result);
+
       console.log('✅ Drum pattern generated');
       res.json({
         status: 'success',
@@ -324,7 +334,8 @@ export function createAudioRoutes() {
 
   // Generate melody (MusicGen via Replicate)
   router.post("/songs/generate-melody", 
-    requireAuth(), 
+    requireAuth(),
+    requireCredits(CREDIT_COSTS.MELODY_GENERATION, storage), 
     beatGenerationLimiter, 
     validatePrompt, 
     validateRequired('prompt'), 
@@ -354,6 +365,8 @@ export function createAudioRoutes() {
         result,
       });
 
+      await chargeForRender(req, 'Melody audio', result);
+
       console.log('✅ Melody generated');
       res.json({
         status: 'success',
@@ -369,7 +382,7 @@ export function createAudioRoutes() {
   });
 
   // Generate song (Alias)
-  router.post("/audio/generate-song", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/audio/generate-song", requireAuth(), requireCredits(CREDIT_COSTS.SONG_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const { prompt, lyrics, options = {} } = req.body;
       
@@ -388,6 +401,8 @@ export function createAudioRoutes() {
           vocals: options.vocals !== false
         }
       );
+
+      await chargeForRender(req, 'Song generation', result);
 
       console.log('✅ Full song generated');
       res.json({
@@ -476,7 +491,7 @@ Create complete lyrics with verses, chorus, and bridge.`;
   });
 
   // Generate beat from lyrics
-  router.post("/audio/generate-beat-from-lyrics", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/audio/generate-beat-from-lyrics", requireAuth(), requireCredits(CREDIT_COSTS.BEAT_GENERATION, storage), async (req: Request, res: Response) => {
     try {
       const { lyrics, genre, complexity, bpm } = req.body;
       
@@ -495,6 +510,8 @@ Create complete lyrics with verses, chorus, and bridge.`;
         duration: 30,
         style: complexity === 'high' ? 'complex' : 'simple'
       });
+
+      await chargeForRender(req, 'Beat audio from lyrics', result);
 
       console.log('✅ Beat generated from lyrics');
       res.json({

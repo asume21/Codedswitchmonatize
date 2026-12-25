@@ -1,3 +1,4 @@
+import { MEMBERSHIP_TIER_INFO, type MembershipTierInfo, type MembershipTierKey } from "@shared/membershipTiers";
 import { Link } from "wouter";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -61,83 +62,26 @@ export default function Landing() {
     { name: "Glow",   color: "emerald",icon: Sparkles,   desc: "Natural major. Melodic and uplifting. Bright chord stabs and pad washes." },
   ];
 
-  const plans = [
-    {
-      name: "Free",
-      price: "$0",
-      period: "forever",
-      credits: "50 credits/mo",
-      color: "white",
-      features: [
-        "50 AI credits per month",
-        "Organism live AI (60s guest demo)",
-        "Full studio access",
-        "Social Hub",
-        "Code Translator",
-        "Vulnerability Scanner",
-      ],
-      cta: "Start Free",
-      href: "/signup",
-      highlight: false,
-    },
-    {
-      name: "Creator",
-      price: "$9.99",
-      period: "per month",
-      credits: "300 credits/mo",
-      color: "cyan",
-      features: [
-        "300 AI credits per month",
-        "Unlimited Organism sessions",
-        "Full DAW — all features",
-        "AI beat & melody generation",
-        "Voice Convert",
-        "Lyric Lab with AI",
-        "Priority support",
-      ],
-      cta: "Get Creator",
-      href: "/signup",
-      highlight: true,
-    },
-    {
-      name: "Pro",
-      price: "$29.99",
-      period: "per month",
-      credits: "1,000 credits/mo",
-      color: "purple",
-      features: [
-        "1,000 AI credits per month",
-        "Everything in Creator",
-        "Advanced AI models (GPT-4, Gemini)",
-        "Stem separation",
-        "Audio export (WAV/MP3)",
-        "Analytics dashboard",
-        "Early access to new features",
-      ],
-      cta: "Go Pro",
-      href: "/signup",
-      highlight: false,
-    },
-    {
-      name: "Studio",
-      price: "$79.99",
-      period: "per month",
-      credits: "2,500 credits/mo",
-      color: "yellow",
-      features: [
-        "2,500 AI credits per month",
-        "Everything in Pro",
-        "Collaboration features",
-        "Custom AI voice models",
-        "API access",
-        "Team seats (coming soon)",
-        "Dedicated support",
-      ],
-      cta: "Go Studio",
-      href: "/signup",
-      highlight: false,
-    },
-  ];
+  // Names, prices and features come from the shared table the server bills from.
+  const planLook: Record<MembershipTierKey, { color: string; cta: string }> = {
+    FREE: { color: "white", cta: "Start Free" },
+    CREATOR: { color: "cyan", cta: "Get Creator" },
+    PRO: { color: "purple", cta: "Go Pro" },
+    STUDIO: { color: "yellow", cta: "Go Studio" },
+  };
+  const plans = (Object.keys(planLook) as MembershipTierKey[]).map((key) => {
+    const tier: MembershipTierInfo = MEMBERSHIP_TIER_INFO[key];
+    return {
+      ...planLook[key],
+      name: tier.name,
+      price: tier.price === 0 ? "$0" : `$${(tier.price / 100).toFixed(2)}`,
+      period: tier.price === 0 ? "forever" : "month",
+      credits: tier.monthlyCredits === 0 ? "No card needed" : `${tier.monthlyCredits.toLocaleString("en-US")} credits/mo`,
+      features: tier.features,
+      href: tier.price === 0 ? "/signup" : "/pricing",
+      highlight: tier.badge === "Most Popular",
+    };
+  });
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
@@ -236,7 +180,7 @@ export default function Landing() {
             <Link href="/organism">
               <Button size="lg" className="h-16 px-10 text-lg bg-cyan-600 hover:bg-cyan-500 text-white rounded-2xl shadow-[0_0_30px_rgba(6,182,212,0.4)] group font-black uppercase tracking-widest">
                 <Mic className="w-5 h-5 mr-2" />
-                Try it Free — 60 Seconds
+                Play it free
                 <ChevronRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" />
               </Button>
             </Link>
@@ -288,7 +232,7 @@ export default function Landing() {
                 title: "Organism AI Engine",
                 subtitle: "Voice → Beat, Live",
                 desc: "Say a rhythm into your mic. The Organism hears you and generates drums, bass, and melody in real time — no music knowledge needed. Your voice IS the instrument.",
-                badge: "Free 60s demo",
+                badge: "Free, no limit",
                 href: "/organism",
                 cta: "Try it now →",
               },
@@ -669,7 +613,7 @@ export default function Landing() {
                 Start Making Music <span className="text-cyan-400">Right Now</span>
               </h2>
               <p className="text-xl text-white/60 max-w-2xl mx-auto">
-                No signup required for the first 60 seconds. Just click, speak, and hear the Organism build your beat.
+                No signup, no time limit. Press Wake and rap over a band that listens to you.
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-6">
                 <Link href="/organism">

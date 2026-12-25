@@ -10,7 +10,6 @@ import { useToast } from '@/hooks/use-toast';
 import { useMutation } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/queryClient';
 import { Play, Pause, Square, RotateCcw, Sparkles, Edit3, Download, Upload } from 'lucide-react';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 
@@ -46,7 +45,6 @@ interface MixedElement {
 }
 
 export default function HybridWorkflow() {
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const { toast } = useToast();
   const getBeatAbortSignal = useAbortableRequest();
   const getMelodyAbortSignal = useAbortableRequest();
@@ -82,21 +80,6 @@ export default function HybridWorkflow() {
         description: "Beat added to your hybrid project!"
       });
 
-      // Also generate real AI audio for the beat
-      (async () => {
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: 'Creating professional beat audio via AI...' });
-          const audioResult = await generateRealAudio(beat?.style || 'Hip-Hop', { bpm: beat?.bpm || 120 });
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, beat data still available:', audioErr);
-        }
-      })();
     }
   });
 
@@ -126,21 +109,6 @@ export default function HybridWorkflow() {
         description: "Melody added to your hybrid project!"
       });
 
-      // Also generate real AI audio for the melody
-      (async () => {
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: 'Creating professional melody audio via AI...' });
-          const audioResult = await generateRealAudio(melody?.style || 'Lo-fi chill', {});
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, melody data still available:', audioErr);
-        }
-      })();
     }
   });
 
@@ -352,7 +320,7 @@ export default function HybridWorkflow() {
                       >
                         <Sparkles className="w-4 h-4 mr-2" />
                         Generate AI Beat
-                        <CreditBadge operation="BEAT_GENERATION" variant="pill" className="ml-3" />
+                        <CreditBadge cost={1} label="AI beat audio" variant="pill" className="ml-3" />
                       </Button>
                     </CardContent>
                   </Card>
@@ -391,7 +359,6 @@ export default function HybridWorkflow() {
                       >
                         <Sparkles className="w-4 h-4 mr-2" />
                         Generate AI Melody
-                        <CreditBadge operation="MELODY_GENERATION" variant="pill" className="ml-3" />
                       </Button>
                     </CardContent>
                   </Card>

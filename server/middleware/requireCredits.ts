@@ -4,22 +4,30 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { getCreditService } from '../services/credits';
+import { CreditTransactionType, getCreditService } from '../services/credits';
 import type { IStorage } from '../storage';
 
 /**
  * Middleware factory to require a specific amount of credits
  * Usage: router.post('/api/endpoint', requireCredits(5), handler)
  */
-export function requireCredits(cost: number, storage: IStorage) {
+export function requireCredits(price: number | ((req: Request) => number), storage: IStorage) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const cost = typeof price === 'function' ? price(req) : price;
+
       // Check if user is authenticated
       if (!req.userId) {
         return res.status(401).json({
           error: 'Authentication required',
           message: 'Please log in to use this feature',
         });
+      }
+
+      // Free features still need an account, but never touch the ledger.
+      if (cost <= 0) {
+        req.creditCost = 0;
+        return next();
       }
 
       const creditService = getCreditService(storage);
@@ -117,6 +125,45 @@ export async function deductCredits(
     reason,
     metadata
   );
+}
+
+/**
+ * Charge for finished AI audio. When the paid models are down our own local
+ * generator answers instead; that costs nothing to run, so it is not charged.
+ */
+export async function chargeForRender(
+  req: Request,
+  reason: string,
+  result?: { metadata?: { generator?: unknown } } | null,
+): Promise<void> {
+  if (/local/i.test(String(result?.metadata?.generator ?? ''))) return;
+  await deductCredits(req, reason);
+}
+
+const refundsInFlight = new Set<string>();
+
+/**
+ * Give back what a failed background render cost, once. Renders are charged
+ * when the job is accepted, with `{ renderJobId }` in the ledger row. The
+ * refund is read from the caller's own ledger, so it survives a restart and
+ * nobody can claim another account's job. Never throws: a refund problem must
+ * not hide the render failure.
+ */
+export async function refundFailedRender(storage: IStorage, userId: string | undefined, jobId: string): Promise<void> {
+  if (!userId || refundsInFlight.has(jobId)) return;
+  refundsInFlight.add(jobId);
+  try {
+    const service = getCreditService(storage);
+    const meta = (t: { metadata?: unknown }) => (t.metadata ?? {}) as { renderJobId?: string; refundedRenderJobId?: string };
+    const history = await service.getTransactionHistory(userId, 200);
+    const charge = history.find((t) => t.amount < 0 && meta(t).renderJobId === jobId);
+    if (!charge || history.some((t) => t.amount > 0 && meta(t).refundedRenderJobId === jobId)) return;
+    await service.addCredits(userId, -charge.amount, CreditTransactionType.REFUND, 'Refund: AI render failed', { refundedRenderJobId: jobId });
+  } catch (err) {
+    console.error(`Could not refund render ${jobId}:`, err);
+  } finally {
+    refundsInFlight.delete(jobId);
+  }
 }
 
 // Note: Request type extensions are defined in server/types/express.d.ts

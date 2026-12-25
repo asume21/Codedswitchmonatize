@@ -149,7 +149,7 @@ export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void
 export function useLiveWake(): () => Promise<void> {
   const organism = useOrganismSafe()
   return useCallback(async () => {
-    if (!organism || organism.isGuestLocked || organism.isRunning || organism.isStarting) return
+    if (!organism || organism.isRunning || organism.isStarting) return
     const settings = getLiveSettings()
     applyLiveSettings(organism, settings)
     await organism.start({ bpm: settings.bpm })

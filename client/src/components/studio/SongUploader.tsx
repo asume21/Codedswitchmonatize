@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useState, useContext, useEffect, useCallback, useMemo, useRef } from "react";
 import * as Tone from "tone";
 import { Button } from "@/components/ui/button";
@@ -1378,6 +1379,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                     >
                       {speechLoading.transcribe ? <i className="fas fa-spinner fa-spin mr-1"></i> : <FileText className="w-3 h-3 mr-1" />}
                       Word Transcribe
+                      <CreditBadge operation="TRANSCRIPTION" className="ml-2" />
                     </Button>
                     <Button
                       size="sm"
@@ -1387,6 +1389,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                     >
                       {speechLoading.preview ? <i className="fas fa-spinner fa-spin mr-1"></i> : <Sparkles className="w-3 h-3 mr-1" />}
                       Preview Regen
+                      <CreditBadge operation="AI_ENHANCEMENT" className="ml-2" />
                     </Button>
                     <Button
                       size="sm"
@@ -1478,6 +1481,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                             <FileText className="w-3 h-3 mr-1" />
                           )}
                           Transcribe
+                          <CreditBadge operation="TRANSCRIPTION" className="ml-2" />
                         </Button>
                         <Button
                           size="sm"
@@ -1496,6 +1500,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                             <Sparkles className="w-3 h-3 mr-1" />
                           )}
                           Transcribe + Analyze
+                          <CreditBadge operation="TRANSCRIPTION" className="ml-2" />
                         </Button>
                         <Button
                           size="sm"

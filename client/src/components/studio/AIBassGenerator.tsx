@@ -12,7 +12,6 @@ import { useToast } from '@/hooks/use-toast';
 import { realisticAudio } from '@/lib/realisticAudio';
 import { professionalAudio } from '@/lib/professionalAudio';
 import { useMIDI } from '@/hooks/use-midi';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useTransport } from '@/contexts/TransportContext';
 import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
@@ -30,7 +29,6 @@ interface BassGeneratorProps {
 const BASS_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
 export default function AIBassGenerator({ chordProgression, onBassGenerated, bpm: propBpm, musicalKey: propKey }: BassGeneratorProps) {
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const [isGenerating, setIsGenerating] = useState(false);
   const [bassStyle, setBassStyle] = useState('808');
   const [patternType, setPatternType] = useState('root-fifth');
@@ -636,21 +634,6 @@ export default function AIBassGenerator({ chordProgression, onBassGenerated, bpm
         onBassGenerated(bassNotes);
       }
 
-      // Also generate real AI audio for the bass line
-      (async () => {
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: `Creating professional ${bassStyle} bass via AI...` });
-          const audioResult = await generateRealAudio(`${bassStyle} bass`, {});
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, bass pattern still available:', audioErr);
-        }
-      })();
 
     } catch (error) {
       if (isAbortError(error)) return;

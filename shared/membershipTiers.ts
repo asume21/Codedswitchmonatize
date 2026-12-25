@@ -6,8 +6,8 @@
  * module the page and server kept separate tables that drifted (page promised
  * 200/750 credits, server granted 300/1000 — product review F2, 2026-10-07).
  *
- * Features list only what the app actually delivers to a paid account
- * (`/api/check-license` → isPro for any active subscription). Everyone,
+ * The studio is free; a plan buys credits for the heavy AI (see creditCosts.ts),
+ * so credits are the only thing sold here. Everyone,
  * including free users, already owns commercial rights to their output
  * (see terms), so that is deliberately not sold as a paid perk.
  */
@@ -23,9 +23,8 @@ export interface MembershipTierInfo {
 }
 
 const PAID_FEATURES = [
+  'Full songs, AI audio, stems and voices',
   'Unused credits roll over',
-  'Export WAV, MIDI and stems',
-  'AI chord progressions',
 ] as const;
 
 export const MEMBERSHIP_TIER_INFO = {
@@ -34,7 +33,13 @@ export const MEMBERSHIP_TIER_INFO = {
     name: 'Free',
     price: 0,
     monthlyCredits: 0,
-    features: ['10 credits to start', 'Save projects to your account', 'The Organism live band'],
+    features: [
+      'The Organism, no time limit',
+      'The full studio, unlimited tracks',
+      'WAV, MIDI and stem export',
+      'Mastering, lyrics, chords and code tools',
+      '10 credits to try the heavy AI',
+    ],
   },
   CREATOR: {
     tier: 'creator',

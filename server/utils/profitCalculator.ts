@@ -19,6 +19,7 @@ export const API_COSTS = {
   INSTRUMENTAL_GENERATION: 0.125,
   GENRE_BLENDING: 0.15,
   DRUM_GENERATION: 0.04,
+  BEAT_PATTERN: 0.035,
   
   // Grok/OpenAI
   LYRICS_GENERATION: 0.055,
@@ -32,6 +33,7 @@ export const API_COSTS = {
   AI_MIXING: 0.10,
   AUDIO_MASTERING: 0.125,
   TRANSCRIPTION: 0.08,
+  PITCH_CORRECTION: 0.005, // our own analysis service: hosting only
   AI_ENHANCEMENT: 0.09,
   
   // Voice Conversion (stem sep + voice convert + remix)

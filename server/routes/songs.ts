@@ -1,6 +1,5 @@
 import { Router, type Request, type Response } from "express";
 import type { IStorage } from "../storage";
-import { checkUsageLimit } from "../middleware/featureGating";
 import ffmpeg from "fluent-ffmpeg";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, copyFileSync, statSync } from "fs";
 import { join, resolve, sep } from "path";
@@ -16,7 +15,7 @@ import { getGuestUserId } from "../guestUser";
 import { isIP } from "net";
 import { sanitizePath, isAllowedUrl } from "../utils/security";
 import { analysisLimiter } from "../middleware/rateLimiting";
-import { requireCredits } from "../middleware/requireCredits";
+import { deductCredits, refundFailedRender, requireCredits } from "../middleware/requireCredits";
 import { CREDIT_COSTS } from "../services/credits";
 import { masterAudioFile, MASTERING_DEFAULTS } from "../services/mastering";
 import { resolveLocalAudioPath } from "../services/audioPathResolver";
@@ -645,7 +644,7 @@ export function createSongRoutes(storage: IStorage) {
   // ace<->suno transport bridge and existing clients) =====
 
   // Generate Music from Scratch with Suno
-  router.post("/suno/generate", async (req: Request, res: Response) => {
+  router.post("/suno/generate", requireCredits(CREDIT_COSTS.SONG_GENERATION, storage), async (req: Request, res: Response) => {
     if (!req.userId) {
       return res.status(401).json({ error: "Please log in" });
     }
@@ -686,11 +685,13 @@ export function createSongRoutes(storage: IStorage) {
             const job = await generateAndWait(aceReq);
             const tracks = aceJobToSunoTracks(job, title || 'AI Generated Track');
             if (tracks.length > 0) {
+              await deductCredits(req, 'Song generation', { renderJobId: job.jobId });
               return res.json({ success: true, taskId: aceTaskId(job.jobId), status: 'complete', tracks });
             }
             console.warn('[aceFirst] songs:suno-generate fell back: completed without audio');
           } else {
             const jobId = await submitGeneration(aceReq);
+            await deductCredits(req, 'Song generation', { renderJobId: jobId });
             return res.json({
               success: true,
               taskId: aceTaskId(jobId),
@@ -717,7 +718,7 @@ export function createSongRoutes(storage: IStorage) {
   });
 
   // Separate Vocals - Extract vocals and instrumentals (LOCAL - uses file upload, no URL needed)
-  router.post("/separate", async (req: Request, res: Response) => {
+  router.post("/separate", requireCredits(CREDIT_COSTS.STEM_SEPARATION, storage), async (req: Request, res: Response) => {
     if (!req.userId) {
       return res.status(401).json({ error: "Please log in" });
     }
@@ -743,6 +744,8 @@ export function createSongRoutes(storage: IStorage) {
       if (!result.success) {
         return res.status(500).json({ error: result.error });
       }
+
+      await deductCredits(req, 'Stem separation');
 
       res.json({
         success: true,
@@ -770,6 +773,7 @@ export function createSongRoutes(storage: IStorage) {
 
       if (isAceTaskId(taskId)) {
         const job = await pollJob(rawAceJobId(taskId));
+        if (job.status === 'error') await refundFailedRender(storage, req.userId, rawAceJobId(taskId));
         return res.json(aceJobToSunoStatusData(job, 'AI Generated Track'));
       }
 

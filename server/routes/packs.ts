@@ -1,5 +1,7 @@
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
+import { deductCredits, requireCredits } from "../middleware/requireCredits";
+import { packPrice, readPackCount, readPackProvider, renderedPackPrice } from "../../shared/packPricing";
 import { IStorage } from "../storage";
 import { unifiedMusicService } from "../services/unifiedMusicService";
 import { jascoMusicService } from "../services/jascoMusic";
@@ -13,11 +15,12 @@ const sendError = (res: Response, statusCode: number, message: string) => {
   res.status(statusCode).json({ success: false, message });
 };
 
-export function createPackRoutes(_storage: IStorage) {
+export function createPackRoutes(storage: IStorage) {
   // Unified Pack Generator endpoint
   router.post(
     "/generate",
     requireAuth(),
+    requireCredits((req) => packPrice(req.body), storage),
     async (req: Request, res: Response) => {
       try {
         const { prompt, count, provider, bpm: requestedBpm } = (req.body || {}) as {
@@ -31,8 +34,8 @@ export function createPackRoutes(_storage: IStorage) {
           return sendError(res, 400, "Prompt is required");
         }
 
-        const packCount = Math.max(1, Math.min(typeof count === "number" ? count : parseInt(String(count || 4), 10) || 4, 8));
-        const providerId = (provider || "musicgen").toLowerCase();
+        const packCount = readPackCount(count);
+        const providerId = readPackProvider(provider);
 
         let packs;
 
@@ -114,6 +117,11 @@ export function createPackRoutes(_storage: IStorage) {
         const generators = Array.from(
           new Set((packs ?? []).map((p: any) => p?.generator).filter(Boolean)),
         );
+
+        if (req.creditCost) {
+          req.creditCost = Math.min(req.creditCost, renderedPackPrice(packs as Array<{ generator?: unknown }>));
+          await deductCredits(req, "Sample packs");
+        }
 
         res.json({
           success: true,

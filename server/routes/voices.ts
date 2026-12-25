@@ -1,7 +1,7 @@
 // Extracted from server/routes.ts — order and behavior preserved.
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
-import { requireCredits } from "../middleware/requireCredits";
+import { deductCredits, requireCredits } from "../middleware/requireCredits";
 import { extractPitch, pitchCorrect } from "../services/audioAnalysis";
 import { resolveLocalAudioPath } from "../services/audioPathResolver";
 import { CREDIT_COSTS } from "../services/credits";
@@ -176,6 +176,7 @@ export function createVoiceRoutes(storage: IStorage) {
           sourcePath: resolvedSourcePath || undefined,
         });
 
+        await deductCredits(req, "Voice conversion");
         res.json({ success: true, url: resultUrl });
       } catch (error: unknown) {
         console.error("Voice convert error:", error);
@@ -293,6 +294,7 @@ export function createVoiceRoutes(storage: IStorage) {
         const finalVocalPath = correctedUrl ? resolveOutputPath(correctedUrl) : convertedPath;
 
         if (!resolvedInstrumentalPath || !finalVocalPath) {
+          await deductCredits(req, "Voice conversion");
           return res.json({
             success: true,
             mode: "v2-vocal-only",
@@ -342,6 +344,7 @@ export function createVoiceRoutes(storage: IStorage) {
           await runMix(false);
         }
 
+        await deductCredits(req, "Voice conversion");
         res.json({
           success: true,
           mode: "v2-full",

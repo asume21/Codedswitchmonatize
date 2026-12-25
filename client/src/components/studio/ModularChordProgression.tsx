@@ -5,7 +5,6 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Play, Sparkles } from 'lucide-react';
 import { useAudio } from '@/hooks/use-audio';
-import { UpgradeModal, useLicenseGate } from '@/lib/LicenseGuard';
 
 export type Chord = {
   root: string; // e.g. 'C', 'D#', 'F#'
@@ -27,8 +26,6 @@ export default function ModularChordProgression({ progression, onProgressionChan
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [presetIdx, setPresetIdx] = useState<number>(-1);
-  const { requirePro, startUpgrade } = useLicenseGate();
-  const [showUpgrade, setShowUpgrade] = useState(false);
 
   // Preset progressions
   const PRESETS: Chord[][] = [
@@ -157,7 +154,6 @@ export default function ModularChordProgression({ progression, onProgressionChan
           <Button
             size="sm"
             onClick={() => {
-              if (!requirePro("ai-chords", () => setShowUpgrade(true))) return;
               (onAISuggest || handleAISuggest)();
             }}
           >
@@ -207,7 +203,6 @@ export default function ModularChordProgression({ progression, onProgressionChan
         </div>
         <div className="mt-2 text-xs text-blue-700">{getAnalysis()}</div>
       </CardContent>
-      <UpgradeModal open={showUpgrade} onClose={() => setShowUpgrade(false)} onUpgrade={startUpgrade} />
     </Card>
   );
 }

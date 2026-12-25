@@ -59,7 +59,7 @@ export class CaptureEngine {
 
     this.callbacks.forEach(cb => cb(dna))
 
-    void this.saveToServer(dna)
+    if (this.config.saveToServer) void this.saveToServer(dna)
 
     return dna
   }

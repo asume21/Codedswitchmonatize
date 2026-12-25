@@ -5,7 +5,6 @@ import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { LIVE_TOKENS } from './liveTokens'
 
 export interface LiveMixerProps {
-  disabled: boolean
   levels: Record<PerfRole, number>
   master: number
   muted: Partial<Record<PerfRole, boolean>>
@@ -34,7 +33,6 @@ const STRIPS: Array<{
 ]
 
 export function LiveMixer({
-  disabled,
   levels,
   master,
   muted,
@@ -118,7 +116,6 @@ export function LiveMixer({
                 min={0}
                 max={1}
                 step={0.01}
-                disabled={disabled}
                 value={levels[s.role]}
                 onChange={(e) => onLevelChange(s.role, parseFloat(e.target.value))}
                 style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
@@ -127,7 +124,6 @@ export function LiveMixer({
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   type="button"
-                  disabled={disabled}
                   aria-label={`Mute ${s.label}`}
                   aria-pressed={isMuted}
                   onClick={() => onToggleMute(s.role)}
@@ -147,7 +143,6 @@ export function LiveMixer({
                 </button>
                 <button
                   type="button"
-                  disabled={disabled}
                   aria-label={`Solo ${s.label}`}
                   aria-pressed={isSolo}
                   onClick={() => onToggleSolo(s.role)}
@@ -170,7 +165,6 @@ export function LiveMixer({
               {s.instRole && availableInstruments.length > 0 && (
                 <select
                   aria-label={`${s.label} voice`}
-                  disabled={disabled}
                   value={currentInst}
                   onChange={(e) =>
                     onSelectInstrument(
@@ -236,7 +230,6 @@ export function LiveMixer({
             min={0}
             max={1}
             step={0.01}
-            disabled={disabled}
             value={master}
             onChange={(e) => onMasterChange(parseFloat(e.target.value))}
             style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}

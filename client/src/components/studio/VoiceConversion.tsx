@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -482,6 +483,7 @@ export default function VoiceConversion() {
               ) : (
                 <>
                   <RefreshCw className="w-4 h-4 mr-2" /> Convert Audio
+                  <CreditBadge operation="AI_ENHANCEMENT" className="ml-2" />
                 </>
               )}
             </Button>

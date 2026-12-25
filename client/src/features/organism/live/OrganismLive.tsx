@@ -91,7 +91,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   const midiOutPortRef = useRef<any>(null)
 
   const isRunning = Boolean(organism?.isRunning)
-  const isGuestLocked = Boolean(organism?.isGuestLocked)
 
   // Reload user-scoped scenes when signed-in user changes
   useEffect(() => {
@@ -133,9 +132,9 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     if (organismError) toast({ title: 'Organism', description: organismError, variant: 'destructive' })
   }, [organismError, toast])
 
-  // Preserve the "O" keyboard shortcut to toggle Wake / Sleep (ignored when guest-locked or in inputs)
+  // Preserve the "O" keyboard shortcut to toggle Wake / Sleep (ignored in inputs)
   useEffect(() => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return
@@ -150,7 +149,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [organism, isGuestLocked, wake])
+  }, [organism, wake])
 
   // Web MIDI Out: route scheduled melody (ch 1) & bass (ch 2) from performanceStream
   useEffect(() => {
@@ -263,39 +262,37 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
   // Handlers
   const handleToggleRun = useCallback(() => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     if (organism.isRunning) organism.stop()
     else void wake()
-  }, [organism, isGuestLocked, wake])
+  }, [organism, wake])
 
   const handleToggleMic = useCallback(() => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     void organism.setListening(organism.inputSource !== 'mic')
-  }, [organism, isGuestLocked])
+  }, [organism])
 
   const handleToggleRecord = useCallback(() => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     if (organism.isRecording) {
       void organism.stopRecording()
     } else {
       // Wake first, or the recorder would start the band on random settings.
       void wake().then(() => organism.startRecording())
     }
-  }, [organism, isGuestLocked, wake])
+  }, [organism, wake])
 
   const handleBpmChange = useCallback(
     (nextBpm: number) => {
-      if (isGuestLocked) return
       const clamped = Math.max(60, Math.min(180, Math.round(nextBpm)))
       setBpm(clamped)
       setActiveScene(null)
       safeEngine.setBpm(clamped)
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleTap = useCallback(() => {
-    if (isGuestLocked) return
     const res = tapTempo(tapsRef.current, performance.now())
     tapsRef.current = res.taps
     if (res.bpm !== null) {
@@ -303,31 +300,28 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setActiveScene(null)
       safeEngine.setBpm(res.bpm)
     }
-  }, [isGuestLocked, safeEngine])
+  }, [safeEngine])
 
   const handleRootChange = useCallback(
     (nextRoot: number) => {
-      if (isGuestLocked) return
       setRoot(nextRoot)
       setActiveScene(null)
       safeEngine.setKeyScale(nextRoot, scale)
     },
-    [isGuestLocked, safeEngine, scale],
+    [safeEngine, scale],
   )
 
   const handleScaleChange = useCallback(
     (nextScale: ScaleKey) => {
-      if (isGuestLocked) return
       setScale(nextScale)
       setActiveScene(null)
       safeEngine.setKeyScale(root, nextScale)
     },
-    [isGuestLocked, root, safeEngine],
+    [root, safeEngine],
   )
 
   const handleStyleChange = useCallback(
     (nextStyle: string) => {
-      if (isGuestLocked) return
       setStyle(nextStyle)
       setActiveScene(null)
       const opt = STYLE_OPTIONS.find((s) => s.id === nextStyle)
@@ -342,12 +336,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         safeEngine.setStyle(nextStyle)
       }
     },
-    [isGuestLocked, root, safeEngine],
+    [root, safeEngine],
   )
 
   const handleModeClick = useCallback(
     (nextMode: ModeKey) => {
-      if (isGuestLocked) return
       const spec = MODE_CELLS[nextMode]
       setMode(nextMode)
       setStyle(spec.defaultStyle)
@@ -367,88 +360,80 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       safeEngine.setFx(nextFx)
       organism?.reimagine?.()
     },
-    [fx, isGuestLocked, organism, safeEngine],
+    [fx, organism, safeEngine],
   )
 
   const handleLevelChange = useCallback(
     (role: PerfRole, value01: number) => {
-      if (isGuestLocked) return
       setLevels((prev) => ({ ...prev, [role]: value01 }))
       setActiveScene(null)
       // Notice: levelToMultiplier(role, 0) = 0.01 (never 0!). If the user drags all the way to 0,
       // silence via mix-level mute only if they hit Mute; never call set*Volume(0).
       if (organism) applyStripLevel(organism, role, value01)
     },
-    [isGuestLocked, organism],
+    [organism],
   )
 
   const handleMasterChange = useCallback(
     (value01: number) => {
-      if (isGuestLocked) return
       setMaster(value01)
       setActiveScene(null)
       safeEngine.setMasterLevel(value01)
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleToggleMute = useCallback(
     (role: PerfRole) => {
-      if (isGuestLocked) return
       setMuted((prev) => {
         const nextMuted = !prev[role]
         safeEngine.setChannelMuted(role, nextMuted)
         return { ...prev, [role]: nextMuted }
       })
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleToggleSolo = useCallback(
     (role: PerfRole) => {
-      if (isGuestLocked) return
       setSolo((prev) => {
         const nextSolo = prev === role ? null : role
         safeEngine.setSolo(nextSolo)
         return nextSolo
       })
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleSwingChange = useCallback(
     (v: number) => {
-      if (isGuestLocked) return
       setSwing(v)
       setActiveScene(null)
       safeEngine.setSwing(v)
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleDensityChange = useCallback(
     (v: number) => {
-      if (isGuestLocked) return
       setDensity(v)
       setActiveScene(null)
       organism?.setHatDensity?.(densityToHatMultiplier(v))
     },
-    [isGuestLocked, organism],
+    [organism],
   )
 
   const handleMutationChange = useCallback(
     (v: number) => {
-      if (isGuestLocked) return
       setMutation(v)
       setActiveScene(null)
       safeEngine.setMutationRate(v)
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleFxChange = useCallback(
     (key: 'reverb' | 'delay' | 'drive' | 'cutoff', v: number) => {
-      if (isGuestLocked) return
       setFx((prev) => {
         const next = { ...prev, [key]: v }
         safeEngine.setFx(next)
@@ -456,12 +441,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       })
       setActiveScene(null)
     },
-    [isGuestLocked, safeEngine],
+    [safeEngine],
   )
 
   const handleRecallScene = useCallback(
     (index: number) => {
-      if (isGuestLocked) return
       const sc = scenes[index]
       if (!sc) return
       const next: LiveSettings = {
@@ -494,12 +478,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setActiveScene(index)
       if (organism) applyLiveSettings(organism, next)
     },
-    [isGuestLocked, muted, organism, scenes, solo],
+    [muted, organism, scenes, solo],
   )
 
   const handleStoreScene = useCallback(
     (index: number) => {
-      if (isGuestLocked) return
       setScenes((prev) => {
         const current = prev[index]
         if (!current) return prev
@@ -526,11 +509,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       })
       setActiveScene(index)
     },
-    [bpm, density, fx, isGuestLocked, levels, master, mode, mutation, root, scale, style, swing, userId],
+    [bpm, density, fx, levels, master, mode, mutation, root, scale, style, swing, userId],
   )
 
   const handleConnectMidi = useCallback(async () => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     organism.setInputSource('midi')
     if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') {
       setMidiStatus('Web MIDI not supported in this browser')
@@ -558,11 +541,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       const msg = err instanceof Error ? err.message : String(err)
       setMidiStatus(`MIDI blocked: ${msg}`)
     }
-  }, [isGuestLocked, organism])
+  }, [organism])
 
   const handleSendTakeToMix = useCallback(async () => {
     const session = organism?.lastSavedSession
-    if (!organism || !session || isGuestLocked) return
+    if (!organism || !session) return
     setSendingToMix(true)
     try {
       const label = `Organism Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -620,12 +603,12 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     } finally {
       setSendingToMix(false)
     }
-  }, [bpm, isGuestLocked, organism, toast])
+  }, [bpm, organism, toast])
 
   const handleShareSession = useCallback(async () => {
-    if (!organism || isGuestLocked) return
+    if (!organism) return
     await organism.shareSession(`${MODE_CELLS[mode].label} · ${style} · ${bpm} BPM`)
-  }, [bpm, isGuestLocked, mode, organism, style])
+  }, [bpm, mode, organism, style])
 
   const modeLabel = MODE_CELLS[mode]?.label ?? 'Heat'
   const sectionLabel = activeSecIdx >= 0 ? SECTION_CELLS[activeSecIdx] : '—'
@@ -725,7 +708,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         <div style={{ display: 'flex', flexWrap: 'wrap' }}>
           <button
             type="button"
-            disabled={isGuestLocked}
             onClick={handleToggleRun}
             style={{
               minWidth: 150,
@@ -738,7 +720,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
               fontSize: 15,
               fontWeight: 700,
               textAlign: 'left',
-              opacity: isGuestLocked ? 0.5 : 1,
             }}
           >
             {isRunning ? 'Sleep' : 'Wake'}
@@ -746,7 +727,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
           <button
             type="button"
-            disabled={isGuestLocked}
             aria-pressed={micOn}
             onClick={handleToggleMic}
             style={{
@@ -767,7 +747,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
           <button
             type="button"
-            disabled={isGuestLocked}
             aria-pressed={isRecording}
             onClick={handleToggleRecord}
             style={{
@@ -992,7 +971,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 </div>
                 <button
                   type="button"
-                  disabled={isGuestLocked}
                   onClick={handleTap}
                   style={{
                     padding: '6px 12px',
@@ -1018,7 +996,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 min={60}
                 max={180}
                 step={1}
-                disabled={isGuestLocked}
                 value={bpm}
                 onChange={(e) => handleBpmChange(parseInt(e.target.value, 10))}
                 style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
@@ -1031,7 +1008,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 padding: '16px 20px',
                 borderBottom: LIVE_TOKENS.border,
                 display: 'grid',
-                gridTemplateColumns: '1fr 1fr 1.2fr',
+                // minmax(0, …): a long style name must not push the page wider than a phone
+                gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr)',
                 gap: 12,
               }}
             >
@@ -1049,10 +1027,10 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 KEY
                 <select
                   aria-label="Key"
-                  disabled={isGuestLocked}
                   value={root}
                   onChange={(e) => handleRootChange(parseInt(e.target.value, 10))}
                   style={{
+                    width: '100%',
                     padding: 8,
                     border: LIVE_TOKENS.border,
                     borderRadius: 0,
@@ -1083,10 +1061,10 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 SCALE
                 <select
                   aria-label="Scale"
-                  disabled={isGuestLocked}
                   value={scale}
                   onChange={(e) => handleScaleChange(e.target.value as ScaleKey)}
                   style={{
+                    width: '100%',
                     padding: 8,
                     border: LIVE_TOKENS.border,
                     borderRadius: 0,
@@ -1117,10 +1095,10 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
                 STYLE
                 <select
                   aria-label="Style"
-                  disabled={isGuestLocked}
                   value={style}
                   onChange={(e) => handleStyleChange(e.target.value)}
                   style={{
+                    width: '100%',
                     padding: 8,
                     border: LIVE_TOKENS.border,
                     borderRadius: 0,
@@ -1181,7 +1159,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             <button
               key={k}
               type="button"
-              disabled={isGuestLocked}
               onClick={() => handleModeClick(k)}
               style={{
                 padding: '16px 18px',
@@ -1210,7 +1187,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       {!audience && (
         <>
           <LiveMixer
-            disabled={isGuestLocked}
             levels={levels}
             master={master}
             muted={muted}
@@ -1228,7 +1204,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           />
 
           <LiveLowerBand
-            disabled={isGuestLocked}
             swing={swing}
             density={density}
             mutation={mutation}

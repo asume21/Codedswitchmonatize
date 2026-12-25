@@ -1,3 +1,5 @@
+import { packPrice } from "@shared/packPricing";
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -775,7 +777,7 @@ export default function PackGenerator() {
             {generateMutation.isPending ? (
               <><Loader2 className="mr-4 h-8 w-8 animate-spin" /> Initializing...</>
             ) : (
-              <><Sparkles className="mr-4 h-8 w-8 drop-shadow-[0_0_10px_white]" /> Synthesize Neural Suites</>
+              <><Sparkles className="mr-4 h-8 w-8 drop-shadow-[0_0_10px_white]" /> Synthesize Neural Suites <CreditBadge cost={packPrice({ count: packCount, provider: aiProvider })} label="Sample packs" className="ml-3" /></>
             )}
           </Button>
 

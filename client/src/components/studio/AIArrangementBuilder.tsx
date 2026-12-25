@@ -9,7 +9,6 @@ import { useToast } from '@/hooks/use-toast';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
 import { arrangementToVolumeAutomation } from '@/lib/arrangementAutomation';
 import { apiRequest } from '@/lib/queryClient';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 
 interface TrackState {
@@ -68,7 +67,6 @@ export default function AIArrangementBuilder({
   const [genre, setGenre] = useState('pop');
   const [mood, setMood] = useState('energetic');
   const [duration, setDuration] = useState(3);
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const { toast } = useToast();
   const trackStore = useTrackStore();
   const getAbortSignal = useAbortableRequest();
@@ -107,19 +105,6 @@ export default function AIArrangementBuilder({
           description: `${data.arrangement.sections?.length || 0} sections for ${projectTracks.length} tracks (${data.provider})`,
         });
 
-        // Also generate real AI audio for the arrangement
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: `Creating professional ${genre} arrangement via AI...` });
-          const audioResult = await generateRealAudio(genre, { bpm, key });
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, arrangement data still available:', audioErr);
-        }
       }
     } catch (error: any) {
       if (isAbortError(error)) return;

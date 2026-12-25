@@ -15,7 +15,7 @@ import { extractJSON, mergePartialWithFallback } from '../ai/utils/robustJsonPar
 import { generatePerTrack } from '../ai/strategies/perTrackGeneration';
 import rateLimit from 'express-rate-limit';
 import { requireAuth } from '../middleware/auth';
-import { requireCredits } from '../middleware/requireCredits';
+import { chargeForRender, requireCredits } from '../middleware/requireCredits';
 import { CREDIT_COSTS } from '../services/credits';
 import type { IStorage } from '../storage';
 
@@ -34,7 +34,7 @@ let _storage: IStorage;
 function getStorage() { return _storage; }
 
 router.post('/astutely', astutelyLimiter, requireAuth(), (req, res, next) => {
-  requireCredits(CREDIT_COSTS.BEAT_GENERATION, getStorage())(req, res, next);
+  requireCredits(CREDIT_COSTS.BEAT_PATTERN, getStorage())(req, res, next);
 }, async (req: Request, res: Response) => {
   const { style, prompt = '', tempo, timeSignature, key, trackSummaries } = req.body;
   const requestId = `astutely-pattern-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -489,6 +489,7 @@ router.post('/astutely/generate-audio', astutelyLimiter, requireAuth(), (req, re
     });
 
     if (result?.audio_url) {
+      await chargeForRender(req, 'AI audio', result);
       const resolvedProvider = String(result.metadata?.generator || 'musicgen');
       const outcome: 'success' | 'fallback' = resolvedProvider.toLowerCase().includes('fallback') ? 'fallback' : 'success';
       recordAIGenerationMetric({
@@ -534,6 +535,7 @@ router.post('/astutely/generate-audio', astutelyLimiter, requireAuth(), (req, re
       });
 
       if (result?.audio_url) {
+        await chargeForRender(req, 'AI audio', result);
         recordAIGenerationMetric({
           route: '/api/astutely/generate-audio',
           requestedProvider: aiProvider,

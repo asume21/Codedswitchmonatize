@@ -62,7 +62,6 @@ import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { createTrackPayload } from '@/types/studioTracks';
 import { UndoManager } from '@/lib/UndoManager';
 import 'react-resizable/css/styles.css';
-import { UpgradeModal, useLicenseGate } from '@/lib/LicenseGuard';
 import { getTimelineRecorder, type RecorderState } from '@/lib/timelineRecorder';
 import AudioDetector from './AudioDetector';
 import AstutelyChatbot from '../ai/AstutelyChatbot';
@@ -950,14 +949,11 @@ export default function UnifiedStudioWorkspace() {
     }
      
   }, []);
-  const { isPro, requirePro, startUpgrade } = useLicenseGate();
-  const [showLicenseModal, setShowLicenseModal] = useState(false);
   const masteringAnalyzer = useMasteringAnalyzer();
   useEffect(() => {
     if (activeView === 'ai-studio' && !masteringAnalyzer.isAnalyzing) {
       masteringAnalyzer.analyze();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeView]);
   useEffect(() => {
     if (!audioContextRef.current) {
@@ -1982,14 +1978,6 @@ export default function UnifiedStudioWorkspace() {
   };
 
   const addTrack = (instrument: string, type: 'midi' | 'audio' | 'beat' | 'vocal') => {
-    if (!isPro && tracks.length >= 8) {
-      setShowLicenseModal(true);
-      toast({
-        title: "Upgrade to Pro",
-        description: "Free tier supports up to 8 tracks. Upgrade to add more.",
-      });
-      return;
-    }
     // Map friendly intents to the underlying track kind/type used by the store.
     // 'beat'  → midi track pre-wired to the drum grid
     // 'vocal' → audio track that will render the StudioVocalRecorder in the piano roll
@@ -2573,7 +2561,6 @@ export default function UnifiedStudioWorkspace() {
   };
 
   const handleExport = async () => {
-    if (!requirePro("export", () => setShowLicenseModal(true))) return;
     // Mixes the audio tracks to WAV. Instrument (note) tracks aren't rendered
     // offline yet, so they go out as MIDI instead of being silently dropped.
     const noteTracks = (tracks as StudioTrack[]).filter(t => !t.audioUrl && (t as any).notes?.length);
@@ -5023,11 +5010,6 @@ export default function UnifiedStudioWorkspace() {
           correctly flagged the constant condition (no-constant-binary-expression) —
           which is what finally surfaced it. One transport, one source of truth. */}
     </div>
-    <UpgradeModal
-      open={showLicenseModal}
-      onClose={() => setShowLicenseModal(false)}
-      onUpgrade={startUpgrade}
-    />
     {/* Audio Detector Dialog */}
     <Dialog open={showAudioDetector} onOpenChange={setShowAudioDetector}>
       <DialogContent className="max-w-2xl bg-gray-900 border-gray-700">

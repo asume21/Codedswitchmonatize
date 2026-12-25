@@ -13,6 +13,9 @@ import fs from "fs";
 import ffmpeg from "fluent-ffmpeg";
 import { randomUUID } from "crypto";
 import { requireAuth } from "../middleware/auth";
+import { deductCredits, refundFailedRender, requireCredits } from "../middleware/requireCredits";
+import { storage } from "../storage";
+import { CREDIT_COSTS } from "../services/credits";
 import { isWorkerReady, submitGeneration, pollJob, type AceStepTrackName } from "../services/aceStepService";
 
 const router = Router();
@@ -90,6 +93,7 @@ const aceStemJobs = new Map<string, Record<string, string>>();
 router.post(
   "/generate",
   requireAuth(),
+  requireCredits(CREDIT_COSTS.INSTRUMENTAL_GENERATION, storage),
   async (req: Request, res: Response) => {
     const { prompt, duration = 10, bpm = 120, key = "C" } = req.body ?? {};
 
@@ -98,6 +102,7 @@ router.post(
     }
 
     // ═══ ACE-Step first (lego per-track) — silent fallback to the sidecar ═══
+    let aceJobId: string | null = null;
     try {
       if (await isWorkerReady()) {
         const seed = Math.floor(Math.random() * 2147483647);
@@ -115,20 +120,27 @@ router.post(
         }
         const jobId = `ace:${randomUUID()}`;
         aceStemJobs.set(jobId, aceIds);
-        return res.json({ success: true, jobId, status: "pending" });
+        aceJobId = jobId;
       }
-      console.log("[aceFirst] stem-generation fell back: worker not ready");
+      if (!aceJobId) console.log("[aceFirst] stem-generation fell back: worker not ready");
     } catch (aceErr: any) {
       console.warn("[aceFirst] stem-generation fell back:", aceErr?.message || aceErr);
     }
 
     try {
+      // Outside the try above, so a failed charge cannot start a second render.
+      if (aceJobId) {
+        await deductCredits(req, "AI stems", { renderJobId: aceJobId });
+        return res.json({ success: true, jobId: aceJobId, status: "pending" });
+      }
+
       const data = await fetchSidecar("/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: prompt.trim(), duration, bpm, key }),
       });
 
+      await deductCredits(req, "AI stems", { renderJobId: String(data.job_id) });
       return res.json({
         success: true,
         jobId: data.job_id,
@@ -172,6 +184,7 @@ router.get("/:jobId", requireAuth(), async (req: Request, res: Response) => {
       const failed = jobs.find(({ job }) => job.status === "error");
       if (failed) {
         aceStemJobs.delete(jobId);
+        await refundFailedRender(storage, req.userId, jobId);
         return sendError(res, 500, `Stem "${failed.stem}" failed: ${failed.job.error ?? "unknown error"}`);
       }
       if (jobs.some(({ job }) => job.status !== "done")) {
@@ -213,6 +226,7 @@ router.get("/:jobId", requireAuth(), async (req: Request, res: Response) => {
     }
 
     if (data.status !== "complete") {
+      if (data.status === "error" || data.status === "failed") await refundFailedRender(storage, req.userId, jobId);
       return res.json({ success: true, jobId, status: data.status });
     }
 

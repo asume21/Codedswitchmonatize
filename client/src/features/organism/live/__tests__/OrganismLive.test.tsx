@@ -46,7 +46,6 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
   return {
     isRunning: false,
     isStarting: false,
-    isGuestLocked: false,
     isRecording: false,
     currentBpm: 142,
     songModeEnabled: false,
@@ -225,15 +224,5 @@ describe('OrganismLive surface (Task 4)', () => {
     render(<OrganismLive />)
     fireEvent.click(screen.getByRole('button', { name: 'Listening' }))
     expect(mockOrganism.setListening).toHaveBeenLastCalledWith(false)
-  })
-
-  it('Review Focus 2: guest-locked disables Wake and controls', () => {
-    mockOrganism = createMockOrganism({ isGuestLocked: true })
-    render(<OrganismLive />)
-
-    const wakeBtn = screen.getByRole('button', { name: 'Wake' }) as HTMLButtonElement
-    expect(wakeBtn.disabled).toBe(true)
-    fireEvent.click(wakeBtn)
-    expect(mockOrganism.start).not.toHaveBeenCalled()
   })
 })

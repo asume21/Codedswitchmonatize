@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/queryClient";
 
-type ProFeature = "export" | "save" | "ai" | "ai-chords" | "track-limit";
 type LicenseStatus = "unknown" | "checking" | "active" | "inactive" | "error";
 
 interface LicenseCheckResponse {
@@ -58,13 +57,6 @@ class LicenseGuard {
     };
   }
 
-  requirePro(feature: ProFeature, onBlocked?: () => void): boolean {
-    if (this.isPro) return true;
-    onBlocked?.();
-    console.warn(`Blocked pro feature: ${feature}`);
-    return false;
-  }
-
   // One way to buy: the pricing page, where the tier is chosen and the
   // validated membership checkout runs. This used to call a separate legacy
   // checkout (Pro price only, no tier metadata or price validation) — review F6.
@@ -97,9 +89,6 @@ export function useLicenseGate() {
     };
   }, []);
 
-  const requirePro = (feature: ProFeature, onBlocked?: () => void) =>
-    licenseGuard.requirePro(feature, onBlocked);
-
   const startUpgrade = () => licenseGuard.startCheckout();
   const refresh = () => licenseGuard.refresh();
 
@@ -107,71 +96,7 @@ export function useLicenseGate() {
     isPro,
     status,
     isChecking: status === "checking",
-    requirePro,
     startUpgrade,
     refresh,
   };
-}
-
-export function UpgradeModal({
-  open,
-  onClose,
-  onUpgrade,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onUpgrade?: () => Promise<void>;
-}) {
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!open) return null;
-
-  const handleUpgrade = async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      if (onUpgrade) {
-        await onUpgrade();
-      } else {
-        await licenseGuard.startCheckout();
-      }
-    } catch (err: any) {
-      console.error("Upgrade failed:", err);
-      setError(err?.message || "Failed to start checkout. Please try again.");
-      setIsLoading(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="bg-[#1e1e1e] border border-gray-700 rounded-lg shadow-xl w-full max-w-md p-6">
-        <h3 className="text-xl font-semibold text-white mb-3">Upgrade to Pro</h3>
-        <p className="text-sm text-gray-300 mb-4">
-          This feature requires an active subscription. Unlock exports, project saves, AI
-          generation, and unlimited tracks by upgrading your plan.
-        </p>
-        {error && (
-          <div className="mb-4 p-3 bg-red-900/50 border border-red-700 rounded text-red-200 text-sm">
-            {error}
-          </div>
-        )}
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className="px-3 py-2 text-sm rounded bg-gray-800 text-gray-200 hover:bg-gray-700"
-            disabled={isLoading}
-          >
-            Close
-          </button>
-          <button
-            onClick={handleUpgrade}
-            disabled={isLoading}
-            className="px-3 py-2 text-sm rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-70"
-          >
-            {isLoading ? "Redirecting..." : "Upgrade Now"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }

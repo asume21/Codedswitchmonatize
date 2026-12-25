@@ -1,7 +1,8 @@
 // Extracted from server/routes.ts — order and behavior preserved.
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
-import { requireCredits } from "../middleware/requireCredits";
+import { deductCredits, requireCredits } from "../middleware/requireCredits";
+import { packPrice, renderedPackPrice } from "../../shared/packPricing";
 import { callAI } from "../services/aiGateway";
 import { recordAIGenerationMetric } from "../services/aiRouteMetrics";
 import { CREDIT_COSTS, getCreditService } from "../services/credits";
@@ -89,7 +90,7 @@ export function createMusicGenerationRoutes(storage: IStorage) {
       }
 
       // Check if user has enough credits OR active subscription
-      const userCredits = user.credits || 10; // Default to 10 for existing users
+      const userCredits = user.credits ?? 10; // 10 only when never set; 0 means none left
       const hasSubscription = user.subscriptionStatus === 'active' && user.subscriptionTier !== 'free';
       
       let canGenerate = false;
@@ -365,7 +366,7 @@ export function createMusicGenerationRoutes(storage: IStorage) {
       }
 
       // Check if user has enough credits OR active subscription
-      const userCredits = user.credits || 10;
+      const userCredits = user.credits ?? 10;
       const hasSubscription = user.subscriptionStatus === 'active' && user.subscriptionTier !== 'free';
 
       let canGenerate = false;
@@ -977,9 +978,11 @@ Return ONLY valid JSON:
   }
 
 
-  // Music generation endpoint (temporarily free)
+  // Sample packs, saved to the account
   router.post(
     "/api/generate-music",
+    requireAuth(),
+    requireCredits((req) => packPrice({ count: req.body?.count }), storage),
     async (req: Request, res: Response) => {
       try {
         const { prompt, count } = (req.body || {}) as { prompt?: string; count?: number };
@@ -988,6 +991,11 @@ Return ONLY valid JSON:
         }
 
         const packs = await unifiedMusicService.generateSamplePack(prompt, { packCount: Math.max(1, Math.min(count || 4, 8)) });
+
+        if (req.creditCost) {
+          req.creditCost = Math.min(req.creditCost, renderedPackPrice(packs));
+          await deductCredits(req, "Sample packs");
+        }
 
         // Persist pack metadata in storage
         const saved = [] as any[];

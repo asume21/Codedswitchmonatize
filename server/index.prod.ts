@@ -497,7 +497,7 @@ app.use((req, res, next) => {
     "/organism": {
       title: "The Organism — AI band that jams with you live | CodedSwitch",
       description:
-        "A live AI band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free 60-second demo, no signup needed.",
+        "A live AI band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no time limit, no signup needed.",
     },
     "/pricing": {
       title: "Pricing — Plans & credits | CodedSwitch",

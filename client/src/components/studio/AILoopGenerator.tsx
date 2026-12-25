@@ -9,7 +9,6 @@ import { Loader2, Sparkles, Music, Drum, Guitar, Piano, Mic2, Wand2, RefreshCw, 
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { professionalAudio } from '@/lib/professionalAudio';
-import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { pickProgression } from '@/organism/generators/patterns/ChordProgressionBank';
 import { astutelyOrganismBridge } from '@/lib/astutelyOrganismBridge';
 import { sendToProject } from '@/lib/projectInbox';
@@ -171,7 +170,6 @@ export default function AILoopGenerator({
   onClose 
 }: AILoopGeneratorProps) {
   const { toast } = useToast();
-  const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingType, setGeneratingType] = useState<string | null>(null);
   
@@ -315,19 +313,6 @@ export default function AILoopGenerator({
           description: `${localLoop.notes.length} notes created at ${bpm} BPM`,
         });
 
-        // Also generate real AI audio
-        try {
-          toast({ title: '🎵 Generating Real Audio', description: `Creating professional ${genre} loop via AI...` });
-          const audioResult = await generateRealAudio(genre, { bpm, key });
-          try {
-            await playGeneratedAudio(audioResult.audioUrl);
-          } catch (playErr) {
-            console.warn('Auto-play blocked:', playErr);
-          }
-          toast({ title: '✅ Real Audio Ready!', description: `Generated via ${audioResult.provider} (${audioResult.duration}s)` });
-        } catch (audioErr) {
-          console.warn('Real audio generation failed, loop pattern still available:', audioErr);
-        }
       }
     } catch (error) {
       console.error('Loop generation error:', error);

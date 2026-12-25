@@ -1,3 +1,4 @@
+import { CreditBadge } from '@/components/ui/CreditBadge';
 import React, { useEffect, useMemo, useState } from "react";
 import { useStemGeneration } from "@/contexts/StemGenerationContext";
 import { Loader2, Play, Download, Plus } from "lucide-react";
@@ -93,6 +94,7 @@ export default function StemGenerator() {
         >
           {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
           Generate Stems
+          <CreditBadge operation="INSTRUMENTAL_GENERATION" className="ml-2" />
         </button>
         {stems.length > 0 && (
           <button

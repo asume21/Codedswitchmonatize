@@ -195,7 +195,7 @@ function applyPresetBand(
 
 export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // Load persisted user profile (weighted average of past sessions)
-  const { profile, recompute: recomputeProfile } = useProfile(userId, null)
+  const { profile, recompute: recomputeProfile } = useProfile(isGuest ? '' : userId, null)
 
   // Input source state — default to autoGenerate so mic is never opened automatically.
   // Opening the mic on iOS causes a second AudioContext + audio session conflict that
@@ -238,21 +238,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     orchestrRef, physicsRef, inputSource,
   })
 
-  // Guest timer — 60s countdown while playing.
-  // Persist seconds-used to localStorage so a page refresh can't reset the trial.
-  const GUEST_STORAGE_KEY = 'organism_guest_seconds_used'
-  const readGuestSecondsUsed = (): number => {
-    if (typeof window === 'undefined') return 0
-    try {
-      const raw = window.localStorage.getItem(GUEST_STORAGE_KEY)
-      const n = raw ? parseInt(raw, 10) : 0
-      return Number.isFinite(n) ? Math.max(0, Math.min(60, n)) : 0
-    } catch { return 0 }
-  }
-  const [guestSecondsRemaining, setGuestSecondsRemaining] = useState(() => 60 - readGuestSecondsUsed())
-  const [isGuestNudgeVisible,   setIsGuestNudgeVisible]   = useState(() => readGuestSecondsUsed() >= 60)
-  const guestTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-
   // Session sharing state
   const [isSharingSession,  setIsSharingSession]  = useState(false)
   const [lastSharedPostUrl, setLastSharedPostUrl]  = useState<string | null>(null)
@@ -260,7 +245,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // Transcription state
   const transcriberRef = useRef<LiveFreestyleTranscriber | null>(null)
   const [transcription,         setTranscription]         = useState<TranscriptionState | null>(null)
-  const [transcriptionEnabled,  setTranscriptionEnabled]  = useState(true)
+  // Words are read by a paid, signed-in service; a guest's mic still drives the band.
+  const [transcriptionEnabled,  setTranscriptionEnabled]  = useState(!isGuest)
+  useEffect(() => { setTranscriptionEnabled(!isGuest) }, [isGuest])
 
   // Quick Start state
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
@@ -525,7 +512,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     const orchestr    = new GeneratorOrchestrator()
     const reactive    = new ReactiveBehaviorEngine()
     const mix         = new MixEngine()
-    const capture     = new CaptureEngine()
+    const capture     = new CaptureEngine({ saveToServer: !isGuest })
 
     const stemLayer  = new AceStemLayer(mix.master.input)
     orchestr.setAceStemLayer(stemLayer)
@@ -1396,11 +1383,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   const start = useCallback(async (options?: { bpm?: number }) => {
     if (!inputRef.current || !orchestrRef.current) return
-    if (isGuest && guestSecondsRemaining <= 0) {
-      setIsGuestNudgeVisible(true)
-      setError('Create a free account to keep using the Organism.')
-      return
-    }
     const input = inputRef.current
     const orchestr = orchestrRef.current
     if (isRunningRef.current) return
@@ -1516,7 +1498,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         setIsStarting(false)
       }
     }
-  }, [inputSource, transcriptionEnabled, scheduleSilentStartRecovery, applyStablePlaybackDefaults, seedSongRamp, waitForStartupParts, isGuest, guestSecondsRemaining])
+  }, [inputSource, transcriptionEnabled, scheduleSilentStartRecovery, applyStablePlaybackDefaults, seedSongRamp, waitForStartupParts])
 
   const stop = useCallback(() => {
     startTokenRef.current += 1
@@ -3424,38 +3406,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     return report
   }, [])
 
-  // Guest timer — tick down while guest is playing
-  useEffect(() => {
-    if (!isGuest) return
-    if (isRunning) {
-      if (!guestTimerRef.current) {
-        guestTimerRef.current = setInterval(() => {
-          setGuestSecondsRemaining(prev => {
-            const next = prev <= 1 ? 0 : prev - 1
-            try { window.localStorage.setItem(GUEST_STORAGE_KEY, String(60 - next)) } catch {}
-            if (next === 0) setIsGuestNudgeVisible(true)
-            return next
-          })
-        }, 1000)
-      }
-    } else {
-      if (guestTimerRef.current) {
-        clearInterval(guestTimerRef.current)
-        guestTimerRef.current = null
-      }
-    }
-    return () => {
-      if (guestTimerRef.current) {
-        clearInterval(guestTimerRef.current)
-        guestTimerRef.current = null
-      }
-    }
-  }, [isGuest, isRunning])
-
-  const dismissGuestNudge = useCallback(() => setIsGuestNudgeVisible(false), [])
-
-  const isGuestLocked = isGuest && guestSecondsRemaining === 0
-
   const shareSession = useCallback(async (caption: string): Promise<{ postUrl: string } | null> => {
     if (isSharingSession) return null
     setIsSharingSession(true)
@@ -3547,7 +3497,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
 
     // Eagerly create the new input so start() can use it immediately.
-    // Child useEffects (e.g. GuestTrialBanner's voiceTrialPending) call start()
+    // Child useEffects may call start()
     // before the parent's input-source effect fires. Without this eager swap,
     // start() would use the old stale input and the mic would never open.
     inputRef.current = createInputSource(type, audioFileRef.current, autoEnergy)
@@ -3995,11 +3945,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     featuredPerformance,
     setFeaturedPerformance,
 
-    // Guest experience
-    guestSecondsRemaining,
-    isGuestNudgeVisible,
-    isGuestLocked,
-    dismissGuestNudge,
 
     // Session sharing
     shareSession,
@@ -4053,7 +3998,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     hatDensity, kickVelocity, drumsVolume, bassVolume, melodyVolume, chordVolume, textureVolume, melodyFocusEnabled, textureEnabled,
     reactToVoiceEnabled, songModeEnabled, beatModeEnabled, csblActive, loopsModeEnabled, isLoopsLoading,
     instrumentAssignments, setOrganismInstrument, featuredPerformance, setFeaturedPerformance,
-    guestSecondsRemaining, isGuestNudgeVisible, isGuestLocked, dismissGuestNudge,
     shareSession, isSharingSession, lastSharedPostUrl,
     isRunning, isStarting, isCapturing, error,
     performerState, selfListenReport,
