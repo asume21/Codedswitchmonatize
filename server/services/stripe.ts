@@ -28,6 +28,24 @@ function normalizeTier(raw?: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Stripe's 2025-03-31 version moved both of these. A webhook arrives in the
+ * layout of the version its endpoint is pinned to, so read either one.
+ */
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
+  const ref =
+    invoice.parent?.subscription_details?.subscription ??
+    (invoice as { subscription?: string | { id: string } | null }).subscription;
+  return typeof ref === "string" ? ref : ref?.id;
+}
+
+function periodEndOf(subscription: Stripe.Subscription | undefined): Date | null {
+  const seconds =
+    subscription?.items?.data?.[0]?.current_period_end ??
+    (subscription as { current_period_end?: number } | undefined)?.current_period_end;
+  return seconds ? new Date(seconds * 1000) : null;
+}
+
 export function getStripe(): Stripe {
   const secretKey = process.env.STRIPE_SECRET_KEY || "";
   if (!secretKey) {
@@ -56,9 +74,12 @@ export async function handleStripeWebhook(
   // index on processed_stripe_events. If claim returns false, the event was
   // already processed (Stripe retry, manual replay, race) and we no-op.
   // Helper closure keeps the signature compact at call sites.
-  async function claimEvent(extra: { userId?: string; paymentIntentId?: string } = {}): Promise<boolean> {
+  async function claimEvent(
+    claimId: string,
+    extra: { userId?: string; paymentIntentId?: string } = {},
+  ): Promise<boolean> {
     return storage.tryClaimStripeEvent({
-      eventId: event.id,
+      eventId: claimId,
       eventType: event.type,
       userId: extra.userId,
       paymentIntentId: extra.paymentIntentId,
@@ -74,8 +95,9 @@ export async function handleStripeWebhook(
   async function withClaim(
     extra: { userId?: string; paymentIntentId?: string } | undefined,
     work: () => Promise<void>,
+    claimId: string = event.id,
   ): Promise<{ claimed: boolean }> {
-    if (!(await claimEvent(extra))) {
+    if (!(await claimEvent(claimId, extra))) {
       console.log(`⚡ Skipping duplicate ${event.type} ${event.id}`);
       return { claimed: false };
     }
@@ -83,7 +105,7 @@ export async function handleStripeWebhook(
       await work();
       return { claimed: true };
     } catch (err) {
-      await storage.releaseStripeEvent(event.id);
+      await storage.releaseStripeEvent(claimId);
       throw err;
     }
   }
@@ -117,9 +139,7 @@ export async function handleStripeWebhook(
           : undefined;
       const subscription = subscriptionResponse as Stripe.Subscription | undefined;
       const status = subscription?.status || "active";
-      const currentPeriodEnd = (subscription as any)?.current_period_end
-        ? new Date((subscription as any).current_period_end * 1000)
-        : null;
+      const currentPeriodEnd = periodEndOf(subscription);
 
       const metadataTier =
         normalizeTier((session.metadata as any)?.tier) ||
@@ -201,22 +221,21 @@ export async function handleStripeWebhook(
       break;
     }
 
+    // Stripe sends both paid events for one invoice; an endpoint may subscribe to
+    // either. Both claim the invoice, not the event, so two arriving together
+    // cannot each grant the month's credits.
     case "invoice.paid":
+    case "invoice.payment_succeeded":
     case "invoice.payment_failed": {
       const invoice = event.data.object as Stripe.Invoice;
-      const subscriptionId =
-        typeof (invoice as any).subscription === "string"
-          ? ((invoice as any).subscription as string)
-          : ((invoice as any).subscription?.id as string | undefined);
+      const subscriptionId = invoiceSubscriptionId(invoice);
       const customerId = (invoice.customer as string) || undefined;
 
       if (subscriptionId) {
         const subscriptionResponse = await stripe.subscriptions.retrieve(subscriptionId);
         const subscription = subscriptionResponse as Stripe.Subscription;
-        const status = subscription.status || (event.type === "invoice.paid" ? "active" : "past_due");
-        const currentPeriodEnd = (subscription as any).current_period_end
-          ? new Date((subscription as any).current_period_end * 1000)
-          : null;
+        const status = subscription.status || (event.type === "invoice.payment_failed" ? "past_due" : "active");
+        const currentPeriodEnd = periodEndOf(subscription);
 
         const metadataTier = normalizeTier((subscription as any)?.metadata?.tier);
 
@@ -251,13 +270,13 @@ export async function handleStripeWebhook(
             // nothing. Inside the claim so a failure releases it for retry.
             const billingReason = (invoice as any).billing_reason as string | undefined;
             if (
-              event.type === "invoice.paid" &&
+              event.type !== "invoice.payment_failed" &&
               invoice.id &&
               (billingReason === "subscription_create" || billingReason === "subscription_cycle")
             ) {
               await getCreditService(storage).grantSubscriptionCredits(userId, tier, invoice.id);
             }
-          });
+          }, event.type !== "invoice.payment_failed" && invoice.id ? `paid:${invoice.id}` : event.id);
         }
       }
       break;
@@ -281,9 +300,7 @@ export async function handleStripeWebhook(
       // via resolveTier() in tierEnforcement, so metadata is safe to keep here.
       const metadataTier = normalizeTier((sub as any)?.metadata?.tier);
       const tier = metadataTier || deriveTier(status);
-      const currentPeriodEnd = (sub as any).current_period_end
-        ? new Date((sub as any).current_period_end * 1000)
-        : null;
+      const currentPeriodEnd = periodEndOf(sub);
       await withClaim({ userId: user.id }, async () => {
         await storage.upsertUserSubscription({
           userId: user.id,

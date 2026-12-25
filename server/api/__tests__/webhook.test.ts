@@ -343,7 +343,9 @@ function makeInvoicePaid(opts: {
   eventId?: string;
   invoiceId?: string;
   billingReason?: string;
-  type?: 'invoice.paid' | 'invoice.payment_failed';
+  type?: 'invoice.paid' | 'invoice.payment_succeeded' | 'invoice.payment_failed';
+  /** Endpoints pinned before Stripe's 2025-03-31 version send the old layout. */
+  legacyLayout?: boolean;
 } = {}) {
   return {
     id: opts.eventId ?? 'evt_invoice_paid_1',
@@ -359,7 +361,9 @@ function makeInvoicePaid(opts: {
         id: opts.invoiceId ?? 'in_test_1',
         object: 'invoice',
         customer: 'cus_sub_1',
-        subscription: 'sub_test_1',
+        ...(opts.legacyLayout
+          ? { subscription: 'sub_test_1' }
+          : { parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_test_1' } } }),
         billing_reason: opts.billingReason ?? 'subscription_cycle',
       },
     },
@@ -433,6 +437,40 @@ describe('handleStripeWebhook — invoice.paid grants subscription credits', () 
       }),
     );
     expect(storage.balance()).toBe(1000);
+  });
+
+  it('still grants when the endpoint sends the older invoice layout', async () => {
+    const { payload, signature } = signedPayload(makeInvoicePaid({ legacyLayout: true }));
+    await handleStripeWebhook(storage, payload, signature);
+
+    expect(storage.balance()).toBe(1000);
+  });
+
+  it('grants once when Stripe sends both paid events for one invoice', async () => {
+    // Together, and before either grant is visible to the other's ledger check.
+    vi.mocked(storage.hasGrantedForInvoice).mockResolvedValue(false);
+    await Promise.all(
+      ([['evt_a', 'invoice.payment_succeeded'], ['evt_b', 'invoice.paid']] as const).map(([eventId, type]) => {
+        const { payload, signature } = signedPayload(makeInvoicePaid({ eventId, type }));
+        return handleStripeWebhook(storage, payload, signature);
+      }),
+    );
+
+    expect(storage.balance()).toBe(1000);
+  });
+
+  it('stores when the paid period ends, which lives on the subscription item', async () => {
+    subscriptionsRetrieve.mockResolvedValue({
+      status: 'active',
+      metadata: { tier: 'pro' },
+      items: { data: [{ current_period_end: 1_800_000_000 }] },
+    });
+    const { payload, signature } = signedPayload(makeInvoicePaid());
+    await handleStripeWebhook(storage, payload, signature);
+
+    expect(storage.upsertUserSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ currentPeriodEnd: new Date(1_800_000_000_000) }),
+    );
   });
 
   it('grants the tier the customer bought (Creator = 300) on the first invoice', async () => {
