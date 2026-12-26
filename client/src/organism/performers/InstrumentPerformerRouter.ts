@@ -85,6 +85,13 @@ export function setPerformerStyle(subGenre: string | null): void {
   performerStyle = subGenre
 }
 
+/** The band a beat was first heard with. It outranks the automatic choice, not the player's. */
+let heldCast: Partial<Record<PerformerRole, string>> | null = null
+
+export function holdCast(cast: Partial<Record<PerformerRole, string>> | null): void {
+  heldCast = cast
+}
+
 /** Seeded 0..1 roll keyed by a string — stable within a session like the jitter. */
 function seededRoll(key: string): number {
   let h = performerSessionSeed
@@ -140,6 +147,8 @@ export function selectInstrumentPerformer(ctx: PerformerSelectionContext): Instr
     const explicit = INSTRUMENT_PERFORMERS_BY_ID.get(ctx.explicitId)
     if (explicit && canPerformRole(explicit, ctx.role)) return explicit
   }
+  const held = INSTRUMENT_PERFORMERS_BY_ID.get(heldCast?.[ctx.role] as InstrumentPerformerId)
+  if (held && canPerformRole(held, ctx.role)) return held
 
   // See canPerformRole — THE CHORD ROLE MUST BE ABLE TO SOUND A CHORD (2026-08-05).
   // conformChordToInstrument collapses a chord to its single top note when the

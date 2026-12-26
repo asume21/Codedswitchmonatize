@@ -106,7 +106,7 @@ describe('InstrumentPerformerRouter', () => {
 // ── Wildcard starts — any instrument can be in any genre ────────────────────
 // The genre lives in HOW the instrument is played (skeletons, swing, comping
 // idiom), not the timbre. The preferred pools are taste-defaults, not gates.
-import { reseedPerformerSelection, selectInstrumentPerformer as pick } from '../InstrumentPerformerRouter'
+import { holdCast, reseedPerformerSelection, selectInstrumentPerformer as pick } from '../InstrumentPerformerRouter'
 
 describe('wildcard instrument selection', () => {
   it('boom-bap lead occasionally lands OUTSIDE the preferred pool, but the house sound stays the norm', () => {
@@ -207,5 +207,18 @@ describe('the chord role can never be monophonic — even when explicitly asked'
       explicitId: mono.id,
     })
     expect(picked.id).toBe(mono.id)
+  })
+})
+
+describe('a beat played again', () => {
+  const lead = (explicitId?: 'flute') => pick({ role: 'lead', mode: 'heat', energy: 0.5, explicitId }).id
+  it('keeps the instrument it was heard on, whatever the dice say, unless the player picked one', () => {
+    holdCast({ lead: 'cello' })
+    for (let i = 0; i < 20; i++) { reseedPerformerSelection(); expect(lead()).toBe('cello') }
+    expect(lead('flute')).toBe('flute')
+    holdCast({ lead: 'not-an-instrument', chord: 'trumpet' }) // unknown, and one that cannot play chords
+    expect(lead()).not.toBe('not-an-instrument')
+    expect(pick({ role: 'chord', mode: 'heat', energy: 0.5 }).id).not.toBe('trumpet')
+    holdCast(null)
   })
 })

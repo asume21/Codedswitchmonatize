@@ -18,6 +18,9 @@
 import { useProjectInbox } from '@/lib/projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { clearBoothTakes } from '@/components/studio/boothTakesStore';
+import { setCopiedClip } from '@/lib/copiedClip';
+import { setPlayingBeat } from '@/organism/generators/playingBeat';
+import { forgetPlayedBeats } from '@/features/organism/live/playedBeats';
 import {
   migrateLegacyStudioBackupStateForUser,
   removeLegacyStudioBackupState,
@@ -55,6 +58,9 @@ function clearMemory(): void {
   useProjectInbox.setState({ items: [] });
   useStudioStore.getState().resetUserContent();
   clearBoothTakes();
+  setCopiedClip(null);
+  setPlayingBeat(null); // or the next save would write it into the new account
+  forgetPlayedBeats();
 }
 
 function eraseEverything(): void {

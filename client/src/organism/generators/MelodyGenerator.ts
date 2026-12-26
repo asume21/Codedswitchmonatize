@@ -617,8 +617,8 @@ export class MelodyGenerator extends GeneratorBase {
   // (even = statement, odd = sparser answer).
   private guitarPhraseCounter: number = 0
 
-  reseed(): void {
-    this.sessionSeed = Math.floor(Math.random() * 97)
+  reseed(roll = Math.random()): void {
+    this.sessionSeed = Math.floor(roll * 97)
     this.seedRng(this.sessionSeed)
   }
 

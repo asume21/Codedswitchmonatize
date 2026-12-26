@@ -28,6 +28,7 @@ export const ACCOUNT_LOCAL_KEYS: readonly string[] = [
   'elevenlabs:voiceId',
   'generatedMusicData',
   'lyricLabCurrentLyrics',
+  'organism:beatHistory',
   'organism:recentBeats',
   'organism:savedSessions:meta',
   'pack-generator-favorites',

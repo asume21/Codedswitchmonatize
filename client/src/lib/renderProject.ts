@@ -67,9 +67,10 @@ export function gridStepsFor(tracks: { notes?: any[] }[], chosen: number): numbe
 }
 
 /** The audio an audio track plays. MIX's Play registers exactly these. */
-export function audioClipsOf(track: StudioTrack, lengthBeats?: number): ArrangementClip[] {
+export function audioClipsOf(track: StudioTrack, bpm: number, seconds?: number): ArrangementClip[] {
   if (!trackAudioUrl(track)) return [];
-  return clipsOf(track, lengthBeats).map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) }));
+  const audioBeats = seconds === undefined ? undefined : (seconds * bpm) / 60;
+  return clipsOf(track, { bpm, audioBeats }).map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) }));
 }
 
 export function planProject(
@@ -87,7 +88,7 @@ export function planProject(
     .filter((t) => trackAudioUrl(t))
     .flatMap((t) => {
       const seconds = t.data?.lengthUnknown ? audioSeconds[trackAudioUrl(t)!] : undefined;
-      return audioClipsOf(t, seconds === undefined ? undefined : seconds / beatSec)
+      return audioClipsOf(t, bpm, seconds)
         .map((clip): PlannedClip => ({ trackId: t.id, trackName: t.name, clip }));
     });
 

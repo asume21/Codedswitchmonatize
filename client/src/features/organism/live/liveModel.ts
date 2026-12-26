@@ -380,7 +380,8 @@ function isUnitNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
 }
 
-function validateScene(raw: unknown, fallbackName: string): LiveScene | null {
+/** A saved scene, or null when any of it is not usable. */
+export function readScene(raw: unknown, fallbackName: string): LiveScene | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Record<string, unknown>
   if (typeof o.mode !== 'string' || !VALID_MODES.has(o.mode)) return null
@@ -458,7 +459,7 @@ export function loadScenes(
     if (!Array.isArray(parsed) || parsed.length !== 4) return cloneDefaultScenes()
     const validated: LiveScene[] = []
     for (let i = 0; i < 4; i++) {
-      const s = validateScene(parsed[i], DEFAULT_SCENES[i].name)
+      const s = readScene(parsed[i], DEFAULT_SCENES[i].name)
       if (!s) return cloneDefaultScenes()
       validated.push(s)
     }

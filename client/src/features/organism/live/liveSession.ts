@@ -9,7 +9,10 @@ import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { freshOnly, rememberUsed } from '../../../organism/generators/rap/recentBeats'
+import { getPlayingBeat, onPlayingBeat, queueBeat } from '../../../organism/generators/playingBeat'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
+import { beatToReplay, recordBeat, reloadBeatHistory } from './beatHistory'
+import { usePlayedBeats } from './playedBeats'
 import {
   DEFAULT_FX,
   DEFAULT_LEVELS,
@@ -77,6 +80,7 @@ export const getLiveSettings = (): LiveSettings => useLiveSession.getState().set
 
 export function resetLiveSession(ownerId: string | null = null, startMode?: ModeKey): void {
   useLiveSession.setState({ ownerId, settings: defaultLiveSettings(startMode), keyChoice: null })
+  reloadBeatHistory()
 }
 
 /** Start over when the account changes (the provider rebuilds its engines then too). */
@@ -207,4 +211,62 @@ export function useLiveWake(): () => Promise<void> {
     applyLiveSettings(organism, settings)
     await organism.start({ bpm: settings.bpm })
   }, [organism])
+}
+
+// ── Keeping the beat ─────────────────────────────────────────────────
+
+const KEEP_AFTER_MS = 300
+/** A part can settle on its instrument after the beat starts, and a phone can
+ *  close a page without saying so. */
+const KEEP_EVERY_MS = 5000
+let keepTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Also call this right before replacing the beat. */
+export function keepPlayingBeat(): void {
+  clearTimeout(keepTimer)
+  const beat = getPlayingBeat()
+  if (beat) recordBeat(beat, getLiveSettings())
+}
+
+/** Save the beat that is playing whenever it, or a setting on it, changes. */
+export function useKeepPlayingBeat(): void {
+  useEffect(() => {
+    // A style change moves several things at once: save them when they settle.
+    const soon = () => { clearTimeout(keepTimer); keepTimer = setTimeout(keepPlayingBeat, KEEP_AFTER_MS) }
+    const stops = [onPlayingBeat(soon), useLiveSession.subscribe(soon)]
+    const again = setInterval(keepPlayingBeat, KEEP_EVERY_MS)
+    window.addEventListener('pagehide', keepPlayingBeat)
+    return () => {
+      clearTimeout(keepTimer)
+      clearInterval(again)
+      stops.forEach((stop) => stop())
+      window.removeEventListener('pagehide', keepPlayingBeat)
+    }
+  }, [])
+}
+
+/** Play the last beat again, or while one plays, the one before it. `ready` is false when there is none. */
+export function useReplayBeat(): { ready: boolean; replay: () => Promise<void> } {
+  const organism = useOrganismSafe()
+  const isRunning = Boolean(organism?.isRunning)
+  const ready = usePlayedBeats((h) => beatToReplay(h, isRunning) !== null)
+  const replay = useCallback(async () => {
+    keepPlayingBeat()
+    const played = beatToReplay(usePlayedBeats.getState(), isRunning)
+    if (!organism || organism.isStarting || !played) return
+    const settings: LiveSettings = { ...getLiveSettings(), ...played.settings, solo: null, activeScene: null }
+    useLiveSession.setState({ settings })
+    applyLiveSettings(organism, settings)
+    if (isRunning) {
+      organism.orchestrator?.playBeat?.(played.beat)
+      return
+    }
+    queueBeat(played.beat)
+    try {
+      await organism.start({ bpm: settings.bpm })
+    } finally {
+      queueBeat(null) // a start that failed must not surprise the next Wake
+    }
+  }, [organism, isRunning])
+  return { ready, replay }
 }

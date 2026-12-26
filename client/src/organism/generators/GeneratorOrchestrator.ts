@@ -23,7 +23,7 @@ import { setBassSwingFromSubGenre } from './patterns/BassPatternLibrary'
 import { orgLog } from '../../lib/perf/organismLog'
 import { pickIntroLead, introMultipliers, type IntroRole } from './introBuild'
 import type { InstrumentPerformerId } from '../performers'
-import { reseedPerformerSelection, setPerformerStyle } from '../performers'
+import { holdCast, reseedPerformerSelection, setPerformerStyle } from '../performers'
 import { getConductor } from '../conductor/Conductor'
 import { planPreDropMoment, planDropEntryBoost } from './freeplay/ArrangementMoments'
 import { planAnswer, planInstrumentalAnswer, melodyIsQuiet, type DuetCue } from '../conductor/duet'
@@ -37,7 +37,9 @@ import type { MelodicLoopPlayer } from '../loops/MelodicLoopPlayer'
 import type { AceStemLayer } from '../loops/AceStemLayer'
 import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
 import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
-import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey } from './freeplay/utils'
+import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey, setSessionSalt } from './freeplay/utils'
+import { setStyleTake } from './rap/rapStyles'
+import { peekQueuedBeat, setPlayingBeat, takeQueuedBeat, type BeatRecipe } from './playingBeat'
 import { pickBestLoop, rememberBeat } from './freeplay/loopPicker'
 import { clearMotifs } from './freeplay/motif'
 import { setSampleCell, cellFromOnsetGrid, setSongCellStyle } from './freeplay/songCell'
@@ -601,6 +603,9 @@ export class GeneratorOrchestrator {
     }
 
     if (!startTransport) {
+      // Early, so the instruments load before the first bar needs them.
+      const next = peekQueuedBeat()
+      if (next) this.castInstruments(next)
       return
     }
 
@@ -643,9 +648,22 @@ export class GeneratorOrchestrator {
     // BEFORE the initial drum pattern below, or bar 1 plays the old session's
     // motif and self-heals a rebuild later.
     // Several loops are written and scored first; the band starts on a good one.
-    rerollSessionSalt()
-    const freeplaySeed = pickBestLoop(startSubGenre, getConductor().getUserScale())
+    const again = takeQueuedBeat()
+    if (again) {
+      this.useRecipe(again)
+    } else {
+      rerollSessionSalt()
+      this.castSeed = pickBestLoop(startSubGenre, getConductor().getUserScale())
+    }
+    const freeplaySeed = getSessionSalt()
     rememberBeat(startSubGenre)
+    // Sections count from this beat's own start, or the same recipe would not
+    // play the same verse twice.
+    this.sectionEntryCounts.clear()
+    this.currentSectionOccurrence = 0
+    this.currentSectionPass = 0
+    this.currentSectionVariantKey = sectionVariantKey(0, 0)
+    this.pushSeatVariants()
     clearMotifs()
     clearCompCounters()
     // Only the melody still counts phrases — it's the soloist, and it develops
@@ -684,11 +702,10 @@ export class GeneratorOrchestrator {
     // Roll the dice once per start — without this, every cold start played
     // the SAME instrument (deterministic performer scoring), the SAME phrases
     // (deterministic motif seeding), over the SAME default progression.
-    reseedPerformerSelection()
-    this.melody.reseed()
-    this.texture.castForNewBeat(getSessionSalt())
-    this.drum.castForNewBeat(getSessionSalt())
+    if (!again) reseedPerformerSelection()
+    this.castBand(again?.band.texture)
     getConductor().pickNewProgression()
+    this.publishBeat()
 
     if (this._loopPack) {
       ;[this.drum, this.bass, this.melody, this.chord, this.texture]
@@ -723,6 +740,7 @@ export class GeneratorOrchestrator {
   }
 
   stop(): void {
+    if (this.running) setPlayingBeat(null)
     this.running = false
     // Cancel queued rebuilds BEFORE silencing, or one can fire straight after and
     // undo the silence it was racing.
@@ -859,6 +877,66 @@ export class GeneratorOrchestrator {
    * Returns the new seed so a take worth keeping can be pinned with
    * setFreeplaySeed(seed).
    */
+  private castSeed = 0
+
+  private publishBeat(): void {
+    if (!this.running) return
+    setPlayingBeat(() => ({
+      seed: getSessionSalt(),
+      cast: this.castSeed,
+      rolls: { ...this.seatRolls },
+      band: {
+        lead: this.melody.getPerformerId() ?? undefined,
+        bass: this.bass.getPerformerId() ?? undefined,
+        chord: this.chord.getPerformerId() ?? undefined,
+        texture: this.texture.getPadId(),
+      },
+    }))
+  }
+
+  /** Give each part the instrument it was first heard on. */
+  private castInstruments({ band }: BeatRecipe): void {
+    holdCast(band)
+    if (band.lead && this.melody.getPerformerId() !== band.lead) this.melody.refreshPerformer()
+    if (band.chord && this.chord.getPerformerId() !== band.chord) this.chord.refreshPerformer()
+    // The bass casts itself on every rebuild.
+  }
+
+  /** The drum sounds and the phrasing. */
+  private castBand(pad?: string): void {
+    const phrases = mulberry32(hashString(`phrases:${this.castSeed}`))()
+    this.melody.reseed(phrases)
+    this.texture.castForNewBeat(this.castSeed, pad)
+    this.drum.castForNewBeat(this.castSeed)
+  }
+
+  private useRecipe(beat: BeatRecipe): void {
+    setSessionSalt(beat.seed)
+    setStyleTake(beat.seed)
+    this.castSeed = beat.cast
+    this.castInstruments(beat)
+    for (const seat of Object.keys(this.seatRolls) as ReimagineSeat[]) this.seatRolls[seat] = beat.rolls[seat] ?? 0
+  }
+
+  /** Swap the playing beat for one played earlier, from its first section.
+   *  Set its style, key and tempo first. */
+  playBeat(beat: BeatRecipe): void {
+    if (!this.running) return
+    this.useRecipe(beat)
+    clearMotifs()
+    clearCompCounters()
+    this.castBand(beat.band.texture)
+    if (!this.playsLoops()) getConductor().pickNewProgression()
+    this.sectionEntryCounts.clear()
+    this.currentSectionOccurrence = 0
+    this.currentSectionVariantKey = sectionVariantKey(0, this.currentSectionPass)
+    this.pushSeatVariants()
+    this.regenerateAll()
+    this.fromTheTop()
+    this.publishBeat()
+    orgLog('playBeat', { seed: beat.seed })
+  }
+
   /** Hand each pitched seat its variant WITH that seat's reroll count, so the
    *  seats can be rerolled independently. */
   private pushSeatVariants(): void {
@@ -883,6 +961,7 @@ export class GeneratorOrchestrator {
     this.pushSeatVariants()
     const roll = this.seatRolls[seat]
     orgLog('reimagine:seat', { seat, roll })
+    this.publishBeat()
 
     // Hybrid: if this seat's row is playing a pack loop, "reimagine" means pick
     // a different clip — rebuilding the muted generator would do nothing.
@@ -934,6 +1013,7 @@ export class GeneratorOrchestrator {
     this.regenerateAll()          // rerolls the 'band' rows (loop rows skipped)
     for (const r of loopRows) this.reimagineLoopRow(r) // fresh clip per looped row
     orgLog('reimagine', { seed, loopRows })
+    this.publishBeat()
     return seed
   }
 
@@ -2650,6 +2730,7 @@ export class GeneratorOrchestrator {
     getConductor().switchStyle(subGenre)
     if (this.stylePinned) {
       setPerformerStyle(subGenre)
+      holdCast(null)
       this.melody.refreshPerformer()
       this.chord.refreshPerformer()   // bass re-casts itself on every rebuild
     }
@@ -2660,6 +2741,7 @@ export class GeneratorOrchestrator {
       this.isForcingSubGenre = false
     }
     this.regenerateAll()
+    this.publishBeat()
   }
 
   /**

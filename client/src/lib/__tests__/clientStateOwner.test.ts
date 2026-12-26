@@ -4,6 +4,8 @@ import { bindClientStateToUser, clearStateOnSignOut, GUEST_CLIENT_STATE_OWNER } 
 import { useProjectInbox, sendToProject } from '../projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { studioBackupKeys } from '../studioBackupStorage';
+import { getCopiedClip, setCopiedClip } from '../copiedClip';
+import { piecesOf } from '../trackClips';
 
 const OWNER_KEY = 'codedswitch-client-state-owner';
 
@@ -41,6 +43,19 @@ describe('bindClientStateToUser', () => {
     expect(useStudioStore.getState().cloudProject).toBeNull();
     expect(localStorage.getItem(aKeys.autosave)).toBeNull();
     expect(localStorage.getItem(OWNER_KEY)).toBe('user-b');
+  });
+
+  it('a clip copied by one account cannot be pasted by the next', () => {
+    const [piece] = piecesOf({ id: 'v', name: 'v', kind: 'audio', instrument: 'audio', notes: [], audioUrl: '/a-private.wav', lengthBars: 4 } as any);
+    const leaveAs = [() => bindClientStateToUser('user-b'), () => clearStateOnSignOut(), () => bindClientStateToUser(null)];
+    for (const leave of leaveAs) {
+      bindClientStateToUser('user-a');
+      setCopiedClip(piece);
+      bindClientStateToUser('user-a');
+      expect(getCopiedClip()).toBe(piece);
+      leave();
+      expect(getCopiedClip()).toBeNull();
+    }
   });
 
   it('clears on sign-out, backups included, and resets ownership to the guest sentinel', () => {

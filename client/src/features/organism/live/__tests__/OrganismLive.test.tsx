@@ -41,6 +41,8 @@ vi.mock('../../OrganismContext', () => ({
 import { LIVE_TOKENS } from '../liveTokens'
 import { OrganismLive } from '../OrganismLive'
 import { chooseKey, getLiveSettings, keyForNewBeat, resetLiveSession } from '../liveSession'
+import { recordBeat } from '../beatHistory'
+import { takeQueuedBeat } from '../../../../organism/generators/playingBeat'
 
 function createMockOrganism(overrides: Record<string, unknown> = {}) {
   return {
@@ -268,6 +270,30 @@ describe('OrganismLive surface (Task 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'From the top' }))
     expect(mockOrganism.orchestrator.fromTheTop).toHaveBeenCalledTimes(1)
     expect(mockOrganism.reimagine).not.toHaveBeenCalled()
+  })
+
+  it('Last beat starts the saved beat on its own key and tempo; Previous beat swaps it live', () => {
+    localStorage.clear()
+    const saved = { seed: 5, cast: 6, rolls: { drums: 1 }, band: { lead: 'piano' } }
+    recordBeat(saved, { ...getLiveSettings(), bpm: 93, root: 8 })
+    resetLiveSession('test-user') // what a refresh does
+    let queued: unknown = null
+    mockOrganism.start = vi.fn(async () => { queued = takeQueuedBeat() })
+    const { unmount } = render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'Last beat' }))
+    expect(mockOrganism.start).toHaveBeenCalledWith({ bpm: 93 })
+    expect(queued).toEqual(saved)
+    expect(getLiveSettings().root).toBe(8)
+    unmount()
+
+    recordBeat({ seed: 9, cast: 6, rolls: {}, band: {} }, getLiveSettings())
+    mockOrganism = createMockOrganism({ isRunning: true })
+    mockOrganism.orchestrator.playBeat = vi.fn()
+    render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous beat' }))
+    expect(mockOrganism.orchestrator.playBeat).toHaveBeenCalledWith(saved)
+    expect(mockOrganism.start).not.toHaveBeenCalled()
+    localStorage.clear()
   })
 
   it('Record shows a running clock, then the take under the buttons, and says when the voice is missing', () => {

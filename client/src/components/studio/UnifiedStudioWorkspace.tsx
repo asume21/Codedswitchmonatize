@@ -1590,7 +1590,7 @@ export default function UnifiedStudioWorkspace() {
       const register = () => {
         const seconds = track.data?.lengthUnknown ? audioSecondsRef.current.get(audioUrl) : undefined;
         arrangementScheduler.setClips(
-          track.id, audioClipsOf(track, seconds === undefined ? undefined : (seconds * storeBpm) / 60), !audible.has(track.id),
+          track.id, audioClipsOf(track, storeBpm, seconds), !audible.has(track.id),
         );
       };
       register();
@@ -2243,14 +2243,14 @@ export default function UnifiedStudioWorkspace() {
   /** A vocal take, put where it was sung. */
   const addRecording = useCallback((trackId: string, take: { name: string; url: string; startBeat: number; beats: number }) => {
     const clip = createArrangementClip({
-      name: take.name, type: 'audio', audioUrl: take.url, startBeat: take.startBeat, endBeat: take.startBeat + take.beats,
+      name: take.name, type: 'audio', audioUrl: take.url, startBeat: take.startBeat, endBeat: take.startBeat + take.beats, bpm: storeBpm,
     });
     setTracks((prev) => prev.map((t) => {
       if (t.id !== trackId) return t;
       if (!trackAudioUrl(t)) return { ...t, audioUrl: take.url, clips: [clip] };
-      return { ...t, ...pasteClip(t, { clip, notes: [] }, take.startBeat) };
+      return { ...t, ...pasteClip(t, { clip, notes: [] }, take.startBeat, { bpm: storeBpm }) };
     }));
-  }, [setTracks]);
+  }, [setTracks, storeBpm]);
 
   const renderPianoRoll = (trackId: string | null, embedded = false) => (
     <VerticalPianoRoll

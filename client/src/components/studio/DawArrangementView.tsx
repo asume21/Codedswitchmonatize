@@ -21,9 +21,10 @@ import { useTransport } from '@/contexts/TransportContext';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { canvasWidthFor } from '@/lib/canvasWidth';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
+import { getCopiedClip, setCopiedClip } from '@/lib/copiedClip';
 import {
-  addEmptyClip, clipsOf, deleteClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl,
-  MIN_CLIP_BEATS, type Piece, type TrackEdit,
+  addEmptyClip, clampFades, clipsOf, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl, trimClipStart,
+  MIN_CLIP_BEATS, type ClipTime, type Piece, type TrackEdit,
 } from '@/lib/trackClips';
 import {
   Plus, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Mic2, Piano,
@@ -54,9 +55,6 @@ const MAX_ZOOM    = 64;
 const ZOOM_STEP   = 1.4;
 /** Drawn past each side of the screen, so scrolling only redraws now and then. */
 const VIEW_MARGIN = 1200;
-
-/** The copied clip. One clipboard for the whole app, so it survives leaving MIX. */
-let copiedPiece: Piece | null = null;
 
 // ── Colour palette ────────────────────────────────────────────────────────────
 const PALETTE = [
@@ -178,11 +176,11 @@ function ClipWaveform({
 
 // ── Drag state (kept in a ref to avoid re-renders during drag) ────────────────
 interface DragState {
-  type: 'move' | 'resize';
+  type: 'move' | 'resize' | 'trim' | 'fadeIn' | 'fadeOut';
   trackId: string;
   clipId: string;
   startClientX: number;
-  originalBeat: number;   // start (move) or end (resize)
+  originalBeat: number;   // the edge being dragged, or the fade's length
 }
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -253,7 +251,7 @@ export function DawArrangementView({
   const loopDragRef = useRef<{ startClientX: number; startBar: number } | null>(null);
 
   // Where a clip is while it is being dragged, not yet committed
-  const [localPos, setLocalPos] = useState<Record<string, { startBeat: number; endBeat: number }>>({});
+  const [localPos, setLocalPos] = useState<Record<string, Partial<ArrangementClip>>>({});
   const dragRef = useRef<DragState | null>(null);
   const colorInputRef = useRef<HTMLInputElement>(null);
   const colorTargetId = useRef<string | null>(null);
@@ -374,16 +372,16 @@ export function DawArrangementView({
     }
     return () => { current = false; };
   }, [tracks]);
-  const audioBeatsOf = useCallback((t: StudioTrack): number | undefined => {
+  const timeOf = useCallback((t: StudioTrack): ClipTime => {
     const seconds = t.data?.lengthUnknown ? audioSeconds[trackAudioUrl(t) ?? ''] : undefined;
-    return seconds === undefined ? undefined : (seconds * tempo) / 60;
+    return { bpm: tempo, audioBeats: seconds === undefined ? undefined : (seconds * tempo) / 60 };
   }, [audioSeconds, tempo]);
 
   const totalBars = useMemo(() => {
     let end = 0;
-    for (const t of tracks) for (const c of clipsOf(t, audioBeatsOf(t))) end = Math.max(end, c.endBeat);
+    for (const t of tracks) for (const c of clipsOf(t, timeOf(t))) end = Math.max(end, c.endBeat);
     return Math.max(32, Math.ceil(end / BEATS_PER_BAR) + 16);
-  }, [tracks, audioBeatsOf]);
+  }, [tracks, timeOf]);
 
   const totalW = totalBars * pxPerBar;
 
@@ -396,8 +394,8 @@ export function DawArrangementView({
   }, [expandedFx, showAutoIds]);
 
   const piecesByTrack = useMemo(
-    () => new Map(tracks.map((t) => [t.id, piecesOf(t, audioBeatsOf(t))])),
-    [tracks, audioBeatsOf],
+    () => new Map(tracks.map((t) => [t.id, piecesOf(t, timeOf(t))])),
+    [tracks, timeOf],
   );
   const findClip = useCallback((clipId: string) => {
     for (const track of tracks) {
@@ -406,7 +404,7 @@ export function DawArrangementView({
     }
     return null;
   }, [tracks, piecesByTrack]);
-  const placeOf = (clip: ArrangementClip) => localPos[clip.id] ?? clip;
+  const placeOf = (clip: ArrangementClip): ArrangementClip => ({ ...clip, ...localPos[clip.id] });
 
   // ── Drag handlers ────────────────────────────────────────────────────────────
   const startDrag = (e: React.PointerEvent, type: DragState['type'], track: StudioTrack, clip: ArrangementClip) => {
@@ -415,7 +413,7 @@ export function DawArrangementView({
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       type, trackId: track.id, clipId: clip.id, startClientX: e.clientX,
-      originalBeat: type === 'move' ? clip.startBeat : clip.endBeat,
+      originalBeat: type === 'resize' ? clip.endBeat : type === 'fadeIn' ? clip.fadeInBeats : type === 'fadeOut' ? clip.fadeOutBeats : clip.startBeat,
     };
   };
 
@@ -423,12 +421,21 @@ export function DawArrangementView({
     const drag = dragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
     if (Math.abs(e.clientX - drag.startClientX) < 3 && !localPos[clip.id]) return; // a click, not a drag
-    const beat = snapBeat(drag.originalBeat + (e.clientX - drag.startClientX) / pxPerBeat, e.altKey);
-    setLocalPos({
-      [clip.id]: drag.type === 'move'
-        ? { startBeat: beat, endBeat: beat + clip.endBeat - clip.startBeat }
-        : { startBeat: clip.startBeat, endBeat: Math.max(clip.startBeat + Math.max(MIN_CLIP_BEATS, snap && !e.altKey ? gridBeats : 0), beat) },
-    });
+    const by = (e.clientX - drag.startClientX) / pxPerBeat;
+    const beat = snapBeat(drag.originalBeat + by, e.altKey);
+    const least = Math.max(MIN_CLIP_BEATS, snap && !e.altKey ? gridBeats : 0);
+    const { startBeat, endBeat, offsetBeat } = clip;
+    let place: Partial<ArrangementClip>;
+    if (drag.type === 'move') place = { startBeat: beat, endBeat: beat + endBeat - startBeat };
+    else if (drag.type === 'resize') place = { endBeat: Math.max(startBeat + least, beat) };
+    else if (drag.type === 'fadeIn') place = clampFades(clip, { fadeInBeats: drag.originalBeat + by });
+    else if (drag.type === 'fadeOut') place = clampFades(clip, { fadeOutBeats: drag.originalBeat - by });
+    else {
+      const earliest = clip.type === 'audio' ? Math.max(0, startBeat - offsetBeat) : 0;
+      const start = Math.min(Math.max(startBeat, endBeat - least), Math.max(earliest, beat));
+      place = { startBeat: start, offsetBeat: offsetBeat + start - startBeat };
+    }
+    setLocalPos({ [clip.id]: place });
   };
 
   const applyEdit = useCallback((track: StudioTrack, edit: TrackEdit | null) => {
@@ -442,10 +449,15 @@ export function DawArrangementView({
     dragRef.current = null;
     const place = localPos[clip.id];
     setLocalPos({});
-    if (!place || (place.startBeat === clip.startBeat && place.endBeat === clip.endBeat)) return;
-    applyEdit(track, drag.type === 'move'
-      ? moveClip(track, clip.id, place.startBeat, audioBeatsOf(track))
-      : resizeClip(track, clip.id, place.endBeat, audioBeatsOf(track)));
+    if (!place) return;
+    const to = { ...clip, ...place };
+    const time = timeOf(track);
+    if (drag.type === 'fadeIn') applyEdit(track, fadeClip(track, clip.id, { fadeInBeats: to.fadeInBeats }, time));
+    else if (drag.type === 'fadeOut') applyEdit(track, fadeClip(track, clip.id, { fadeOutBeats: to.fadeOutBeats }, time));
+    else if (to.startBeat === clip.startBeat && to.endBeat === clip.endBeat) return;
+    else if (drag.type === 'move') applyEdit(track, moveClip(track, clip.id, to.startBeat, time));
+    else if (drag.type === 'trim') applyEdit(track, trimClipStart(track, clip.id, to.startBeat, time));
+    else applyEdit(track, resizeClip(track, clip.id, to.endBeat, time));
   };
 
   // ── Automation helpers ────────────────────────────────────────────────────────
@@ -471,27 +483,28 @@ export function DawArrangementView({
 
   // ── Clip operations ──────────────────────────────────────────────────────────
   const handlePaste = useCallback((track: StudioTrack, beat: number) => {
-    if (!copiedPiece) return;
-    if (!applyEdit(track, pasteClip(track, copiedPiece, beat, audioBeatsOf(track)))) {
+    const copied = getCopiedClip();
+    if (!copied) return;
+    if (!applyEdit(track, pasteClip(track, copied, beat, timeOf(track)))) {
       toast({ title: 'That clip does not fit on this track', description: 'Audio goes on audio tracks, notes on instrument tracks.' });
     }
-  }, [applyEdit, audioBeatsOf, toast]);
+  }, [applyEdit, timeOf, toast]);
 
   const handleDuplicate = useCallback((track: StudioTrack, piece: Piece) => {
-    applyEdit(track, pasteClip(track, piece, piece.clip.endBeat, audioBeatsOf(track)));
-  }, [applyEdit, audioBeatsOf]);
+    applyEdit(track, pasteClip(track, piece, piece.clip.endBeat, timeOf(track)));
+  }, [applyEdit, timeOf]);
 
   const handleSplit = useCallback((track: StudioTrack, clipId: string, beat: number) => {
-    if (!applyEdit(track, splitClip(track, clipId, beat, audioBeatsOf(track)))) {
+    if (!applyEdit(track, splitClip(track, clipId, beat, timeOf(track)))) {
       toast({ title: 'Nothing to cut there', description: 'Click the ruler to put the playhead inside the clip, or right-click the clip and choose Cut here.' });
     }
-  }, [applyEdit, audioBeatsOf, toast]);
+  }, [applyEdit, timeOf, toast]);
 
   const handleDelete = useCallback((clipId: string) => {
     const found = findClip(clipId);
-    if (found) applyEdit(found.track, deleteClip(found.track, clipId, audioBeatsOf(found.track)));
+    if (found) applyEdit(found.track, deleteClip(found.track, clipId, timeOf(found.track)));
     setSelectedClipIds((prev) => { const next = new Set(prev); next.delete(clipId); return next; });
-  }, [findClip, applyEdit, audioBeatsOf]);
+  }, [findClip, applyEdit, timeOf]);
 
   // Shortcuts belong to whatever was clicked last: the piano roll below has its own.
   const activeRef = useRef(true);
@@ -514,7 +527,7 @@ export function DawArrangementView({
       const playhead = useStudioStore.getState().position;
       if (key === 'delete' || key === 'backspace') selectedClipIds.forEach(handleDelete);
       else if (ctrl && key === 'd') handleDuplicate(track, piece);
-      else if (ctrl && key === 'c') copiedPiece = piece;
+      else if (ctrl && key === 'c') setCopiedClip(piece);
       else if (ctrl && key === 'v') handlePaste(track, snapBeat(playhead));
       else if (!ctrl && key === 's') handleSplit(track, piece.clip.id, playhead);
       else return;
@@ -940,7 +953,15 @@ export function DawArrangementView({
                     {/* ── Clips (multiple) ───────────────────────────────────────── */}
                     {pieces.map(piece => {
                       const { clip } = piece;
-                      const { startBeat, endBeat } = placeOf(clip);
+                      const shown = placeOf(clip);
+                      const { startBeat, endBeat } = shown;
+                      // While the left edge is dragged, the notes stay where they are.
+                      const noteShift = dragRef.current?.type === 'trim' ? (clip.startBeat - startBeat) * pxPerBeat : 0;
+                      const drags = (type: DragState['type']) => ({
+                        onPointerDown: (e: React.PointerEvent) => { setSelectedClipIds(new Set([clip.id])); startDrag(e, type, track, clip); },
+                        onPointerMove: (e: React.PointerEvent) => { e.stopPropagation(); onDragMove(e, clip); },
+                        onPointerUp: (e: React.PointerEvent) => { e.stopPropagation(); onDragEnd(track, clip); },
+                      });
                       const left = startBeat * pxPerBeat;
                       const cW   = Math.max(4, (endBeat - startBeat) * pxPerBeat);
                       if (left > view.to || left + cW < view.from) return null;
@@ -948,7 +969,7 @@ export function DawArrangementView({
                         <div
                           key={clip.id}
                           data-clip={clip.id}
-                          className={cn('absolute rounded overflow-hidden touch-none select-none hover:brightness-110 active:cursor-grabbing')}
+                          className={cn('group/clip absolute rounded overflow-hidden touch-none select-none hover:brightness-110 active:cursor-grabbing')}
                           style={{
                             left,
                             width:           cW,
@@ -991,13 +1012,13 @@ export function DawArrangementView({
                             {track.name}
                           </div>
                           {piece.notes.length > 0 && cW > 16 && (
-                            <div className="absolute left-0 bottom-1 pointer-events-none" style={{ top: 20 }}>
+                            <div className="absolute bottom-1 pointer-events-none" style={{ top: 20, left: noteShift }}>
                               <MiniNotes piece={piece} view={view} pxPerBeat={pxPerBeat} height={Math.max(8, innerH - 24)} color={color.base} />
                             </div>
                           )}
                           {clip.audioUrl && (
                             <div className="absolute left-0 right-0 bottom-1 pointer-events-none" style={{ top: 20 }}>
-                              <ClipWaveform clip={clip} view={view} pxPerBeat={pxPerBeat} beatSec={60 / tempo} height={Math.max(8, innerH - 24)} color={color.base} />
+                              <ClipWaveform clip={shown} view={view} pxPerBeat={pxPerBeat} beatSec={60 / tempo} height={Math.max(8, innerH - 24)} color={color.base} />
                             </div>
                           )}
                           {piece.notes.length === 0 && !clip.audioUrl && cW > 60 && (
@@ -1006,13 +1027,33 @@ export function DawArrangementView({
                               double-click to edit
                             </div>
                           )}
-                          {/* Resize handle */}
+                          {clip.type === 'audio' && cW > 44 && (() => {
+                            const fadeIn = shown.fadeInBeats * pxPerBeat;
+                            const fadeOut = shown.fadeOutBeats * pxPerBeat;
+                            const dot = cn('absolute top-0.5 w-3 h-3 -ml-1.5 rounded-full border border-white/80 bg-black/70 cursor-ew-resize group-hover/clip:opacity-100',
+                              selectedClipIds.has(clip.id) ? 'opacity-100' : 'opacity-0');
+                            return (
+                              <>
+                                <svg className="absolute inset-0 pointer-events-none" width={cW} height={innerH} fill="rgba(0,0,0,0.45)" stroke={color.base}>
+                                  {fadeIn > 2 && <path d={`M0 ${innerH}L${fadeIn} 0L0 0Z`} />}
+                                  {fadeOut > 2 && <path d={`M${cW} ${innerH}L${cW - fadeOut} 0L${cW} 0Z`} />}
+                                </svg>
+                                <div className={dot} title="Drag to fade in" data-fade="in" {...drags('fadeIn')}
+                                  style={{ left: Math.min(cW - 20, Math.max(18, fadeIn)) }} />
+                                <div className={dot} title="Drag to fade out" data-fade="out" {...drags('fadeOut')}
+                                  style={{ left: Math.max(20, Math.min(cW - 20, cW - fadeOut)) }} />
+                              </>
+                            );
+                          })()}
+                          {/* Edges: trim the start, trim the end */}
+                          {cW > 24 && (
+                            <div className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize" data-edge="start" title="Drag to trim the start"
+                              style={{ backgroundColor: `${color.base}18` }} {...drags('trim')} />
+                          )}
                           <div
                             className="absolute right-0 top-0 bottom-0 w-3 flex items-center justify-center cursor-ew-resize"
                             style={{ backgroundColor: `${color.base}18` }}
-                            onPointerDown={e => { e.stopPropagation(); startDrag(e, 'resize', track, clip); }}
-                            onPointerMove={e => onDragMove(e, clip)}
-                            onPointerUp={() => onDragEnd(track, clip)}
+                            data-edge="end" title="Drag to trim the end" {...drags('resize')}
                           >
                             <GripVertical className="w-2 h-2 rotate-90 opacity-40" style={{ color: color.base }} />
                           </div>
@@ -1192,14 +1233,14 @@ export function DawArrangementView({
             onClick={e => e.stopPropagation()}
           >
             <button
-              onClick={() => { copiedPiece = cmPiece; setContextMenu(null); }}
+              onClick={() => { setCopiedClip(cmPiece ?? null); setContextMenu(null); }}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
             >
               <Copy className="w-3 h-3" /> Copy <span className="ml-auto text-gray-600 text-[10px]">Ctrl+C</span>
             </button>
             <button
               onClick={() => { handlePaste(cmTrack, snapBeat(position)); setContextMenu(null); }}
-              disabled={!copiedPiece}
+              disabled={!getCopiedClip()}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             >
               <ClipboardPaste className="w-3 h-3" /> Paste at Playhead <span className="ml-auto text-gray-600 text-[10px]">Ctrl+V</span>

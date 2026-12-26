@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from 'vitest'
+import { bindClientStateToUser } from '@/lib/clientStateOwner'
+import { getPlayingBeat, setPlayingBeat } from '../../../../organism/generators/playingBeat'
+import { BEAT_HISTORY_KEY, beatToReplay, recordBeat, reloadBeatHistory } from '../beatHistory'
+import { defaultLiveSettings, resetLiveSession } from '../liveSession'
+import { usePlayedBeats } from '../playedBeats'
+
+const recipe = (seed: number) => ({ seed, cast: 7, rolls: { drums: 1, bass: 2 }, band: { lead: 'violin' } })
+const play = (seed: number, change = {}) => recordBeat(recipe(seed), { ...defaultLiveSettings(), ...change })
+const next = (isRunning: boolean) => beatToReplay(usePlayedBeats.getState(), isRunning)?.beat.seed
+
+describe('playing a beat again', () => {
+  beforeEach(() => { localStorage.clear(); reloadBeatHistory() })
+
+  it('after a refresh, offers the last beat with its settings', () => {
+    play(1); play(2, { bpm: 91, root: 5, muted: { bass: true } })
+    reloadBeatHistory()
+    const last = beatToReplay(usePlayedBeats.getState(), false)!
+    expect(last.beat).toEqual(recipe(2))
+    expect(last.settings).toMatchObject({ bpm: 91, root: 5, muted: { bass: true } })
+  })
+
+  it('while playing, steps back one beat at a time and then stops offering', () => {
+    play(1); play(2); play(3)
+    expect(next(true)).toBe(2)
+    play(2)
+    expect(next(true)).toBe(1)
+    expect(next(false)).toBe(2) // asleep: the one just heard
+    play(1)
+    expect(next(true)).toBeUndefined()
+  })
+
+  it('a changed setting updates the beat instead of adding one', () => {
+    play(1); play(1, { bpm: 77 })
+    expect(usePlayedBeats.getState().beats.map((b) => b.settings.bpm)).toEqual([77])
+  })
+
+  it('keeps 20', () => {
+    for (let i = 0; i < 30; i++) play(i)
+    expect(usePlayedBeats.getState().beats).toHaveLength(20)
+    expect(next(false)).toBe(29)
+  })
+
+  it('ignores anything in storage that is not a usable beat', () => {
+    play(1)
+    const [good] = JSON.parse(localStorage.getItem(BEAT_HISTORY_KEY)!)
+    const bad = [null, 5, {}, { ...good, beat: { seed: 'x', cast: 1 } }, { ...good, beat: { seed: 1e99, cast: 1 } },
+      { ...good, settings: { ...good.settings, bpm: 1e9 } }, { ...good, settings: { ...good.settings, mode: '<img onerror=1>' } },
+      { ...good, beat: { ...good.beat, band: { lead: '<img>', bass: 5, evil: 'piano' } }, settings: { ...good.settings, muted: { __proto__: null, evil: true, drum: 'yes' } } }]
+    localStorage.setItem(BEAT_HISTORY_KEY, JSON.stringify(bad))
+    reloadBeatHistory()
+    const { beats } = usePlayedBeats.getState()
+    expect(beats).toHaveLength(1)
+    expect(beats[0].settings.muted).toEqual({})
+    expect(beats[0].beat.band).toEqual({})
+    for (const junk of ['{', '"x"', 'x'.repeat(70_000)]) {
+      localStorage.setItem(BEAT_HISTORY_KEY, junk)
+      reloadBeatHistory()
+      expect(usePlayedBeats.getState().beats).toEqual([])
+    }
+  })
+
+  it("never offers one account's beats to the next", () => {
+    bindClientStateToUser('ann')
+    play(1); setPlayingBeat(() => recipe(1))
+    bindClientStateToUser('bob')
+    resetLiveSession('bob')
+    expect(getPlayingBeat()).toBeNull()
+    expect(next(false)).toBeUndefined()
+    expect(localStorage.getItem(BEAT_HISTORY_KEY)).toBeNull()
+  })
+})

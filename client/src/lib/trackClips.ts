@@ -41,12 +41,39 @@ const noteEnd = (n: Note) => ((n.step ?? 0) + (n.length ?? 1)) / STEPS_PER_BEAT;
 const barFloor = (beat: number) => Math.floor(beat / BEATS_PER_BAR + SAME) * BEATS_PER_BAR;
 const barCeil = (beat: number) => Math.ceil(beat / BEATS_PER_BAR - SAME) * BEATS_PER_BAR;
 
-/** `audioBeats`: the recording's real length, when the track does not know it. */
-export function clipsOf(track: ClipTrack, audioBeats?: number): ArrangementClip[] {
+export interface ClipTime {
+  /** The tempo now. */
+  bpm?: number;
+  /** The recording's real length, when the track does not know it. */
+  audioBeats?: number;
+}
+
+/**
+ * A recording does not speed up with the tempo, so a cut made at another tempo
+ * keeps its place in the recording and its length in seconds; its start keeps
+ * its place in the song.
+ */
+function atTempo(clip: ArrangementClip, bpm: number | undefined): ArrangementClip {
+  if (!bpm || !clip.bpm || clip.bpm === bpm || clip.type !== 'audio') return clip;
+  const k = bpm / clip.bpm;
+  return {
+    ...clip, bpm,
+    endBeat: clip.startBeat + (clip.endBeat - clip.startBeat) * k,
+    offsetBeat: clip.offsetBeat * k, fadeInBeats: clip.fadeInBeats * k, fadeOutBeats: clip.fadeOutBeats * k,
+  };
+}
+
+export function clipsOf(track: ClipTrack, { bpm, audioBeats }: ClipTime = {}): ArrangementClip[] {
   const audioUrl = trackAudioUrl(track);
   if (audioUrl) {
     const own = track.clips?.filter((c) => c.type === 'audio' && c.audioUrl) ?? [];
-    if (own.length) return own;
+    if (own.length) {
+      const now = own.map((c) => atTempo(c, bpm)).sort((a, b) => a.startBeat - b.startBeat);
+      if (now.every((c) => own.includes(c))) return now;
+      // Pieces that grew stop where the next one starts.
+      return softEdges(now.map((c, i) => (now[i + 1] ? { ...c, endBeat: Math.min(c.endBeat, now[i + 1].startBeat) } : c))
+        .filter((c) => c.endBeat - c.startBeat > SAME));
+    }
     const startBeat = (track.startBar ?? 0) * BEATS_PER_BAR;
     return [createArrangementClip({
       id: `track-audio-${track.id}`, name: track.name, type: 'audio', audioUrl,
@@ -79,8 +106,8 @@ export function clipsOf(track: ClipTrack, audioBeats?: number): ArrangementClip[
   return clips.sort((a, b) => a.startBeat - b.startBeat);
 }
 
-export function piecesOf(track: ClipTrack, audioBeats?: number): Piece[] {
-  const clips = clipsOf(track, audioBeats);
+export function piecesOf(track: ClipTrack, time?: ClipTime): Piece[] {
+  const clips = clipsOf(track, time);
   if (trackAudioUrl(track)) return clips.map((clip) => ({ clip, notes: [] }));
   const taken = new Set<Note>();
   return clips.map((clip) => {
@@ -101,7 +128,12 @@ function slice(piece: Piece, from: number, to: number, id: string): Piece {
   const { clip } = piece;
   const skipped = (from - clip.startBeat) * STEPS_PER_BEAT;
   return {
-    clip: { ...clip, id, startBeat: from, endBeat: to, offsetBeat: clip.offsetBeat + from - clip.startBeat },
+    clip: {
+      ...clip, id, startBeat: from, endBeat: to, offsetBeat: clip.offsetBeat + from - clip.startBeat,
+      // A fade belongs to the end it was drawn on.
+      fadeInBeats: from > clip.startBeat + SAME ? 0 : Math.min(clip.fadeInBeats, to - from),
+      fadeOutBeats: to < clip.endBeat - SAME ? 0 : Math.min(clip.fadeOutBeats, to - from),
+    },
     notes: piece.notes
       .filter((n) => n.step >= skipped - SAME * STEPS_PER_BEAT && n.step < (to - clip.startBeat - SAME) * STEPS_PER_BEAT)
       .map((n) => ({ ...n, step: Math.max(0, n.step - skipped) })),
@@ -130,17 +162,22 @@ const joined = (a: ArrangementClip | undefined, b: ArrangementClip | undefined) 
   && Math.abs(a.endBeat - b.startBeat) < SAME
   && Math.abs(a.offsetBeat + a.endBeat - a.startBeat - b.offsetBeat) < SAME;
 
-function commit(track: ClipTrack, pieces: Piece[]): TrackEdit {
+/** A hair of fade on each edge that lands mid-sound, and none where two pieces still play straight through. */
+function softEdges(clips: ArrangementClip[]): ArrangementClip[] {
+  const fade = (own: number, needed: boolean) => (own > CUT_FADE_BEATS ? own : needed ? CUT_FADE_BEATS : 0);
+  return clips.map((c, i) => ({
+    ...c,
+    fadeInBeats: fade(c.fadeInBeats, c.offsetBeat > SAME && !joined(clips[i - 1], c)),
+    fadeOutBeats: fade(c.fadeOutBeats, !joined(c, clips[i + 1])),
+  }));
+}
+
+function commit(track: ClipTrack, pieces: Piece[], bpm?: number): TrackEdit {
   const sorted = [...pieces].sort((a, b) => a.clip.startBeat - b.clip.startBeat);
   if (trackAudioUrl(track)) {
-    const clips = sorted.map((p) => p.clip);
-    const fade = (own: number, needed: boolean) => (own > CUT_FADE_BEATS ? own : needed ? CUT_FADE_BEATS : 0);
+    const clips = softEdges(sorted.map((p) => p.clip));
     return {
-      clips: clips.map((c, i) => ({
-        ...c,
-        fadeInBeats: fade(c.fadeInBeats, c.offsetBeat > SAME && !joined(clips[i - 1], c)),
-        fadeOutBeats: fade(c.fadeOutBeats, !joined(c, clips[i + 1])),
-      })),
+      clips: bpm ? clips.map((c) => ({ ...c, bpm })) : clips,
       // The last piece of a recording deleted: the track is empty, not back to the whole recording.
       ...(clips.length ? {} : { audioUrl: '' }),
     };
@@ -152,24 +189,24 @@ function commit(track: ClipTrack, pieces: Piece[]): TrackEdit {
 }
 
 type Edit = (pieces: Piece[], piece: Piece) => Piece[] | null;
-function edit(track: ClipTrack, clipId: string, audioBeats: number | undefined, change: Edit): TrackEdit | null {
-  const pieces = piecesOf(track, audioBeats);
+function edit(track: ClipTrack, clipId: string, time: ClipTime | undefined, change: Edit): TrackEdit | null {
+  const pieces = piecesOf(track, time);
   const piece = pieces.find((p) => p.clip.id === clipId);
   const next = piece && change(pieces, piece);
-  return next ? commit(track, next) : null;
+  return next ? commit(track, next, time?.bpm) : null;
 }
 
 /** Null when the beat is not inside the clip. */
-export function splitClip(track: ClipTrack, clipId: string, beat: number, audioBeats?: number): TrackEdit | null {
-  return edit(track, clipId, audioBeats, (pieces, piece) => {
+export function splitClip(track: ClipTrack, clipId: string, beat: number, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
     const { startBeat, endBeat } = piece.clip;
     if (beat < startBeat + MIN_CLIP_BEATS || beat > endBeat - MIN_CLIP_BEATS) return null;
     return pieces.flatMap((p) => (p === piece ? [slice(p, startBeat, beat, clipId), slice(p, beat, endBeat, newId())] : [p]));
   });
 }
 
-export function deleteClip(track: ClipTrack, clipId: string, audioBeats?: number): TrackEdit | null {
-  return edit(track, clipId, audioBeats, (pieces, piece) =>
+export function deleteClip(track: ClipTrack, clipId: string, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) =>
     clear(pieces.filter((p) => p !== piece), piece.clip.startBeat, piece.clip.endBeat));
 }
 
@@ -178,8 +215,8 @@ function place(pieces: Piece[], piece: Piece): Piece[] {
   return [...clear(pieces, piece.clip.startBeat, piece.clip.endBeat), piece];
 }
 
-export function moveClip(track: ClipTrack, clipId: string, startBeat: number, audioBeats?: number): TrackEdit | null {
-  return edit(track, clipId, audioBeats, (pieces, piece) => {
+export function moveClip(track: ClipTrack, clipId: string, startBeat: number, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
     const start = Math.max(0, startBeat);
     const moved = { ...piece, clip: { ...piece.clip, startBeat: start, endBeat: start + piece.clip.endBeat - piece.clip.startBeat } };
     return place(pieces.filter((p) => p !== piece), moved);
@@ -187,8 +224,8 @@ export function moveClip(track: ClipTrack, clipId: string, startBeat: number, au
 }
 
 /** Drags the right edge. Audio past a shortened edge comes back when it is pulled out again; notes do not. */
-export function resizeClip(track: ClipTrack, clipId: string, endBeat: number, audioBeats?: number): TrackEdit | null {
-  return edit(track, clipId, audioBeats, (pieces, piece) => {
+export function resizeClip(track: ClipTrack, clipId: string, endBeat: number, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
     const end = Math.max(piece.clip.startBeat + MIN_CLIP_BEATS, endBeat);
     const others = pieces.filter((p) => p !== piece);
     if (end < piece.clip.endBeat) return [...others, ...clear([piece], end, piece.clip.endBeat)];
@@ -196,9 +233,47 @@ export function resizeClip(track: ClipTrack, clipId: string, endBeat: number, au
   });
 }
 
-export function pasteClip(track: ClipTrack, copied: Piece, startBeat: number, audioBeats?: number): TrackEdit | null {
+/** Drags the left edge. What stays keeps its place in the song. */
+export function trimClipStart(track: ClipTrack, clipId: string, startBeat: number, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
+    const { clip } = piece;
+    const earliest = clip.type === 'audio' ? Math.max(0, clip.startBeat - clip.offsetBeat) : 0;
+    const start = Math.min(clip.endBeat - MIN_CLIP_BEATS, Math.max(earliest, startBeat));
+    const others = pieces.filter((p) => p !== piece);
+    if (start >= clip.startBeat) return [...others, slice(piece, start, clip.endBeat, clip.id)];
+    const back = clip.startBeat - start;
+    return place(others, {
+      clip: { ...clip, startBeat: start, offsetBeat: clip.offsetBeat - back },
+      notes: piece.notes.map((n) => ({ ...n, step: n.step + back * STEPS_PER_BEAT })),
+    });
+  });
+}
+
+/** Fades are for recordings: each note already has its own shape. */
+export function fadeClip(
+  track: ClipTrack, clipId: string, fades: { fadeInBeats?: number; fadeOutBeats?: number }, time?: ClipTime,
+): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
+    if (piece.clip.type !== 'audio') return null;
+    const clip = { ...piece.clip, ...clampFades(piece.clip, fades) };
+    return pieces.map((p) => (p === piece ? { ...p, clip } : p));
+  });
+}
+
+/** The fade being drawn stops where the other one begins. */
+export function clampFades(clip: ArrangementClip, fades: { fadeInBeats?: number; fadeOutBeats?: number }) {
+  const length = clip.endBeat - clip.startBeat;
+  const fit = (beats: number, other: number) => Math.max(0, Math.min(beats, length - other));
+  return {
+    fadeInBeats: fades.fadeInBeats === undefined ? clip.fadeInBeats : fit(fades.fadeInBeats, clip.fadeOutBeats),
+    fadeOutBeats: fades.fadeOutBeats === undefined ? clip.fadeOutBeats : fit(fades.fadeOutBeats, clip.fadeInBeats),
+  };
+}
+
+export function pasteClip(track: ClipTrack, copied: Piece, startBeat: number, time?: ClipTime): TrackEdit | null {
   if ((copied.clip.type === 'audio') !== !!trackAudioUrl(track)) return null;
-  return commit(track, place(piecesOf(track, audioBeats), copyOf(copied, Math.max(0, startBeat))));
+  const piece = { ...copied, clip: atTempo(copied.clip, time?.bpm) };
+  return commit(track, place(piecesOf(track, time), copyOf(piece, Math.max(0, startBeat))), time?.bpm);
 }
 
 export function addEmptyClip(track: ClipTrack, startBeat: number, beats: number): TrackEdit | null {

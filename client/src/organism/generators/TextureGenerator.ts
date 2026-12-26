@@ -394,7 +394,18 @@ export class TextureGenerator extends GeneratorBase {
   }
 
   /** A new beat: cast its pad. The same session salt replays the same choice. */
-  castForNewBeat(salt: number): void {
+  getPadId(): InstrumentPerformerId { return this.padPerformerId }
+
+  /** `pad`: the one this beat was first heard with, when it is played again. */
+  castForNewBeat(salt: number, pad?: string): void {
+    const known = PAD_CAST.find((c) => c.performer === pad)?.performer
+    if (known) {
+      this.castSalt = salt
+      if (known === this.padPerformerId) return
+      this.padPerformerId = known
+      this.swapPadVoice(this.currentModeKey)
+      return
+    }
     if (salt === this.castSalt) return
     this.previousPadId = this.castSalt === null ? null : this.padPerformerId
     this.castSalt = salt

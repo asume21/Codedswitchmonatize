@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addEmptyClip, clipsOf, deleteClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, type ClipTrack,
+  addEmptyClip, clipsOf, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trimClipStart, type ClipTrack,
 } from '../trackClips';
 
 const n = (step: number, length = 1, id = `n${step}`) => ({ id, note: 'C', octave: 4, step, length, velocity: 100 });
@@ -50,7 +50,7 @@ describe('cutting audio', () => {
   });
 
   it('uses the real length of the recording when the track does not know it', () => {
-    expect(clipsOf(voice, 10)[0].endBeat).toBe(14);
+    expect(clipsOf(voice, { audioBeats: 10 })[0].endBeat).toBe(14);
   });
 });
 
@@ -118,4 +118,55 @@ describe('cutting notes', () => {
 
 it('the grid gets finer as you zoom in', () => {
   expect([2, 28, 100, 300, 1792].map(snapBeatsFor)).toEqual([4, 1, 0.25, 1 / 16, 1 / 64]);
+});
+
+describe('changing the tempo after cutting', () => {
+  const cut = after(voice, splitClip(voice, clipsOf(voice)[0].id, 8, { bpm: 120 })); // 2 s into the recording
+  const seconds = (bpm: number) => clipsOf(cut, { bpm }).map((c) => [c.startBeat, c.offsetBeat * 60 / bpm, (c.endBeat - c.startBeat) * 60 / bpm]);
+
+  it('each piece reads the same part of the recording', () => {
+    expect(seconds(120)).toEqual([[4, 0, 2], [8, 2, 6]]);
+    expect(seconds(60)).toEqual([[4, 0, 2], [8, 2, 6]]);
+  });
+
+  it('pieces never play over each other when the song speeds up', () => {
+    const [a, b] = clipsOf(cut, { bpm: 240 });
+    expect(a.endBeat).toBe(b.startBeat);
+    expect(b.offsetBeat).toBe(8); // still 2 s
+    expect(a.fadeOutBeats).toBeGreaterThan(0);
+  });
+
+  it('comes back exactly when the tempo does', () => {
+    expect(clipsOf(cut, { bpm: 120 })).toEqual(cut.clips);
+  });
+});
+
+describe('the left edge and fades', () => {
+  const id = clipsOf(voice)[0].id;
+
+  it('trims into a recording and can be pulled back out, never past its start', () => {
+    const short = after(voice, trimClipStart(voice, id, 7));
+    expect([clipsOf(short)[0].startBeat, clipsOf(short)[0].offsetBeat]).toEqual([7, 3]);
+    const back = after(short, trimClipStart(short, id, 0));
+    expect([clipsOf(back)[0].startBeat, clipsOf(back)[0].offsetBeat]).toEqual([4, 0]);
+  });
+
+  it('keeps the remaining notes in place', () => {
+    const t = notes(n(0), n(6), n(20));
+    const clip = clipsOf(t)[0].id;
+    const cut = after(t, trimClipStart(t, clip, 1));
+    expect(cut.notes!.map((x) => x.step)).toEqual([6, 20]);
+    const wider = after(cut, trimClipStart(cut, clip, 0));
+    expect(wider.notes!.map((x) => x.step)).toEqual([6, 20]);
+  });
+
+  it('a drawn fade stays on its own end when the clip is cut', () => {
+    const fadedIn = after(voice, fadeClip(voice, id, { fadeInBeats: 2 }));
+    const faded = after(fadedIn, fadeClip(fadedIn, id, { fadeOutBeats: 99 }));
+    expect([clipsOf(faded)[0].fadeInBeats, clipsOf(faded)[0].fadeOutBeats]).toEqual([2, 14]);
+    const gentle = after(faded, fadeClip(faded, id, { fadeOutBeats: 3 }));
+    const [a, b] = clipsOf(after(gentle, splitClip(gentle, id, 12)));
+    expect([a.fadeInBeats, a.fadeOutBeats, b.fadeInBeats, b.fadeOutBeats]).toEqual([2, 0, 0, 3]);
+    expect(fadeClip(notes(n(0)), clipsOf(notes(n(0)))[0].id, { fadeInBeats: 1 })).toBeNull();
+  });
 });

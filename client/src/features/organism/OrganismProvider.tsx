@@ -2,6 +2,7 @@ import React, {
   useState, useEffect, useRef, useCallback, useMemo
 } from 'react'
 import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
+import { useKeepPlayingBeat } from './live/liveSession'
 import type {
   OrganismContextValue,
   OrganismInstrumentAssignments,
@@ -450,6 +451,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       syncLoopRowSources()
     }
   }, [syncLoopRowSources])
+  useKeepPlayingBeat()
   const [instrumentAssignments, setInstrumentAssignments] = useState<OrganismInstrumentAssignments>({
     lead: null,
     bass: null,

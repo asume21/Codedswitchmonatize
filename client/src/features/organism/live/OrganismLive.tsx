@@ -39,10 +39,12 @@ import {
 import {
   applyLiveSettings,
   chooseKey,
+  keepPlayingBeat,
   keyForNewBeat,
   useLiveSessionOwner,
   useLiveSetting,
   useLiveWake,
+  useReplayBeat,
   setLiveLevel,
   setLiveMute,
   setLiveSolo,
@@ -86,6 +88,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   const userId = subscription?.isAuthenticated && subscription?.userId ? subscription.userId : null
   useLiveSessionOwner(userId, startMode)
   const wake = useLiveWake()
+  const { ready: canReplay, replay } = useReplayBeat()
 
   // Local UI & control state
   const [audience, setAudience] = useState(false)
@@ -413,6 +416,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   )
 
   const handleNewTake = useCallback(() => {
+    keepPlayingBeat()
     // Asleep, Wake rolls the key. Loops are recorded in a key, so the band stays in theirs.
     if (isRunning && !organism?.orchestrator?.playsLoops?.()) safeEngine.setKeyScale(keyForNewBeat(), scale)
     organism?.reimagine?.()
@@ -774,6 +778,17 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           >
             {isRunning ? 'Sleep' : 'Wake'}
           </button>
+
+          {canReplay && (
+            <button
+              type="button"
+              title={isRunning ? 'Play the beat before this one again, from the top' : 'Play your last beat again instead of a new one'}
+              onClick={() => { cancelSettling(); void replay() }}
+              style={headerToggle(false)}
+            >
+              {isRunning ? 'Previous beat' : 'Last beat'}
+            </button>
+          )}
 
           <button
             type="button"

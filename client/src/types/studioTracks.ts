@@ -11,6 +11,7 @@ export interface ArrangementClip {
   startBeat: number;
   endBeat: number;
   offsetBeat: number;       // trim start within source material
+  bpm?: number;             // the tempo the beats above were measured at; audio does not stretch
   fadeInBeats: number;
   fadeOutBeats: number;
   gain: number;             // 0-2, 1 = unity
