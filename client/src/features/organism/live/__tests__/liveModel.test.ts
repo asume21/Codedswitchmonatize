@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { OState } from '../../../../organism/state/types'
 import {
+  leadRiffGrid,
   stateCells,
   sectionIndex,
   voiceLabel,
@@ -138,5 +139,27 @@ describe('liveModel (Task 3)', () => {
       actions.setMutationRate(0.5)
       actions.setSwing(0.15)
     }).not.toThrow()
+  })
+})
+
+describe('leadRiffGrid', () => {
+  const note = (time: number, midi: number) => ({ role: 'melody' as const, time, midi, dur: 0.1, vel: 0.7 })
+  const stepAt = (time: number) => time * 10 // ten 16ths a second
+
+  it('puts each heard note on its own 16th, top octave named, and hides notes not heard yet', () => {
+    const grid = leadRiffGrid([note(0.4, 60), note(0.79, 65), note(0.8, 80), note(1.2, 62)], 1.0, stepAt)
+    expect(grid.step).toBe(10)
+    expect(grid.cells.map((c, i) => (c ? `${i}:${c}` : '')).filter(Boolean)).toEqual(['4:C', '8:G#'])
+  })
+
+  it('wraps every two bars and drops what is older', () => {
+    const grid = leadRiffGrid([note(0.4, 60), note(3.6, 67)], 3.7, stepAt)
+    expect(grid.step).toBe(5)
+    expect(grid.cells[4]).toBe('G')
+    expect(grid.cells.filter(Boolean)).toHaveLength(1)
+  })
+
+  it('is empty before the song starts', () => {
+    expect(leadRiffGrid([], 0, () => NaN)).toEqual({ step: -1, cells: Array(32).fill(null) })
   })
 })

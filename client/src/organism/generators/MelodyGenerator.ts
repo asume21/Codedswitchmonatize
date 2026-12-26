@@ -181,6 +181,14 @@ export class MelodyGenerator extends GeneratorBase {
   }
 
   getPhraseVariation(): number { return this.phraseVariation }
+
+  /** How often a held riff changes, in the evolver's loops (see riffForm). */
+  setRiffLoops(loops: number): void {
+    if (loops === this.riffLoops) return
+    this.riffLoops = loops
+    this.phraseDirty = true
+  }
+  private riffLoops = 4
   isPhraseLocked(): boolean { return this.phraseLocked }
   /** A rap lead is one riff for the whole beat; only a soloist moves on from it. */
   private get holdsRiff(): boolean {
@@ -1233,7 +1241,7 @@ export class MelodyGenerator extends GeneratorBase {
         return midi == null ? pitch : midiToNote(
           snapNoteToScale(midi + 3, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'up') as number)
       }
-      return (playsForm ? developRiff(played, third) : played).map((n) => ({
+      return (playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
         flourish: n.flourish,
         time: quantizeGridTime(n.time, loopBars),
         note: n.pitch,

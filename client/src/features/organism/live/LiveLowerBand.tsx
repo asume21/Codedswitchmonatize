@@ -1,13 +1,14 @@
 import React from 'react'
 import { LIVE_TOKENS } from './liveTokens'
-import { MODE_CELLS, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
+import { LiveLeadRiff } from './LiveLeadRiff'
+import { MAX_SWING, MODE_CELLS, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
 import type { SavedSession } from '../OrganismContext'
 
 export interface LiveLowerBandProps {
   swing: number
   density: number
   mutation: number
-  motifText: string
+  running: boolean
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
   scenes: readonly LiveScene[]
   activeScene: number | null
@@ -17,7 +18,7 @@ export interface LiveLowerBandProps {
   sendingToMix: boolean
   sharingSession: boolean
   lastSharedPostUrl: string | null
-  onMutateNow: () => void
+  onNewTake: () => void
   onSwingChange: (v: number) => void
   onDensityChange: (v: number) => void
   onMutationChange: (v: number) => void
@@ -38,7 +39,7 @@ export function LiveLowerBand({
   swing,
   density,
   mutation,
-  motifText,
+  running,
   fx,
   scenes,
   activeScene,
@@ -48,7 +49,7 @@ export function LiveLowerBand({
   sendingToMix,
   sharingSession,
   lastSharedPostUrl,
-  onMutateNow,
+  onNewTake,
   onSwingChange,
   onDensityChange,
   onMutationChange,
@@ -65,9 +66,9 @@ export function LiveLowerBand({
   const pct = (v: number) => `${Math.round(v * 100)}%`
 
   const genSliders = [
-    { label: 'Swing', value: swing, display: pct(swing), onChange: onSwingChange },
-    { label: 'Density', value: density, display: pct(density), onChange: onDensityChange },
-    { label: 'Mutation rate', value: mutation, display: pct(mutation), onChange: onMutationChange },
+    { label: 'Swing', max: MAX_SWING, value: swing, display: pct(swing), onChange: onSwingChange },
+    { label: 'Density', max: 1, value: density, display: pct(density), onChange: onDensityChange },
+    { label: 'Mutation rate', max: 1, value: mutation, display: pct(mutation), onChange: onMutationChange },
   ]
 
   const fxSliders: Array<{
@@ -115,8 +116,8 @@ export function LiveLowerBand({
           <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', color: LIVE_TOKENS.muted }}>
             GENERATIVE RULES
           </div>
-          <button type="button" onClick={onMutateNow} style={btnStyle}>
-            Mutate now
+          <button type="button" onClick={onNewTake} title="Replaces this beat with a new one" style={btnStyle}>
+            New take
           </button>
         </div>
 
@@ -130,7 +131,7 @@ export function LiveLowerBand({
               type="range"
               aria-label={g.label}
               min={0}
-              max={1}
+              max={g.max}
               step={0.01}
               value={g.value}
               onChange={(e) => g.onChange(parseFloat(e.target.value))}
@@ -139,7 +140,7 @@ export function LiveLowerBand({
           </label>
         ))}
 
-        <div style={{ fontSize: 12, color: LIVE_TOKENS.muted }}>Melody motif: {motifText}</div>
+        <LiveLeadRiff running={running} />
       </div>
 
       {/* Column 2: Effects */}

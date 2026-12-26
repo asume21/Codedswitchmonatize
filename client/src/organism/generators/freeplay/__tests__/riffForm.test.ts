@@ -32,6 +32,18 @@ describe('a held riff changes where the loop brief says', () => {
     expect(pass(played, 7)).toEqual([...plain.slice(0, 2), '1:0:2 F5+', '1:3:2 C6+', '1:3:2 C7+'])
   })
 
+  it('changes as often as the Mutation slider asks', () => {
+    const changed = (loops: number) => {
+      const notes = developRiff(riff, up, loops)
+      return [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => pass(notes, i).join() !== plain.join()).map((i) => (i + 1) * 2)
+    }
+    expect(changed(0)).toEqual([])
+    expect(changed(16)).toEqual([16])
+    expect(changed(6)).toEqual([8, 16])
+    expect(changed(4)).toEqual([4, 8, 12, 16])
+    expect(changed(1)).toEqual([4, 6, 8, 12, 14, 16])
+  })
+
   it('never drops a riff that is all answer', () => {
     expect(pass(developRiff([note('1:0:0', 'A4')], up), 3)).toHaveLength(1)
   })

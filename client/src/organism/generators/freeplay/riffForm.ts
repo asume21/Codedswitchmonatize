@@ -12,7 +12,21 @@ const FORM: readonly Pass[] = [
   'plain', 'newEnding', 'plain', 'dropOut',
   'plain', 'newEnding', 'plain', 'climb',
 ]
+const BUSY_FORM: readonly Pass[] = [
+  'plain', 'newEnding', 'climb', 'dropOut',
+  'plain', 'newEnding', 'dropOut', 'climb',
+]
 export const RIFF_FORM_BARS = FORM.length * RIFF_BARS
+
+/** The Mutation slider picks how many of the changes happen; where they land never moves.
+ *  `loops` is the melody evolver's own count: 0 = locked, 4 = the default, 1 = busiest. */
+function formFor(loops: number): readonly Pass[] {
+  if (loops <= 0) return FORM.map(() => 'plain')
+  if (loops <= 2) return BUSY_FORM
+  if (loops <= 4) return FORM
+  const every = loops <= 7 ? 4 : 8 // passes: bars 8 and 16, or bar 16 alone
+  return FORM.map((pass, i) => ((i + 1) % every === 0 ? pass : 'plain'))
+}
 
 const barOf = (time: string) => Number(time.split(':')[0])
 const slotOf = (time: string) => {
@@ -21,13 +35,17 @@ const slotOf = (time: string) => {
 }
 
 /** Play a two-bar riff through the 16-bar form. `up` moves a pitch a third up in key. */
-export function developRiff<T extends ScheduledNote>(riff: readonly T[], up: (pitch: string) => string): T[] {
+export function developRiff<T extends ScheduledNote>(
+  riff: readonly T[],
+  up: (pitch: string) => string,
+  loops = 4,
+): T[] {
   if (riff.length === 0) return []
   const answer = riff.filter((n) => barOf(n.time) === 1)
   const lastSlot = Math.max(...riff.map((n) => slotOf(n.time)))
   const isLast = (n: T) => slotOf(n.time) === lastSlot
 
-  return FORM.flatMap((pass, i) => {
+  return formFor(loops).flatMap((pass, i) => {
     // A riff with no answer has nothing to spare: dropping it would be silence.
     const kept = pass === 'dropOut' && answer.length < riff.length
       ? riff.filter((n) => barOf(n.time) === 0)

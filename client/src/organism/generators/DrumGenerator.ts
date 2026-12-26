@@ -15,6 +15,8 @@ import type { OrganismState }  from '../state/types'
 import { OState }              from '../state/types'
 import { getConductor }        from '../conductor/Conductor'
 import { mulberry32, getSessionSalt, hashString } from './freeplay/utils'
+import { DEFAULT_HAT_AMOUNT, setHatAmount } from './freeplay/hatAmount'
+import { swingForSubGenre } from './patterns/DrumPatternLibrary'
 import { applyGroovePocket, GROOVE_SLOT_COUNT } from './groove'
 import { retirePart } from './partLifecycle'
 import { getRapStyle } from './rap/rapStyles'
@@ -375,6 +377,15 @@ export class DrumGenerator extends GeneratorBase {
 
   // ── Reactive mutation methods (Section 05) ────────────────────────
 
+  /** How many hats play (0..1, the written beat at the default). Lands on the next bar. */
+  setHatAmount(amount: number): void {
+    if (amount === this.hatAmount) return
+    this.hatAmount = amount
+    if (this.part) this.rebuildPart(this.patternLocked ? this.lockedHits : this.rawHits)
+  }
+  private hatAmount = DEFAULT_HAT_AMOUNT
+
+  /** Hat LOUDNESS, despite the name. How many play is setHatAmount. */
   setHatDensityMultiplier(multiplier: number): void {
     this.hatDensityMult = Math.max(0, multiplier)
   }
@@ -669,13 +680,14 @@ export class DrumGenerator extends GeneratorBase {
       ...h,
       time: quantizeGridTime(h.time, patternBars),
     }))
-    this.currentHits = [...quantizedHits]   // snapshot for lockPattern()
-    this.broadcastToBeatMaker(quantizedHits)
+    this.currentHits = [...quantizedHits]   // snapshot for lockPattern(): the beat as written, before Density
+    const played = setHatAmount(quantizedHits, this.hatAmount, swingForSubGenre(this.currentSubGenre))
+    this.broadcastToBeatMaker(played)
 
     // Groove template — stable per-slot offsets, NOT per-event randomness.
     if (this.grooveHatShiftPct.length === 0) this.buildGrooveTemplate()
 
-    let finalHits = [...quantizedHits]
+    let finalHits = played
     if (this.isSoloMode) {
       const soloSnareGhosts: DrumHit[] = []
       for (const h of quantizedHits) {
@@ -691,7 +703,7 @@ export class DrumGenerator extends GeneratorBase {
           }
         }
       }
-      finalHits = [...quantizedHits, ...soloSnareGhosts]
+      finalHits = [...played, ...soloSnareGhosts]
     }
 
     const groovePocket = this.getGroovePocket()

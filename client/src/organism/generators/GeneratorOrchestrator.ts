@@ -1312,6 +1312,11 @@ export class GeneratorOrchestrator {
 
   // ── Reactive mutation methods (Section 05) ────────────────────────
 
+  /** The Density slider: how many hats play. */
+  setHatAmount(amount: number): void {
+    this.drum.setHatAmount(amount)
+  }
+
   setHatDensityMultiplier(multiplier: number): void {
     this.hatDensityMultiplier = Math.max(0, multiplier)
     this.drum.setHatDensityMultiplier(this.hatDensityMultiplier)
@@ -1695,12 +1700,14 @@ export class GeneratorOrchestrator {
   setMelodyEvolveLoops(loops: number): number {
     if (!Number.isFinite(loops) || loops <= 0) {
       this.melodyEvolveLoops = 0
+      this.melody.setRiffLoops(0)
       this.melody.setPhraseVariation(0)
       this.melody.setPhraseLocked(true)
       orgLog('melodyEvolve', { loops: 0, locked: true })
       return 0
     }
     this.melodyEvolveLoops = Math.max(1, Math.min(32, Math.round(loops)))
+    this.melody.setRiffLoops(this.melodyEvolveLoops)
     this.applyPhraseLocks()
     orgLog('melodyEvolve', { loops: this.melodyEvolveLoops })
     return this.melodyEvolveLoops

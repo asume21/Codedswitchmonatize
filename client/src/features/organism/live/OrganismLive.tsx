@@ -7,7 +7,7 @@ import { sendToProject } from '@/lib/projectInbox'
 import { persistAudioUrl } from '@/lib/uploadAudio'
 import { getConductor } from '../../../organism/conductor/Conductor'
 import { OState } from '../../../organism/state/types'
-import { recentNotes, subscribe, type PerfRole } from '../../../organism/performance/performanceStream'
+import { subscribe, type PerfRole } from '../../../organism/performance/performanceStream'
 import { bridgeOrganismToStore } from '../../../stores/organismToStudioBridge'
 import { takeRunId } from '../../../lib/organismImport'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
@@ -24,8 +24,6 @@ import {
   styleForFamily,
   chordLabel,
   createSafeEngineActions,
-  densityToHatMultiplier,
-  formatMotifReadout,
   loadScenes,
   meterDbToPercent,
   saveScenes,
@@ -58,6 +56,8 @@ export interface OrganismLiveProps {
   startMode?: ModeKey
   showArchitecture?: boolean
 }
+
+const SLIDER_SETTLE_MS = 200
 
 const headerToggle = (on: boolean): React.CSSProperties => ({
   minWidth: 120,
@@ -250,16 +250,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
   const masterMeterPct = meterDbToPercent(meterReading?.masterPeakDb)
 
-  const motifText = useMemo(() => {
-    let now = 0
-    try {
-      now = Tone.now()
-    } catch {
-      now = 0
-    }
-    return formatMotifReadout(recentNotes(Math.max(0, now - 6)), bpm, root, SCALES[scale])
-  }, [bpm, root, scale, meterReading, isRunning])
-
   const physRows = useMemo(() => {
     const p = physicsState
     const entries: Array<[string, number]> = [
@@ -300,6 +290,15 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       void wake().then(() => organism.startRecording())
     }
   }, [organism, wake])
+
+  // These sliders rebuild the band's parts, so a drag sends one change when it
+  // stops, not one for every step on the way.
+  const settling = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  const whenSettled = useCallback((key: string, apply: () => void) => {
+    clearTimeout(settling.current[key])
+    settling.current[key] = setTimeout(apply, SLIDER_SETTLE_MS)
+  }, [])
+  const cancelSettling = useCallback(() => Object.values(settling.current).forEach(clearTimeout), [])
 
   const handleBpmChange = useCallback(
     (nextBpm: number) => {
@@ -349,13 +348,14 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         setScale(opt.scale)
         setSwing(opt.swing)
         safeEngine.setKeyScale(root, opt.scale)
+        cancelSettling()
         safeEngine.setSwing(opt.swing)
         safeEngine.setStyle(nextStyle, opt.defaultBpm)
       } else {
         safeEngine.setStyle(nextStyle)
       }
     },
-    [root, safeEngine],
+    [cancelSettling, root, safeEngine],
   )
 
   // A challenge round: the beat is lined up now, the tempo follows on the downbeat.
@@ -366,6 +366,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setSwing(next.swing)
       setActiveScene(null)
       safeEngine.setKeyScale(root, next.scale)
+      cancelSettling()
       safeEngine.setSwing(next.swing)
       safeEngine.setStyle(next.id)
     },
@@ -396,12 +397,13 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       safeEngine.setMode(nextMode)
       safeEngine.setBpm(spec.bpm)
       safeEngine.setKeyScale(spec.root, spec.scale)
+      cancelSettling()
       safeEngine.setSwing(spec.swing)
       safeEngine.setStyle(spec.defaultStyle, spec.bpm)
       safeEngine.setFx(nextFx)
       organism?.reimagine?.()
     },
-    [fx, organism, safeEngine],
+    [cancelSettling, fx, organism, safeEngine],
   )
 
   const handleLevelChange = useCallback(
@@ -450,27 +452,27 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     (v: number) => {
       setSwing(v)
       setActiveScene(null)
-      safeEngine.setSwing(v)
+      whenSettled('swing', () => safeEngine.setSwing(v))
     },
-    [safeEngine],
+    [safeEngine, whenSettled],
   )
 
   const handleDensityChange = useCallback(
     (v: number) => {
       setDensity(v)
       setActiveScene(null)
-      organism?.setHatDensity?.(densityToHatMultiplier(v))
+      whenSettled('density', () => safeEngine.setDensity(v))
     },
-    [organism],
+    [safeEngine, whenSettled],
   )
 
   const handleMutationChange = useCallback(
     (v: number) => {
       setMutation(v)
       setActiveScene(null)
-      safeEngine.setMutationRate(v)
+      whenSettled('mutation', () => safeEngine.setMutationRate(v))
     },
-    [safeEngine],
+    [safeEngine, whenSettled],
   )
 
   const handleFxChange = useCallback(
@@ -517,9 +519,10 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setMaster(next.master)
       setFx(next.fx)
       setActiveScene(index)
+      cancelSettling()
       if (organism) applyLiveSettings(organism, next)
     },
-    [muted, organism, scenes, solo],
+    [cancelSettling, muted, organism, scenes, solo],
   )
 
   const handleStoreScene = useCallback(
@@ -1273,7 +1276,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             swing={swing}
             density={density}
             mutation={mutation}
-            motifText={motifText}
+            running={isRunning}
             fx={fx}
             scenes={scenes}
             activeScene={activeScene}
@@ -1283,7 +1286,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             sendingToMix={sendingToMix}
             sharingSession={Boolean(organism?.isSharingSession)}
             lastSharedPostUrl={organism?.lastSharedPostUrl ?? null}
-            onMutateNow={() => organism?.reimagine?.()}
+            onNewTake={() => organism?.reimagine?.()}
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}
             onMutationChange={handleMutationChange}

@@ -85,6 +85,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setDelayAmount: vi.fn(),
       setMelodyEvolveLoops: vi.fn(),
       setLiveSwing: vi.fn(),
+      setHatAmount: vi.fn(),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
       getCurrentSection: () => 'verse',
       getCurrentChord: () => ({ rootOffset: 0, intervals: [0, 3, 7], label: 'Fm' }),
@@ -239,5 +240,29 @@ describe('OrganismLive surface (Task 4)', () => {
     render(<OrganismLive />)
     fireEvent.click(screen.getByRole('button', { name: 'Listening' }))
     expect(mockOrganism.setListening).toHaveBeenLastCalledWith(false)
+  })
+  it('a slider drag reaches the band once, when it stops', () => {
+    vi.useFakeTimers()
+    try {
+      render(<OrganismLive />)
+      const { setLiveSwing, setHatAmount } = mockOrganism.orchestrator
+      for (const value of ['0.2', '0.3', '0.4']) {
+        fireEvent.change(screen.getByLabelText('Swing'), { target: { value } })
+        fireEvent.change(screen.getByLabelText('Density'), { target: { value } })
+      }
+      expect(setLiveSwing).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(250)
+      expect(setLiveSwing.mock.calls).toEqual([[0.4]])
+      expect(setHatAmount.mock.calls).toEqual([[0.4]])
+      expect(mockOrganism.setHatDensity).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('names the button that replaces the beat', () => {
+    render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'New take' }))
+    expect(mockOrganism.reimagine).toHaveBeenCalledTimes(1)
   })
 })

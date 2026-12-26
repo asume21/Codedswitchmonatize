@@ -14,7 +14,6 @@ import {
   DEFAULT_LEVELS,
   MODE_CELLS,
   createSafeEngineActions,
-  densityToHatMultiplier,
   levelToMultiplier,
   type ModeKey,
   type ScaleKey,
@@ -141,7 +140,7 @@ export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void
   engine.setSwing(s.swing)
   engine.setStyle(s.style, s.bpm)
   engine.setBpm(s.bpm)
-  organism.setHatDensity(densityToHatMultiplier(s.density))
+  engine.setDensity(s.density)
   engine.setMutationRate(s.mutation)
   for (const role of Object.keys(s.levels) as PerfRole[]) {
     applyStripLevel(organism, role, s.levels[role])

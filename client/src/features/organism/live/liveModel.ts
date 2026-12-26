@@ -260,12 +260,6 @@ export function levelToMultiplier(role: PerfRole, level01: number): number {
   return Math.max(0.01, safe / unity)
 }
 
-/** Density slider to hat multiplier: the 0.6 default is the engine's own unity. */
-export function densityToHatMultiplier(density01: number): number {
-  const safe = Number.isFinite(density01) ? Math.max(0, Math.min(1, density01)) : 0.6
-  return safe / 0.6
-}
-
 export function filterCutoffKhzDisplay(cutoff01: number): string {
   const clamped = Number.isFinite(cutoff01) ? Math.max(0, Math.min(1, cutoff01)) : 1
   const hz = 250 * Math.pow(2, clamped * 6.3)
@@ -278,38 +272,39 @@ export function meterDbToPercent(db: number | null | undefined): number {
   return Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)))
 }
 
-/** Render a 16-step melody motif readout ("1 · 3 · 5 ...") from recent scheduled melody notes. */
-export function formatMotifReadout(
-  notes: readonly PerfNote[],
-  bpm: number,
-  rootPitchClass: number,
-  scaleIntervals: readonly number[],
-): string {
-  const mel = notes.filter((n) => n.role === 'melody' && n.midi !== null)
-  if (mel.length === 0) return '· · · · · · · · · · · · · · · ·'
-  const safeBpm = Math.max(60, Math.min(180, bpm || 120))
-  const stepSec = 60 / safeBpm / 4
-  const latestTime = mel[mel.length - 1].time
-  const windowStart = latestTime - stepSec * 15.5
-  const slots: Array<number | null> = Array(16).fill(null)
-  const scale = scaleIntervals.length > 0 ? scaleIntervals : SCALES.minor
+/** Past this an off-beat 16th lands on the next one. */
+export const MAX_SWING = 0.65
 
-  for (const n of mel) {
-    if (n.time < windowStart || n.midi === null) continue
-    const idx = Math.max(0, Math.min(15, Math.round((n.time - windowStart) / stepSec)))
-    const relPc = (((n.midi - rootPitchClass) % 12) + 12) % 12
-    let bestDeg = 1
-    let bestDist = 99
-    for (let i = 0; i < scale.length; i++) {
-      const dist = Math.abs(scale[i] - relPc)
-      if (dist < bestDist) {
-        bestDist = dist
-        bestDeg = i + 1
-      }
+export const LEAD_STEPS = 32
+
+export interface LeadGrid {
+  /** The 16th sounding now (0..31), or -1 when nothing plays. */
+  step: number
+  cells: Array<string | null>
+}
+
+/** The lead notes HEARD over the last two bars, each on its own 16th. `stepAt` turns audio time into song 16ths. */
+export function leadRiffGrid(
+  notes: readonly PerfNote[],
+  heard: number,
+  stepAt: (time: number) => number,
+): LeadGrid {
+  const cells: Array<string | null> = Array(LEAD_STEPS).fill(null)
+  const now = Math.floor(stepAt(heard))
+  if (!Number.isFinite(now) || now < 0) return { step: -1, cells }
+  const top: number[] = Array(LEAD_STEPS).fill(-1)
+  for (const n of notes) {
+    if (n.role !== 'melody' || n.midi === null || n.time > heard) continue
+    const step = Math.round(stepAt(n.time))
+    if (step < 0 || step <= now - LEAD_STEPS) continue
+    const i = step % LEAD_STEPS
+    // Octave layers share a 16th: name the top one, the one the ear follows.
+    if (n.midi > top[i]) {
+      top[i] = n.midi
+      cells[i] = NOTE_NAMES[((n.midi % 12) + 12) % 12]
     }
-    slots[idx] = bestDeg
   }
-  return slots.map((d) => (d === null ? '·' : String(d))).join(' ')
+  return { step: now % LEAD_STEPS, cells }
 }
 
 // ── Scenes (A–D) with strict user scoping & hostile-storage validation ──
@@ -505,6 +500,7 @@ export interface SafeEngineTargets {
     setDelayAmount?: (v: number) => void
     setMelodyEvolveLoops?: (loops: number) => number
     setLiveSwing?: (swing: number | null) => void
+    setHatAmount?: (amount: number) => void
   } | null | undefined
   mixEngine: {
     setChannelMuted?: (role: PerfRole, muted: boolean) => void
@@ -561,8 +557,12 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
       const loops = clamped <= 0.02 ? 0 : Math.max(1, Math.min(32, Math.round(1 / clamped)))
       targets.orchestrator?.setMelodyEvolveLoops?.(loops)
     },
+    /** How many hi-hats play; 0.6 is the beat as written. */
+    setDensity(density01: number) {
+      targets.orchestrator?.setHatAmount?.(density01)
+    },
     setSwing(swing01: number) {
-      targets.orchestrator?.setLiveSwing?.(Math.max(0, Math.min(0.65, swing01)))
+      targets.orchestrator?.setLiveSwing?.(Math.max(0, Math.min(MAX_SWING, swing01)))
     },
   }
 }
