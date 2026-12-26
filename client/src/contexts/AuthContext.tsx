@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, ApiError } from "@/lib/queryClient";
 import { bindClientStateToUser } from "@/lib/clientStateOwner";
@@ -77,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const subscription = data;
 
-  const status: AuthStatus = isLoading
+  const checked: AuthStatus = isLoading
     ? "loading"
     : subscription?.isAuthenticated === true
       ? "authenticated"
@@ -85,16 +85,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? "unauthenticated"
         : "loading";
 
-  // Browser-persisted studio state (project inbox, open cloud project, booth
-  // takes) belongs to one account: clear it on sign-out or when a different
-  // user signs in on this browser. Skipped while loading, and when an
-  // authenticated response carries no userId (nothing to compare against).
-  // Layout effect: it has to finish before the studio's own effects read storage.
+  // Studio state kept in this browser belongs to one account. It is handed over
+  // (lib/clientStateOwner) BEFORE anyone is told who is signed in: until then the
+  // status is "loading", so no page can read or show the last person's work.
   const signedInUserId = subscription?.userId ?? null;
+  const owner = checked === "loading" ? undefined : checked === "authenticated" ? signedInUserId : null;
+  const [boundOwner, setBoundOwner] = useState<string | null | undefined>(undefined);
+  const lastUserRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (status === "unauthenticated") bindClientStateToUser(null);
-    else if (status === "authenticated" && signedInUserId) bindClientStateToUser(signedInUserId);
-  }, [status, signedInUserId]);
+    if (owner === undefined || (owner === null && checked === "authenticated")) return;
+    bindClientStateToUser(owner);
+    // Server answers are cached for the whole page session: not across accounts.
+    if (lastUserRef.current !== null && lastUserRef.current !== owner) {
+      const mine = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== SUBSCRIPTION_QUERY_KEY[0];
+      queryClient.removeQueries({ predicate: mine, type: "inactive" });
+      void queryClient.resetQueries({ predicate: mine, type: "active" });
+    }
+    lastUserRef.current = owner;
+    setBoundOwner(owner);
+  }, [owner, checked, queryClient]);
+  const status: AuthStatus = owner !== undefined && boundOwner === owner ? checked : "loading";
 
   const value = useMemo<AuthContextValue>(
     () => ({

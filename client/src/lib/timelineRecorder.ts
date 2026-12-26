@@ -19,6 +19,8 @@ export interface RecordingResult {
   durationSeconds: number;
   /** The transport beat position where recording started */
   startBeat: number;
+  /** How late the voice sits in the recording: speaker delay plus mic delay. */
+  latencySeconds: number;
   /** Waveform peaks for visualization (0-1 normalized) */
   waveformPeaks: number[];
   /** The raw AudioBuffer for further processing */
@@ -37,6 +39,18 @@ export interface RecorderState {
 }
 
 type StateListener = (state: RecorderState) => void;
+
+/** The playhead starts this long before the first sound (TransportContext play()). */
+const PLAY_LEAD_SECONDS = 0.05;
+
+/**
+ * People play to what they HEAR, which trails the playhead, and the mic adds its
+ * own delay. Uses what the browser reports; anything silly is ignored.
+ */
+export function recordingLatency(ctx: { outputLatency?: number; baseLatency?: number }, micLatency?: number): number {
+  const sane = (v?: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 0.5 ? v : 0);
+  return PLAY_LEAD_SECONDS + (sane(ctx.outputLatency) || sane(ctx.baseLatency)) + sane(micLatency);
+}
 
 // ─── The Recorder ───────────────────────────────────────────────────
 
@@ -254,6 +268,10 @@ export class TimelineRecorder {
     const blob = audioBufferToWav(buffer);
     const url = URL.createObjectURL(blob);
 
+    // Read now: browsers only know the speaker delay once sound has been playing.
+    const mic = this.mediaStream?.getAudioTracks()[0]?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
+    const latencySeconds = this.audioContext ? recordingLatency(this.audioContext, mic?.latency) : 0;
+
     // Cleanup mic and audio nodes
     this.cleanup();
 
@@ -262,6 +280,7 @@ export class TimelineRecorder {
       url,
       durationSeconds,
       startBeat: this.recordingStartBeat,
+      latencySeconds,
       waveformPeaks,
       buffer,
     };

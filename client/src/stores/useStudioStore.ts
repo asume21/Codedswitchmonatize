@@ -8,6 +8,7 @@
  * Every feature (Organism, Beat Maker, Piano Roll, Mixer, Astutely)
  * reads from and writes to this store. No more scattered useState copies.
  */
+import { STUDIO_STORE_KEY } from '@/lib/accountStorage'
 import { create } from 'zustand'
 import { subscribeWithSelector, persist } from 'zustand/middleware'
 import * as Tone from 'tone'
@@ -152,6 +153,8 @@ export interface StudioState {
   setCloudProject: (project: { id: string; name: string } | null) => void
   getActiveSnapshot: () => OrganismSnapshot | null
   clearSnapshots: () => void
+  /** Drop everything a person made (another account is next). Tempo, key and transport stay. */
+  resetUserContent: () => void
 
   // ── Actions: Studio session content ──
   setCurrentPattern: (pattern: any) => void
@@ -182,7 +185,8 @@ const MAX_SNAPSHOTS = 20
 
 // ── Store ──────────────────────────────────────────────────────────
 
-const PERSIST_STORAGE_KEY = 'codedswitch_studio_store'
+// HTMLAudioElement can't live in Zustand's persist layer (see the helpers below).
+let _uploadedSongAudio: HTMLAudioElement | null = null
 
 export const useStudioStore = create<StudioState>()(
   persist(
@@ -354,6 +358,28 @@ export const useStudioStore = create<StudioState>()(
       set({ organismSnapshots: [], activeSnapshotId: null })
     },
 
+    resetUserContent: () => {
+      _uploadedSongAudio?.pause()
+      _uploadedSongAudio = null
+      set({
+        organismSnapshots: [],
+        activeSnapshotId: null,
+        cloudProject: null,
+        sectionMarkers: [],
+        currentPattern: {},
+        currentMelody: [],
+        currentLyrics: '',
+        currentCodeMusic: {},
+        currentLayers: [],
+        currentTracks: [],
+        currentUploadedSong: null,
+        currentPlaylist: null,
+        currentPlaylistIndex: 0,
+        pendingBeatGrid: null,
+        pendingMelodyNotes: null,
+      })
+    },
+
     // ── Studio session content actions ──
 
     setCurrentPattern: (pattern: any) => set({ currentPattern: pattern }),
@@ -382,7 +408,7 @@ export const useStudioStore = create<StudioState>()(
     },
   })),
   {
-    name: PERSIST_STORAGE_KEY,
+    name: STUDIO_STORE_KEY,
     version: 1,
     partialize: (state) => ({
       // Only persist musical state — NOT transport (isPlaying/position are ephemeral)
@@ -408,8 +434,6 @@ export const useStudioStore = create<StudioState>()(
 // ── Uploaded song audio element (non-serializable, module-level) ──
 // HTMLAudioElement can't live in Zustand's persist layer, so we store it
 // as a module-level singleton with get/set helpers.
-let _uploadedSongAudio: HTMLAudioElement | null = null
-
 export function getUploadedSongAudio(): HTMLAudioElement | null {
   return _uploadedSongAudio
 }

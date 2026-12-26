@@ -1,16 +1,19 @@
 /**
  * Ties browser-persisted studio state to the account that created it.
  *
- * The project inbox (queued takes/notes) and the open cloud project live in
- * localStorage, which is per-browser, not per-user. On a shared computer, user
- * B signing in after user A would otherwise import A's queued takes (uploaded
- * vocal URLs included) into B's project and keep A's project "open" (security
- * review of the inbox commit, 2026-10-07). AuthProvider calls this whenever
- * auth settles: a different user, or signing out, clears that state.
+ * Browser storage is per-browser, not per-user. On a shared computer, user B
+ * signing in after user A would otherwise import A's queued takes (uploaded
+ * vocal URLs included), read A's lyrics and chat, and keep A's project "open".
+ * AuthProvider calls this whenever auth settles, and shows no account page
+ * until it has run.
  *
- * Studio backups (autosave, checkpoints, undo, lyrics) are stored per account, so an
- * expired login keeps them: they may be the only copy of unsaved work. They go
- * when the person presses Sign out, or when a different account signs in.
+ *   Sign out, or a different account signs in → A's state is erased.
+ *   A's login merely expired                  → it is kept, out of sight, for A:
+ *                                               it may be the only copy.
+ *   A guest signs in                          → what they made comes along.
+ *
+ * What counts as A's: accountStorage.ts (plain keys, parked while A is away)
+ * and studioBackupStorage.ts (backups, always stored under A's name).
  */
 import { useProjectInbox } from '@/lib/projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -20,11 +23,25 @@ import {
   removeLegacyStudioBackupState,
   removeOtherStudioBackupState,
 } from '@/lib/studioBackupStorage';
+import {
+  PROJECT_INBOX_KEY,
+  STUDIO_STORE_KEY,
+  eraseAccountStorage,
+  eraseParkedStorage,
+  parkAccountStorage,
+  restoreAccountStorage,
+} from '@/lib/accountStorage';
 
 const OWNER_KEY = 'codedswitch-client-state-owner';
+/** Set once the plain keys are known to belong to the recorded owner. */
+const SORTED_KEY = 'codedswitch-client-state-sorted';
 export const GUEST_CLIENT_STATE_OWNER = '__codedswitch_guest__';
 
-function readPreviousOwner(): string | null {
+function attempt(run: () => void): void {
+  try { run(); } catch { /* storage unavailable or full */ }
+}
+
+export function readClientStateOwner(): string | null {
   try {
     return localStorage.getItem(OWNER_KEY);
   } catch {
@@ -32,64 +49,94 @@ function readPreviousOwner(): string | null {
   }
 }
 
-function clearOwnedClientState(): void {
+/** The stores hold their own copy and write it back on the next change. */
+function clearMemory(): void {
   useProjectInbox.setState({ items: [] });
-  useStudioStore.getState().setCloudProject(null);
+  useStudioStore.getState().resetUserContent();
   clearBoothTakes();
-  try {
-    localStorage.removeItem('organism:savedSessions:meta');
-    localStorage.removeItem('lyricLabCurrentLyrics'); // the per-account session has them too
-  } catch { /* storage unavailable */ }
 }
 
-/** Unscoped backups from before 2026-12-26 belong to the last known account. */
-function reconcileLegacyBackupState(userId: string | null, previous: string | null): void {
-  try {
-    // The old version forgot the owner when a login expired, but left authUserId.
-    const lastKnown = previous ?? (userId === null ? localStorage.getItem('authUserId') : null);
-    if (lastKnown && lastKnown !== GUEST_CLIENT_STATE_OWNER && (userId === null || userId === lastKnown)) {
-      migrateLegacyStudioBackupStateForUser(lastKnown);
-    } else {
-      removeLegacyStudioBackupState();
-    }
-  } catch { /* storage unavailable */ }
+function eraseEverything(): void {
+  clearMemory();
+  eraseAccountStorage();
+  eraseParkedStorage(null);
+  attempt(() => removeOtherStudioBackupState(null));
+  attempt(() => removeLegacyStudioBackupState());
 }
 
-function writeOwner(owner: string): void {
-  try {
-    localStorage.setItem(OWNER_KEY, owner);
-  } catch { /* storage unavailable */ }
+/** Bring back what was parked, behind anything made while signed out. */
+function restore(userId: string): void {
+  const queued = useProjectInbox.getState().items;
+  const { organismSnapshots, activeSnapshotId, bpm, key, keyMode, timeSignature } = useStudioStore.getState();
+  const restored = restoreAccountStorage(userId);
+  if (restored.includes(PROJECT_INBOX_KEY)) {
+    void useProjectInbox.persist.rehydrate();
+    useProjectInbox.setState((s) => ({ items: [...s.items, ...queued.filter((q) => !s.items.some((i) => i.inboxId === q.inboxId))] }));
+  }
+  if (restored.includes(STUDIO_STORE_KEY)) {
+    void useStudioStore.persist.rehydrate();
+    useStudioStore.setState((s) => ({
+      bpm, key, keyMode, timeSignature, // what is playing now keeps its tempo and key
+      organismSnapshots: [...organismSnapshots, ...s.organismSnapshots.filter((o) => !organismSnapshots.some((q) => q.id === o.id))].slice(0, 20),
+      activeSnapshotId: activeSnapshotId ?? s.activeSnapshotId,
+    }));
+  }
 }
 
 let signedOutOnPurpose = false;
 
 /** Call when the person presses Sign out (not when a login expires). */
-export function clearBackupsOnSignOut(): void {
+export function clearStateOnSignOut(): void {
   signedOutOnPurpose = true;
-  try {
-    removeOtherStudioBackupState(null);
-    removeLegacyStudioBackupState();
-  } catch { /* storage unavailable */ }
+  eraseEverything();
 }
 
 export function bindClientStateToUser(userId: string | null): void {
-  const previous = readPreviousOwner();
-  const nextOwner = userId ?? GUEST_CLIENT_STATE_OWNER;
-  const effectivePrevious = previous ?? (userId === null ? GUEST_CLIENT_STATE_OWNER : null);
-  const ownerChanged = effectivePrevious !== nextOwner;
-  const guestUpgrade = effectivePrevious === GUEST_CLIENT_STATE_OWNER && userId !== null;
+  let previous = readClientStateOwner();
+  let sorted = false;
+  attempt(() => {
+    sorted = localStorage.getItem(SORTED_KEY) !== null;
+    // Before this existed an expired login forgot the owner but left authUserId.
+    if (!sorted && userId === null && (previous === null || previous === GUEST_CLIENT_STATE_OWNER)) {
+      previous = localStorage.getItem('authUserId') ?? previous;
+    }
+  });
+  const previousUser = previous === GUEST_CLIENT_STATE_OWNER ? null : previous;
 
-  if (ownerChanged && !guestUpgrade) {
-    clearOwnedClientState();
-  }
-
-  reconcileLegacyBackupState(userId, previous);
-  if (userId !== null) {
+  if (userId === null) {
+    if (signedOutOnPurpose) eraseEverything(); // again: something may have saved since the press
+    else if (previousUser !== null) {
+      parkAccountStorage(previousUser);
+      attempt(() => migrateLegacyStudioBackupStateForUser(previousUser));
+      clearMemory();
+    } else if (!sorted) {
+      eraseAccountStorage([PROJECT_INBOX_KEY, STUDIO_STORE_KEY]); // left by nobody knows who
+      useStudioStore.getState().resetUserContent();
+      attempt(() => removeLegacyStudioBackupState());
+    }
+  } else {
     signedOutOnPurpose = false;
-    try { removeOtherStudioBackupState(userId); } catch { /* storage unavailable */ }
-  } else if (signedOutOnPurpose) {
-    // Again: MIX may have autosaved between the press and this.
-    clearBackupsOnSignOut();
+    eraseParkedStorage(userId);
+    attempt(() => removeOtherStudioBackupState(userId));
+    if (previousUser === userId) {
+      attempt(() => migrateLegacyStudioBackupStateForUser(userId));
+    } else {
+      attempt(() => removeLegacyStudioBackupState());
+      if (previous === GUEST_CLIENT_STATE_OWNER) {
+        if (!sorted) {
+          eraseAccountStorage([PROJECT_INBOX_KEY, STUDIO_STORE_KEY]);
+          useStudioStore.getState().resetUserContent();
+        }
+      } else {
+        clearMemory();
+        eraseAccountStorage();
+      }
+      restore(userId);
+    }
   }
-  writeOwner(nextOwner);
+
+  attempt(() => {
+    localStorage.setItem(OWNER_KEY, userId ?? GUEST_CLIENT_STATE_OWNER);
+    localStorage.setItem(SORTED_KEY, '1');
+  });
 }

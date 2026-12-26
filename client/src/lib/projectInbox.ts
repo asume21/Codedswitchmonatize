@@ -16,6 +16,7 @@
  */
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { PROJECT_INBOX_KEY } from '@/lib/accountStorage';
 import { TAKE_ID } from '@/lib/organismImport';
 import type { OrganismSnapshot } from '@/stores/useStudioStore';
 
@@ -102,7 +103,7 @@ export const useProjectInbox = create<ProjectInboxState>()(
         set((state) => ({ items: state.items.filter((i) => !inboxIds.includes(i.inboxId)) })),
     }),
     {
-      name: 'codedswitch-project-inbox',
+      name: PROJECT_INBOX_KEY,
       version: 2,
       migrate: migrateInbox,
       storage: createJSONStorage(() => localStorage),

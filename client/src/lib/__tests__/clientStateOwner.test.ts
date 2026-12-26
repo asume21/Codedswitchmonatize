@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { bindClientStateToUser, clearBackupsOnSignOut, GUEST_CLIENT_STATE_OWNER } from '../clientStateOwner';
+import { bindClientStateToUser, clearStateOnSignOut, GUEST_CLIENT_STATE_OWNER } from '../clientStateOwner';
 import { useProjectInbox, sendToProject } from '../projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { studioBackupKeys } from '../studioBackupStorage';
@@ -49,7 +49,7 @@ describe('bindClientStateToUser', () => {
     localStorage.setItem(aKeys.autosave, 'a-autosave');
     localStorage.setItem('organism:savedSessions:meta', '[{"sessionId":"a"}]');
 
-    clearBackupsOnSignOut();
+    clearStateOnSignOut();
     localStorage.setItem(aKeys.undoTimeline, 'late write from MIX');
     bindClientStateToUser(null);
 

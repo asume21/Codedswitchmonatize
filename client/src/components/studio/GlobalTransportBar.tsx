@@ -404,6 +404,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </Button>
           <Slider
+            aria-label="Master volume"
             value={[isMuted ? 0 : masterVolume]}
             onValueChange={handleMasterVolumeChange}
             max={100}
@@ -444,6 +445,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             <div className="flex flex-col items-center gap-1 w-16 border-l border-gray-700 pl-4">
               <div className="h-16 flex items-center">
                 <Slider
+                  aria-label="Master volume"
                   value={[masterVolume]}
                   onValueChange={handleMasterVolumeChange}
                   max={100}

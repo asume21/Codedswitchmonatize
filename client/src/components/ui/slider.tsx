@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 const Slider = React.forwardRef<
   React.ElementRef<typeof SliderPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root>
->(({ className, orientation = "horizontal", value, defaultValue, ...props }, ref) => {
+>(({ className, orientation = "horizontal", value, defaultValue, "aria-label": label, ...props }, ref) => {
   const isVertical = orientation === "vertical";
   // Normalize value/defaultValue to arrays for Radix Slider
   const normalizedValue = Array.isArray(value) ? value : value != null ? [value] : undefined;
@@ -35,6 +35,7 @@ const Slider = React.forwardRef<
         )} />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
+        aria-label={label} // the thumb is what a screen reader lands on
         className={cn(
           "block h-5 w-5 rounded-full border-2 border-cyan-400 bg-white shadow-[0_0_18px_rgba(6,182,212,0.6)] ring-offset-black transition-colors",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2",

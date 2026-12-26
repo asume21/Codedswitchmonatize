@@ -197,15 +197,15 @@ export class ProfessionalAudioEngine {
 
     // Master compressor (gentle program compression)
     this.masterCompressor = this.audioContext.createDynamicsCompressor();
-    this.masterCompressor.threshold.value = -18;
+    this.masterCompressor.threshold.value = this.masterDynamics.threshold;
     this.masterCompressor.knee.value = 12;
-    this.masterCompressor.ratio.value = 3;
+    this.masterCompressor.ratio.value = this.masterDynamics.ratio;
     this.masterCompressor.attack.value = 0.008;
     this.masterCompressor.release.value = 0.2;
 
     // Master limiter (brick wall limiting)
     this.masterLimiter = this.audioContext.createDynamicsCompressor();
-    this.masterLimiter.threshold.value = -1;
+    this.masterLimiter.threshold.value = this.masterDynamics.ceiling;
     this.masterLimiter.knee.value = 0;
     this.masterLimiter.ratio.value = 20;
     this.masterLimiter.attack.value = 0.001;
@@ -732,6 +732,27 @@ export class ProfessionalAudioEngine {
     if (!send) return;
     
     glide(send.gain, Math.max(0, Math.min(1, level)));
+  }
+
+  // Kept here too, so the mixer shows the truth before the engine starts and after it restarts.
+  private masterDynamics = { threshold: -18, ratio: 3, ceiling: -1 };
+
+  getMasterDynamics() {
+    return { ...this.masterDynamics };
+  }
+
+  /** Master compressor threshold (dB) and ratio, and the limiter's ceiling (dB). */
+  setMasterDynamics(change: Partial<{ threshold: number; ratio: number; ceiling: number }>): void {
+    const next = { ...this.masterDynamics, ...change };
+    this.masterDynamics = {
+      threshold: Math.max(-60, Math.min(0, next.threshold)),
+      ratio: Math.max(1, Math.min(20, next.ratio)),
+      ceiling: Math.max(-12, Math.min(0, next.ceiling)),
+    };
+    const now = this.audioContext?.currentTime ?? 0;
+    this.masterCompressor?.threshold.setTargetAtTime(this.masterDynamics.threshold, now, 0.02);
+    this.masterCompressor?.ratio.setTargetAtTime(this.masterDynamics.ratio, now, 0.02);
+    this.masterLimiter?.threshold.setTargetAtTime(this.masterDynamics.ceiling, now, 0.02);
   }
 
   setMasterLevel(level: number): void {

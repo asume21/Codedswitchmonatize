@@ -63,6 +63,11 @@ export default function ProfessionalMixer() {
   const mixPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [aiMixLayers, setAiMixLayers] = useState<any[]>([]);
   
+  const [dynamics, setDynamics] = useState(() => professionalAudio.getMasterDynamics());
+  const changeDynamics = (change: Partial<typeof dynamics>) => {
+    professionalAudio.setMasterDynamics(change);
+    setDynamics(professionalAudio.getMasterDynamics());
+  };
   const [mixerState, setMixerState] = useState<MixerState>({
     channels: [],
     sends: [],
@@ -693,6 +698,7 @@ export default function ProfessionalMixer() {
           <div className="flex flex-col items-center gap-1">
             <div className="text-[7px] font-black text-cyan-500/50 uppercase tracking-[0.3em]">PAN</div>
             <Slider
+              aria-label={`${channel.name} pan`}
               value={[(channel.pan + 1) * 50]}
               onValueChange={(v) => handleChannelPan(channel.id, v)}
               min={0}
@@ -725,6 +731,7 @@ export default function ProfessionalMixer() {
         <div className="w-full h-48 flex flex-col items-center justify-between pt-2 relative">
           <div className="absolute left-1/2 -translate-x-1/2 top-4 bottom-4 w-px bg-cyan-500/10 pointer-events-none" />
           <Slider
+            aria-label={`${channel.name} volume`}
             orientation="vertical"
             value={[channel.volume * 100]}
             onValueChange={(v) => handleChannelVolume(channel.id, v)}
@@ -789,6 +796,7 @@ export default function ProfessionalMixer() {
             <span className="text-purple-400">{Math.round(send.return * 100)}%</span>
           </div>
           <Slider
+            aria-label={`${send.name} return`}
             value={[send.return * 100]}
             onValueChange={(v) => professionalAudio.setSendReturnReturnLevel(send.id, v[0] / 100)}
             min={0}
@@ -802,6 +810,7 @@ export default function ProfessionalMixer() {
             <span className="text-purple-400">{Math.round(send.wetLevel * 100)}%</span>
           </div>
           <Slider
+            aria-label={`${send.name} wetness`}
             value={[send.wetLevel * 100]}
             onValueChange={(v) => professionalAudio.setSendReturnWetLevel(send.id, v[0] / 100)}
             min={0}
@@ -842,6 +851,7 @@ export default function ProfessionalMixer() {
                   <span className="text-white/60">{Math.round((channel.sends?.[sendId]?.gain.value || 0) * 100)}%</span>
                 </div>
                 <Slider
+                  aria-label={`${channel.name} send to ${mixerState.sends.find(s => s.id === sendId)?.name || sendId}`}
                   value={[(channel.sends?.[sendId]?.gain.value || 0) * 100]}
                   onValueChange={(v) => professionalAudio.setSendLevel(channel.id, sendId, v[0] / 100)}
                   min={0}
@@ -1060,6 +1070,7 @@ export default function ProfessionalMixer() {
                         <span className="text-2xl font-black text-amber-400 tabular-nums">{(mixerState.masterLevel * 100).toFixed(1)}%</span>
                       </div>
                       <Slider
+                        aria-label="Master gain"
                         value={[mixerState.masterLevel * 100]}
                         onValueChange={(v) => {
                           const level = v[0] / 100;
@@ -1126,16 +1137,16 @@ export default function ProfessionalMixer() {
                         <div className="space-y-3">
                           <div className="flex justify-between text-[9px] font-bold text-white/30 uppercase">
                             <span>Threshold</span>
-                            <span className="text-cyan-400">-12.4 dB</span>
+                            <span className="text-cyan-400">{dynamics.threshold.toFixed(1)} dB</span>
                           </div>
-                          <Slider value={[82]} min={0} max={100} className="h-1" />
+                          <Slider aria-label="Compressor threshold" value={[dynamics.threshold]} onValueChange={([threshold]) => changeDynamics({ threshold })} min={-60} max={0} step={0.5} className="h-1" />
                         </div>
                         <div className="space-y-3">
                           <div className="flex justify-between text-[9px] font-bold text-white/30 uppercase">
                             <span>Ratio</span>
-                            <span className="text-cyan-400">4.0:1</span>
+                            <span className="text-cyan-400">{dynamics.ratio.toFixed(1)}:1</span>
                           </div>
-                          <Slider value={[30]} min={0} max={100} className="h-1" />
+                          <Slider aria-label="Compressor ratio" value={[dynamics.ratio]} onValueChange={([ratio]) => changeDynamics({ ratio })} min={1} max={20} step={0.5} className="h-1" />
                         </div>
                       </div>
                     </div>
@@ -1148,9 +1159,9 @@ export default function ProfessionalMixer() {
                       <div className="space-y-3">
                         <div className="flex justify-between text-[9px] font-bold text-white/30 uppercase">
                           <span>Ceiling</span>
-                          <span className="text-red-400">-0.1 dBFS</span>
+                          <span className="text-red-400">{dynamics.ceiling.toFixed(1)} dBFS</span>
                         </div>
-                        <Slider value={[99]} min={0} max={100} className="h-1" />
+                        <Slider aria-label="Limiter ceiling" value={[dynamics.ceiling]} onValueChange={([ceiling]) => changeDynamics({ ceiling })} min={-12} max={0} step={0.1} className="h-1" />
                       </div>
                     </div>
                   </CardContent>

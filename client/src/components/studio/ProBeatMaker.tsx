@@ -1611,7 +1611,7 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
         
         <div className="flex items-center gap-2 bg-black/20 p-1.5 rounded-xl border border-white/5">
           <Button variant="ghost" onClick={() => setMetronomeOn(!metronomeOn)} className={`h-9 px-4 rounded-lg font-black uppercase text-[10px] tracking-widest transition-all ${metronomeOn ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'text-white/40'}`}><Timer className="w-4 h-4 mr-2" />Click</Button>
-          {metronomeOn && <Slider value={[metronomeVol]} onValueChange={v => setMetronomeVol(v[0])} max={100} className="w-20 px-2" />}
+          {metronomeOn && <Slider aria-label="Metronome volume" value={[metronomeVol]} onValueChange={v => setMetronomeVol(v[0])} max={100} className="w-20 px-2" />}
         </div>
         
         <Button variant="outline" onClick={handleTapTempo} className="h-12 px-5 bg-white/5 border-white/10 text-white/60 hover:bg-blue-500/20 hover:text-blue-400 rounded-xl font-black uppercase text-[10px] tracking-widest relative">
@@ -1676,7 +1676,7 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
         
         <div className="flex items-center gap-3 bg-black/20 p-1.5 rounded-xl border border-white/5 ml-auto">
           <span className="text-[9px] font-black text-white/30 uppercase tracking-widest ml-2">Humanize</span>
-          <Slider value={[humanize]} onValueChange={v => setHumanize(v[0])} max={100} className="w-20 px-2" />
+          <Slider aria-label="Humanize" value={[humanize]} onValueChange={v => setHumanize(v[0])} max={100} className="w-20 px-2" />
           <Button variant="ghost" size="sm" onClick={applyHumanize} disabled={humanize === 0} className="h-7 bg-white/5 border border-white/10 text-white/40 hover:text-white rounded-lg text-[9px] font-black uppercase px-3">Inject</Button>
         </div>
       </div>
@@ -1708,9 +1708,9 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
           />
         </div>
         <div className="h-12 w-px bg-white/10" />
-        <div className="flex flex-col gap-2 flex-1 min-w-[200px]"><div className="flex justify-between items-center"><span className="text-[10px] font-black text-cyan-300/60 uppercase tracking-widest">Temporal Swing</span><span className="text-xs font-black text-cyan-400">{swing}%</span></div><Slider value={[swing]} onValueChange={v => setSwing(v[0])} max={100} className="w-full" /></div>
+        <div className="flex flex-col gap-2 flex-1 min-w-[200px]"><div className="flex justify-between items-center"><span className="text-[10px] font-black text-cyan-300/60 uppercase tracking-widest">Temporal Swing</span><span className="text-xs font-black text-cyan-400">{swing}%</span></div><Slider aria-label="Swing" value={[swing]} onValueChange={v => setSwing(v[0])} max={100} className="w-full" /></div>
         <div className="h-12 w-px bg-white/10" />
-        <div className="flex flex-col gap-2 flex-1 min-w-[200px]"><div className="flex justify-between items-center"><span className="text-[10px] font-black text-pink-300/60 uppercase tracking-widest">Backbeat Groove</span><span className="text-xs font-black text-pink-400">{groove}%</span></div><Slider value={[groove]} onValueChange={v => setGroove(v[0])} max={100} className="w-full" /></div>
+        <div className="flex flex-col gap-2 flex-1 min-w-[200px]"><div className="flex justify-between items-center"><span className="text-[10px] font-black text-pink-300/60 uppercase tracking-widest">Backbeat Groove</span><span className="text-xs font-black text-pink-400">{groove}%</span></div><Slider aria-label="Groove" value={[groove]} onValueChange={v => setGroove(v[0])} max={100} className="w-full" /></div>
         <div className="h-12 w-px bg-white/10" />
         <div className="flex flex-col gap-2"><span className="text-[10px] font-black text-emerald-300/60 uppercase tracking-widest">Global Tempo</span><div className="flex items-center gap-2 bg-black/40 rounded-xl border border-white/10 p-1.5"><input type="number" value={bpm} onChange={e => setBpm(Number(e.target.value))} className="w-14 bg-transparent border-none text-center font-black text-emerald-400 text-sm focus:ring-0 focus:outline-none" min={40} max={240} /><span className="text-[8px] font-black text-white/20 uppercase tracking-tighter mr-1">BPM</span></div></div>
         <div className="h-12 w-px bg-white/10" />
@@ -1813,11 +1813,11 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
             <Button variant="ghost" onClick={() => setSelectedStep(null)} className="h-8 w-8 p-0 text-white/20 hover:text-white bg-white/5 rounded-lg border border-white/10"><X className="w-4 h-4" /></Button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
-            <div className="space-y-3"><span className="text-[10px] font-black text-blue-300/60 uppercase tracking-widest">Velocity</span><Slider value={[tracks[selectedStep.t].pattern[selectedStep.s].velocity]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].velocity = v[0]; return c; })} max={127} className="py-2" /></div>
-            <div className="space-y-3"><span className="text-[10px] font-black text-purple-300/60 uppercase tracking-widest">Probability</span><Slider value={[tracks[selectedStep.t].pattern[selectedStep.s].probability]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].probability = v[0]; return c; })} max={100} className="py-2" /></div>
+            <div className="space-y-3"><span className="text-[10px] font-black text-blue-300/60 uppercase tracking-widest">Velocity</span><Slider aria-label="Step velocity" value={[tracks[selectedStep.t].pattern[selectedStep.s].velocity]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].velocity = v[0]; return c; })} max={127} className="py-2" /></div>
+            <div className="space-y-3"><span className="text-[10px] font-black text-purple-300/60 uppercase tracking-widest">Probability</span><Slider aria-label="Step probability" value={[tracks[selectedStep.t].pattern[selectedStep.s].probability]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].probability = v[0]; return c; })} max={100} className="py-2" /></div>
             <div className="space-y-3"><span className="text-[10px] font-black text-orange-300/60 uppercase tracking-widest mb-1">Flam Unit</span><Button className={`w-full h-10 rounded-xl font-black uppercase text-[10px] tracking-widest border-2 ${tracks[selectedStep.t].pattern[selectedStep.s].flam ? 'bg-orange-500/20 border-orange-500/50 text-orange-400' : 'bg-white/5 border-white/10 text-white/20'}`} onClick={() => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].flam = !c[selectedStep.t].pattern[selectedStep.s].flam; return c; })}>{tracks[selectedStep.t].pattern[selectedStep.s].flam ? 'ACTIVE' : 'BYPASS'}</Button></div>
             <div className="space-y-3"><span className="text-[10px] font-black text-cyan-300/60 uppercase tracking-widest">Burst Roll</span><Select value={String(tracks[selectedStep.t].pattern[selectedStep.s].roll)} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].roll = Number(v); return c; })}><SelectTrigger className="h-10 bg-white/5 border-white/10 rounded-xl font-black text-[10px] px-4"><SelectValue /></SelectTrigger><SelectContent className="bg-gray-900/95 border-white/10 backdrop-blur-2xl rounded-xl"><SelectItem value="0">LINEAR</SelectItem><SelectItem value="2">2X</SelectItem><SelectItem value="3">3X</SelectItem><SelectItem value="4">4X</SelectItem></SelectContent></Select></div>
-            <div className="space-y-3"><span className="text-[10px] font-black text-emerald-300/60 uppercase tracking-widest">Shift Pitch</span><Slider value={[tracks[selectedStep.t].pattern[selectedStep.s].pitch + 12]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].pitch = v[0] - 12; return c; })} max={24} className="py-2" /></div>
+            <div className="space-y-3"><span className="text-[10px] font-black text-emerald-300/60 uppercase tracking-widest">Shift Pitch</span><Slider aria-label="Step pitch" value={[tracks[selectedStep.t].pattern[selectedStep.s].pitch + 12]} onValueChange={v => setTracks(prev => { const c = JSON.parse(JSON.stringify(prev)); c[selectedStep.t].pattern[selectedStep.s].pitch = v[0] - 12; return c; })} max={24} className="py-2" /></div>
           </div>
         </div>
       )}
@@ -1830,13 +1830,13 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
               <div className={`w-3 h-10 rounded-full ${track.color} shadow-[0_0_15px_currentColor] opacity-60 group-hover/row:opacity-100 transition-opacity`} />
               <div className="flex flex-col flex-1 min-w-0">
                 <span className="text-[10px] font-black text-white uppercase tracking-tight truncate">{track.name}</span>
-                <div className="flex items-center gap-2 mt-1"><span className="text-[8px] font-black text-white/20 uppercase tracking-tighter">Pan</span><Slider value={[track.pan + 50]} onValueChange={v => setTracks(p => { const c = [...p]; c[ti] = {...c[ti], pan: v[0] - 50}; return c; })} max={100} className="w-16 h-1" /></div>
+                <div className="flex items-center gap-2 mt-1"><span className="text-[8px] font-black text-white/20 uppercase tracking-tighter">Pan</span><Slider aria-label={`${track.name} pan`} value={[track.pan + 50]} onValueChange={v => setTracks(p => { const c = [...p]; c[ti] = {...c[ti], pan: v[0] - 50}; return c; })} max={100} className="w-16 h-1" /></div>
               </div>
               <div className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => { const c = [...tracks]; c[ti] = {...c[ti], muted: !c[ti].muted}; setTracks(c); }} className={`h-8 w-8 p-0 rounded-lg font-black text-[9px] transition-all border ${track.muted ? 'bg-red-500/20 border-red-500/50 text-red-400' : 'bg-white/5 border-white/5 text-white/20'}`}>M</Button>
                 <Button size="sm" variant="ghost" onClick={() => { const c = [...tracks]; c[ti] = {...c[ti], solo: !c[ti].solo}; setTracks(c); }} className={`h-8 w-8 p-0 rounded-lg font-black text-[9px] transition-all border ${track.solo ? 'bg-amber-500/20 border-amber-500/50 text-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.2)]' : 'bg-white/5 border-white/5 text-white/20'}`}>S</Button>
               </div>
-              <div className="flex flex-col gap-1"><span className="text-[8px] font-black text-white/20 uppercase text-center">Gain</span><Slider value={[track.volume]} onValueChange={v => setTracks(p => { const c = [...p]; c[ti] = {...c[ti], volume: v[0]}; return c; })} max={100} className="w-12 h-1" /></div>
+              <div className="flex flex-col gap-1"><span className="text-[8px] font-black text-white/20 uppercase text-center">Gain</span><Slider aria-label={`${track.name} volume`} value={[track.volume]} onValueChange={v => setTracks(p => { const c = [...p]; c[ti] = {...c[ti], volume: v[0]}; return c; })} max={100} className="w-12 h-1" /></div>
             </div>
             <div className="flex gap-1 p-1 bg-black/20 rounded-xl border border-white/5">
               {track.pattern.map((step, si) => {

@@ -665,7 +665,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
             className="p-1 rounded hover:bg-white/10 text-gray-600 hover:text-white transition-colors" title="Zoom out">
             <ZoomOut className="w-3 h-3" />
           </button>
-          <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
+          <input type="range" aria-label="Zoom" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
             onChange={e => setZoom(Number(e.target.value))}
             className="w-20 h-1 accent-cyan-400 cursor-pointer" />
           <button onClick={() => setZoom(z => Math.min(MAX_ZOOM, +(z + 0.25).toFixed(2)))}
@@ -716,7 +716,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
       </div>
 
       {/* Hidden color input — triggered programmatically */}
-      <input ref={colorInputRef} type="color" className="sr-only" onChange={onColorChange} />
+      <input ref={colorInputRef} type="color" aria-label="Track colour" className="sr-only" onChange={onColorChange} />
 
       {/* ── Main scrollable viewport ──────────────────────────────────────────── */}
       <div ref={outerRef} className="flex-1 overflow-auto relative">
@@ -897,7 +897,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* Volume */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Vol</label>
-                          <input type="range" min={0} max={1} step={0.01} value={vol}
+                          <input type="range" aria-label={`${track.name} volume`} min={0} max={1} step={0.01} value={vol}
                             onChange={e => updateTrack(track.id, { volume: Number(e.target.value) } as any)}
                             className="w-full h-1 accent-cyan-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">{Math.round(vol * 100)}%</span>
@@ -905,7 +905,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* Pan */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Pan</label>
-                          <input type="range" min={-1} max={1} step={0.01} value={pan}
+                          <input type="range" aria-label={`${track.name} pan`} min={-1} max={1} step={0.01} value={pan}
                             onChange={e => updateTrack(track.id, { pan: Number(e.target.value) } as any)}
                             className="w-full h-1 accent-violet-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">
@@ -915,7 +915,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* Send A */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Hall</label>
-                          <input type="range" min={-60} max={0} step={1} value={sendA}
+                          <input type="range" aria-label={`${track.name} hall`} min={-60} max={0} step={1} value={sendA}
                             onChange={e => updateTrack(track.id, { sendA: Number(e.target.value) } as any)}
                             className="w-full h-1 accent-blue-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">{sendA <= -60 ? '—' : `${sendA}dB`}</span>
@@ -923,7 +923,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* Send B */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Delay</label>
-                          <input type="range" min={-60} max={0} step={1} value={sendB}
+                          <input type="range" aria-label={`${track.name} delay`} min={-60} max={0} step={1} value={sendB}
                             onChange={e => updateTrack(track.id, { sendB: Number(e.target.value) } as any)}
                             className="w-full h-1 accent-purple-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">{sendB <= -60 ? '—' : `${sendB}dB`}</span>
@@ -931,7 +931,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* Low EQ */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Lo EQ</label>
-                          <input type="range" min={-12} max={12} step={0.5} value={lowEq}
+                          <input type="range" aria-label={`${track.name} low EQ`} min={-12} max={12} step={0.5} value={lowEq}
                             onChange={e => {
                               const v = Number(e.target.value);
                               updateTrack(track.id, { lowEq: v } as any);
@@ -943,7 +943,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         {/* High EQ */}
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] text-gray-600 uppercase tracking-widest">Hi EQ</label>
-                          <input type="range" min={-12} max={12} step={0.5} value={highEq}
+                          <input type="range" aria-label={`${track.name} high EQ`} min={-12} max={12} step={0.5} value={highEq}
                             onChange={e => {
                               const v = Number(e.target.value);
                               updateTrack(track.id, { highEq: v } as any);

@@ -3202,6 +3202,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
                 <div className="flex items-center gap-2 min-w-[220px]">
                   <span className="text-[10px] font-black uppercase tracking-widest text-cyan-500/60">Release</span>
                   <Slider
+                    aria-label="Release"
                     value={[liveReleaseMs]}
                     min={20}
                     max={1200}

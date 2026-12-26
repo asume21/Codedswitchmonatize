@@ -4100,6 +4100,7 @@ export default function MasterMultiTrackPlayer() {
             <Volume2 className="w-4 h-4 text-gray-400" />
             <span className="text-sm text-gray-400">Master</span>
             <Slider
+              aria-label="Master volume"
               value={[masterVolume]}
               onValueChange={(val) => setMasterVolume(val[0])}
               max={100}
@@ -4269,6 +4270,7 @@ export default function MasterMultiTrackPlayer() {
           <div className="flex items-center gap-2">
             <span className="text-sm text-gray-400">Track Height:</span>
             <Slider
+              aria-label="Track height"
               value={[viewSettings.trackHeight]}
               onValueChange={([v]) => setViewSettings(vs => ({ ...vs, trackHeight: v }))}
               min={60}
@@ -4527,6 +4529,7 @@ export default function MasterMultiTrackPlayer() {
                               onChange={(e) => updateTrackColor(track.id, e.target.value)}
                               className="w-6 h-6 rounded cursor-pointer border-0"
                               title="Change track color"
+                              aria-label={`${track.name} colour`}
                             />
                             </>
                             )}
@@ -4780,6 +4783,7 @@ export default function MasterMultiTrackPlayer() {
                             <div className="flex items-center gap-2 flex-1">
                               <Volume2 className="w-3 h-3 text-gray-400" />
                               <Slider
+                                aria-label={`${track.name} volume`}
                                 value={[track.volume]}
                                 onValueChange={(val) => updateTrackVolume(track.id, val[0])}
                                 max={100}
@@ -4794,6 +4798,7 @@ export default function MasterMultiTrackPlayer() {
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-gray-400">Pan</span>
                               <Slider
+                                aria-label={`${track.name} pan`}
                                 value={[track.pan * 100]}
                                 onValueChange={(val) => updateTrackPan(track.id, val[0] / 100)}
                                 max={100}
@@ -4813,6 +4818,7 @@ export default function MasterMultiTrackPlayer() {
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] text-gray-400">A</span>
                                   <Slider
+                                    aria-label={`${track.name} send A`}
                                     value={[track.sendA ?? -60]}
                                     onValueChange={(val) => updateTrackSends(track.id, val[0], track.sendB)}
                                     max={12}
@@ -4825,6 +4831,7 @@ export default function MasterMultiTrackPlayer() {
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] text-gray-400">B</span>
                                   <Slider
+                                    aria-label={`${track.name} send B`}
                                     value={[track.sendB ?? -60]}
                                     onValueChange={(val) => updateTrackSends(track.id, track.sendA, val[0])}
                                     max={12}
@@ -4844,6 +4851,7 @@ export default function MasterMultiTrackPlayer() {
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] text-gray-400">In</span>
                                   <Slider
+                                    aria-label={`${track.name} fade in`}
                                     value={[Math.round((track.fadeInSeconds ?? 0) * 100)]}
                                     onValueChange={(val) =>
                                       updateTrackFade(track.id, val[0] / 100, track.fadeOutSeconds ?? 0.1)
@@ -4858,6 +4866,7 @@ export default function MasterMultiTrackPlayer() {
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] text-gray-400">Out</span>
                                   <Slider
+                                    aria-label={`${track.name} fade out`}
                                     value={[Math.round((track.fadeOutSeconds ?? 0) * 100)]}
                                     onValueChange={(val) =>
                                       updateTrackFade(track.id, track.fadeInSeconds ?? 0.05, val[0] / 100)

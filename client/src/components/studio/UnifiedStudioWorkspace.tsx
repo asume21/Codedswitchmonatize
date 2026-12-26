@@ -39,7 +39,7 @@ import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum
 import { getAudioContext } from '@/lib/audioContext';
 import { AudioPremixCache } from '@/lib/audioPremix';
 import { duplicateTrackData } from '@/lib/trackClone';
-import { saveProjectToCloud } from '@/lib/projectManager';
+import { loadProject, saveProjectToCloud } from '@/lib/projectManager';
 import { useProjectInbox, sendToProject } from '@/lib/projectInbox';
 import { bounceProjectAudio } from '@/lib/bounceProject';
 import { exportAndDownloadTracksMidi } from '@/lib/midiExport';
@@ -62,12 +62,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Package } from 'lucide-react';
 import { useTransport } from '@/contexts/TransportContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { studioBackupKeys } from '@/lib/studioBackupStorage';
+import { studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { UndoManager } from '@/lib/UndoManager';
 import 'react-resizable/css/styles.css';
 import { replayForMix } from '@/lib/mixEvents';
+import { readClientStateOwner } from '@/lib/clientStateOwner';
+import {
+  isBlankProject, projectFingerprint, readAutosave, readCheckpoints, requestProjectInMix, takeRequestedProject, uniqueVersions,
+} from '@/lib/projectRecovery';
+import RecoveryDialog, { type RecoveryChoice } from './RecoveryDialog';
 import { getTimelineRecorder, type RecorderState } from '@/lib/timelineRecorder';
 import AudioDetector from './AudioDetector';
 import AstutelyChatbot from '../ai/AstutelyChatbot';
@@ -121,7 +126,9 @@ const LEGACY_WORKFLOW_ID_MAP: Record<string, WorkflowPreset['id']> = {
 
 const DEFAULT_TRACK_HEIGHT = 180;
 const STUDIO_AUTOSAVE_INTERVAL_MS = 30000;
-const STUDIO_AUTOSAVE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const STUDIO_AUTOSAVE_SETTLE_MS = 1000;
+/** Whose project MIX already opened since the page loaded. Coming back from another tab must not ask again. */
+let projectOpenedFor: string | null = null;
 const STUDIO_MAX_CHECKPOINTS = 10;
 const STUDIO_BOUNCE_SETTINGS_KEY = 'studio:bounce:settings:v1';
 const STUDIO_MAX_UNDO_ENTRIES = 100;
@@ -489,7 +496,10 @@ export default function UnifiedStudioWorkspace() {
   const backupOwnerId = subscription?.userId ?? null;
   const backupKeys = useMemo(() => backupOwnerId ? studioBackupKeys(backupOwnerId) : null, [backupOwnerId]);
   const [undoTimelineLoadedKey, setUndoTimelineLoadedKey] = useState<string | null>(null);
+  // Nothing is saved, and nothing arrives, until the project on screen is the right one.
   const [autosaveRecoveryReadyKey, setAutosaveRecoveryReadyKey] = useState<string | null>(null);
+  const projectReady = backupKeys !== null && autosaveRecoveryReadyKey === backupKeys.autosave;
+  const [recovery, setRecovery] = useState<{ versions: RecoveryChoice[]; starting: boolean } | null>(null);
   const {
     tempo,
     setTempo: setTransportTempo,
@@ -1606,6 +1616,7 @@ export default function UnifiedStudioWorkspace() {
   const [importedIds, setImportedIds] = useState<ReadonlySet<string>>(new Set());
   const startedImportsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    if (!projectReady) return; // opening a project would replace what arrived
     const arrived = inboxItems.filter((i) => importedIds.has(i.inboxId));
     if (arrived.length) useProjectInbox.getState().remove(arrived.map((i) => i.inboxId));
 
@@ -1625,7 +1636,7 @@ export default function UnifiedStudioWorkspace() {
       toast({ title: 'Could not add to project', description: String((err as Error)?.message ?? err), variant: 'destructive' });
     }
     setImportedIds((prev) => new Set(prev).add(item.inboxId));
-  }, [inboxItems, importedIds, toast]);
+  }, [inboxItems, importedIds, toast, projectReady]);
 
   const [isBouncing, setIsBouncing] = useState(false);
 
@@ -1882,11 +1893,11 @@ export default function UnifiedStudioWorkspace() {
             <div className="flex items-center gap-4">
               <div className="flex-1">
                 <div className="text-xs text-gray-400 mb-1">Start (%)</div>
-                <Slider value={[waveformTrimStart]} onValueChange={([v]) => setWaveformTrimStart(v)} min={0} max={95} step={1} />
+                <Slider aria-label="Trim start" value={[waveformTrimStart]} onValueChange={([v]) => setWaveformTrimStart(v)} min={0} max={95} step={1} />
               </div>
               <div className="flex-1">
                 <div className="text-xs text-gray-400 mb-1">End (%)</div>
-                <Slider value={[waveformTrimEnd]} onValueChange={([v]) => setWaveformTrimEnd(v)} min={5} max={100} step={1} />
+                <Slider aria-label="Trim end" value={[waveformTrimEnd]} onValueChange={([v]) => setWaveformTrimEnd(v)} min={5} max={100} step={1} />
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -2385,22 +2396,27 @@ export default function UnifiedStudioWorkspace() {
       const snapshot = {
         savedAt: Date.now(),
         projectData: buildProjectData(),
+        cloudProject,
       };
       localStorage.setItem(backupKeys.autosave, JSON.stringify(snapshot));
     } catch {
       warnLocalStorageFull();
     }
-  }, [backupKeys, buildProjectData, warnLocalStorageFull]);
+  }, [backupKeys, buildProjectData, cloudProject, warnLocalStorageFull]);
 
   const pushProjectCheckpoint = useCallback((reason: 'autosave' | 'manual-save' | 'restore') => {
     if (!backupKeys) return;
     try {
       const raw = localStorage.getItem(backupKeys.checkpoints);
       const existing = raw ? JSON.parse(raw) as Array<{ createdAt: number; reason: string; projectData: unknown }> : [];
+      const projectData = buildProjectData();
+      if (isBlankProject(projectData)) return;
+      if (existing[0] && projectFingerprint(existing[0].projectData) === projectFingerprint(projectData)) return;
       const checkpoint = {
         createdAt: Date.now(),
         reason,
-        projectData: buildProjectData(),
+        projectData,
+        cloudProject,
       };
 
       const next = [checkpoint, ...existing].slice(0, STUDIO_MAX_CHECKPOINTS);
@@ -2413,28 +2429,42 @@ export default function UnifiedStudioWorkspace() {
     } catch {
       warnLocalStorageFull();
     }
-  }, [backupKeys, buildProjectData, warnLocalStorageFull]);
+  }, [backupKeys, buildProjectData, cloudProject, warnLocalStorageFull]);
 
+  // The autosave follows every change, once it settles; a checkpoint every 30 s.
+  const saveAutosaveRef = useRef(saveAutosaveSnapshot);
+  saveAutosaveRef.current = saveAutosaveSnapshot;
+  const pushCheckpointRef = useRef(pushProjectCheckpoint);
+  pushCheckpointRef.current = pushProjectCheckpoint;
   useEffect(() => {
-    if (!backupKeys || autosaveRecoveryReadyKey !== backupKeys.autosave) return;
-    saveAutosaveSnapshot();
-    pushProjectCheckpoint('autosave');
-    const timer = window.setInterval(() => {
-      saveAutosaveSnapshot();
-      pushProjectCheckpoint('autosave');
-    }, STUDIO_AUTOSAVE_INTERVAL_MS);
-
-    return () => window.clearInterval(timer);
-  }, [backupKeys, autosaveRecoveryReadyKey, saveAutosaveSnapshot, pushProjectCheckpoint]);
+    if (!projectReady) return;
+    const timer = window.setTimeout(saveAutosaveSnapshot, STUDIO_AUTOSAVE_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [projectReady, saveAutosaveSnapshot]);
+  useEffect(() => {
+    if (!projectReady) return;
+    const timer = window.setInterval(() => pushCheckpointRef.current('autosave'), STUDIO_AUTOSAVE_INTERVAL_MS);
+    const flush = () => {
+      // Signed out or replaced: their backups were just erased, don't write one back.
+      if (readClientStateOwner() === backupOwnerId) saveAutosaveRef.current();
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [projectReady, backupOwnerId]);
 
   // Account autosave: once a project lives in the user's account, keep it
   // current every 30s when something changed. The browser snapshot above stays
   // as the offline fallback.
   useEffect(() => {
-    if (!cloudProject) return;
+    // Only a project that was really opened: the link outlives a reload, its tracks don't.
+    if (!cloudProject || !projectReady) return;
     const timer = window.setInterval(async () => {
       const data = buildProjectData();
-      const serialized = JSON.stringify(data);
+      const serialized = projectFingerprint(data);
       if (serialized === lastCloudSaveRef.current) return;
       try {
         await saveProjectToCloud({ id: cloudProject.id, name: cloudProject.name, data });
@@ -2452,41 +2482,98 @@ export default function UnifiedStudioWorkspace() {
       }
     }, STUDIO_AUTOSAVE_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [cloudProject, buildProjectData, toast]);
+  }, [cloudProject, projectReady, buildProjectData, toast]);
 
-  const autosaveCheckedKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    const autosaveKey = backupKeys?.autosave;
-    if (!autosaveKey || autosaveCheckedKeyRef.current === autosaveKey) return;
-    autosaveCheckedKeyRef.current = autosaveKey;
-
+  const openVersion = (version: RecoveryChoice) => {
+    applyProjectData(version.projectData);
+    if (version.cloudProject !== undefined) setCloudProject(version.cloudProject);
+  };
+  /** Set the browser's last copy aside before something else takes its place. */
+  const keepAsCheckpoint = (keys: StudioBackupKeys) => {
     try {
-      const raw = localStorage.getItem(autosaveKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { savedAt?: number; projectData?: any };
-        const savedAt = typeof parsed?.savedAt === 'number' ? parsed.savedAt : null;
-        const isCurrent = savedAt !== null && Date.now() - savedAt <= STUDIO_AUTOSAVE_MAX_AGE_MS;
-        const hasRecoverableContent =
-          Array.isArray(parsed?.projectData?.tracks) && parsed.projectData.tracks.length > 0;
+      const last = readAutosave(localStorage.getItem(keys.autosave));
+      if (!last) return;
+      const raw = JSON.parse(localStorage.getItem(keys.checkpoints) ?? '[]');
+      const { savedAt: createdAt, ...rest } = last;
+      localStorage.setItem(keys.checkpoints, JSON.stringify([{ createdAt, reason: 'replaced', ...rest }, ...(Array.isArray(raw) ? raw : [])].slice(0, STUDIO_MAX_CHECKPOINTS)));
+    } catch { /* storage full: the account copy is the safety net */ }
+  };
+  const finishOpening = (key: string) => {
+    projectOpenedFor = key;
+    setRecovery(null);
+    setAutosaveRecoveryReadyKey(key);
+  };
 
-        if (savedAt !== null && parsed?.projectData && isCurrent && hasRecoverableContent) {
-          const shouldRestore = window.confirm('Recovered autosave found. Restore the previous session?');
-          if (shouldRestore) {
-            applyProjectData(parsed.projectData);
-            pushProjectCheckpoint('restore');
-            toast({
-              title: 'Recovered Autosave',
-              description: 'Restored your previous studio session from autosave.',
-            });
-          }
-        }
+  // Decide what is on screen as MIX opens. See lib/projectRecovery.ts.
+  const startProject = async (keys: StudioBackupKeys, cancelled: () => boolean) => {
+    const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+    const wanted = takeRequestedProject();
+    const local = readAutosave(read(keys.autosave));
+
+    if (!wanted && projectOpenedFor === keys.autosave) {
+      // Back from another tab: the tracks are still here, the rest lived in this view.
+      if (local) {
+        setClips(local.projectData.clips ?? []);
+        setMarkers(local.projectData.markers ?? []);
+        if (local.projectData.gridSettings) setGridSettings(local.projectData.gridSettings);
+        if (local.projectData.sessionSettings) setSessionSettings(local.projectData.sessionSettings);
       }
-    } catch {
-      // ignore corrupted autosave payloads
+      return finishOpening(keys.autosave);
     }
 
-    setAutosaveRecoveryReadyKey(autosaveKey);
-  }, [backupKeys, applyProjectData, pushProjectCheckpoint, toast]);
+    const linked = wanted ?? useStudioStore.getState().cloudProject;
+    let account: RecoveryChoice | null = null;
+    if (linked) {
+      try {
+        const project = await loadProject(linked.id);
+        account = {
+          label: `"${project.name}", saved in your account`,
+          savedAt: project.updatedAt ? new Date(project.updatedAt).getTime() : Date.now(),
+          projectData: project.data ?? {},
+          cloudProject: { id: project.id, name: project.name },
+        };
+      } catch (err) {
+        if (cancelled()) { if (wanted) requestProjectInMix(wanted); return; }
+        // Let go of it: autosaving to a project that isn't open would overwrite it.
+        setCloudProject(null);
+        toast({
+          title: `Could not open "${linked.name}"`,
+          description: `${String((err as Error)?.message ?? err)}. Nothing in your account was changed; try File → Your Projects.`,
+          variant: 'destructive',
+        });
+      }
+      if (cancelled()) { if (wanted) requestProjectInMix(wanted); return; }
+    }
+
+    const sameAsAccount = local && account && projectFingerprint(local.projectData) === projectFingerprint(account.projectData);
+    if (account && (wanted || !local || sameAsAccount)) {
+      if (!sameAsAccount) keepAsCheckpoint(keys);
+      openVersion(account);
+      return finishOpening(keys.autosave);
+    }
+    if (!local) return finishOpening(keys.autosave);
+    setRecovery({
+      starting: true,
+      versions: uniqueVersions([local, ...(account ? [account] : []), ...readCheckpoints(read(keys.checkpoints))]),
+    });
+  };
+  const startProjectRef = useRef(startProject);
+  startProjectRef.current = startProject;
+  useEffect(() => {
+    if (!backupKeys) return;
+    let gone = false;
+    void startProjectRef.current(backupKeys, () => gone);
+    return () => { gone = true; };
+  }, [backupKeys]);
+
+  const handleShowVersions = () => {
+    if (!backupKeys) return;
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(backupKeys.checkpoints); } catch { /* storage unavailable */ }
+    const versions = uniqueVersions(readCheckpoints(raw));
+    if (versions.length) setRecovery({ starting: false, versions });
+    else toast({ title: 'No earlier versions yet', description: 'One is kept every 30 seconds while you work.' });
+  };
 
   const handleNewProject = () => {
     if (confirm('Create new project? This will clear all tracks.')) {
@@ -2506,6 +2593,7 @@ export default function UnifiedStudioWorkspace() {
   // File → Save: writes the studio snapshot to the user's account (free for
   // everyone — product review M1/M3). Creates the project on first save.
   const handleSaveProject = async () => {
+    if (!projectReady) return; // still opening: there is nothing of theirs on screen yet
     const projectData = buildProjectData();
     pushProjectCheckpoint('manual-save');
     try {
@@ -2515,7 +2603,7 @@ export default function UnifiedStudioWorkspace() {
         data: projectData,
       });
       setCloudProject({ id: saved.id, name: saved.name });
-      lastCloudSaveRef.current = JSON.stringify(projectData);
+      lastCloudSaveRef.current = projectFingerprint(projectData);
       toast({ title: "Saved to your account", description: saved.name });
     } catch (err) {
       toast({
@@ -3445,6 +3533,24 @@ export default function UnifiedStudioWorkspace() {
           onBounceComplete={handleWindowBounceComplete}
         />
       </React.Suspense>
+      {recovery && (
+        <RecoveryDialog
+          versions={recovery.versions}
+          dismissLabel={recovery.starting ? 'Start fresh' : 'Cancel'}
+          onOpen={(version) => {
+            if (recovery.starting) keepAsCheckpoint(backupKeys!);
+            else pushProjectCheckpoint('restore');
+            openVersion(version);
+            finishOpening(backupKeys!.autosave);
+          }}
+          onDismiss={() => {
+            if (!recovery.starting) return setRecovery(null);
+            keepAsCheckpoint(backupKeys!);
+            setCloudProject(null); // fresh work must not replace the saved project
+            finishOpening(backupKeys!.autosave);
+          }}
+        />
+      )}
       <Dialog open={showProjectsDialog} onOpenChange={setShowProjectsDialog}>
         <DialogContent className="max-w-lg bg-transparent border-none p-0 shadow-none">
           <DialogTitle className="sr-only">Your projects</DialogTitle>
@@ -3494,6 +3600,9 @@ export default function UnifiedStudioWorkspace() {
                 </button>
                 <button onClick={menuAction(handleLoadProject)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Open Project File...</span>
+                </button>
+                <button onClick={menuAction(handleShowVersions)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                  <span>Earlier Versions...</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(handleSaveProject)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
@@ -3939,6 +4048,7 @@ export default function UnifiedStudioWorkspace() {
                       <span className="text-xs text-cyan-400 font-bold">{Math.round((midiSettings?.midiVolume ?? 0.3) * 100)}%</span>
                     </div>
                     <Slider
+                      aria-label="MIDI volume"
                       value={[(midiSettings?.midiVolume ?? 0.3) * 100]}
                       onValueChange={(value) => {
                         const newVolume = value[0] / 100;
@@ -4172,6 +4282,7 @@ export default function UnifiedStudioWorkspace() {
             <span className="text-xs text-cyan-100 font-medium">Tempo</span>
             <div className="w-28">
               <Slider
+                aria-label="Tempo"
                 value={[tempo]}
                 onValueChange={(value) => setTransportTempo(value[0])}
                 max={200}
@@ -4385,6 +4496,7 @@ export default function UnifiedStudioWorkspace() {
             <Sliders className="w-3 h-3 text-cyan-400" />
             <div className="w-16">
               <Slider
+                aria-label="Master volume"
                 value={[masterVolume * 100]}
                 onValueChange={(value) => {
                   const newVolume = value[0] / 100;
@@ -4407,6 +4519,7 @@ export default function UnifiedStudioWorkspace() {
         <div className="px-3 py-0.5 bg-black/40 border-b border-cyan-500/10">
           <input
             type="range"
+            aria-label="Scroll the tabs"
             min={0}
             max={tabScrollMax}
             step={1}

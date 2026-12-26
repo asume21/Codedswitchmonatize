@@ -1,3 +1,4 @@
+import { requestProjectInMix } from '@/lib/projectRecovery';
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -395,7 +396,7 @@ export default function UserProfile() {
                       <div className="text-sm text-gray-400">Saved {new Date(project.updatedAt).toLocaleDateString()}</div>
                     )}
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => setLocation('/studio/mix')}>Open MIX</Button>
+                  <Button size="sm" variant="outline" onClick={() => { requestProjectInMix(project); setLocation('/studio/mix'); }}>Open in MIX</Button>
                 </div>
               ))}
             </div>

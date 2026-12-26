@@ -11,7 +11,7 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { User, Settings, CreditCard, LogOut, LogIn } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { clearBackupsOnSignOut } from '@/lib/clientStateOwner';
+import { clearStateOnSignOut } from '@/lib/clientStateOwner';
 
 interface UserInfo {
   username?: string;
@@ -55,7 +55,7 @@ export function UserAccountMenu() {
         credentials: 'include',
       });
 
-      if (response.ok) clearBackupsOnSignOut();
+      if (response.ok) clearStateOnSignOut();
       localStorage.removeItem('authToken');
       localStorage.removeItem('authUserId');
       window.dispatchEvent(new CustomEvent('codedswitch:auth-changed', { detail: { state: 'logout' } }));
