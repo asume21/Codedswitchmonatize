@@ -16,6 +16,7 @@
  */
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { TAKE_ID } from '@/lib/organismImport';
 import type { OrganismSnapshot } from '@/stores/useStudioStore';
 
 export type InboxItem =
@@ -52,8 +53,8 @@ interface ProjectInboxState {
 }
 
 const MAX_ITEMS = 50;
-/** Every Sleep sends one, so a long practice must not bury the project or
- *  outgrow browser storage. The newest beat always fits. */
+/** Beats are big, so a pile of them must not outgrow browser storage. The
+ *  newest beat always fits. */
 const MAX_BEATS = 5;
 const MAX_BEAT_NOTES = 12_000;
 
@@ -76,6 +77,12 @@ function trimBeats(items: InboxEntry[]): InboxEntry[] {
   return items.filter((i) => i.kind !== 'snapshot' || keep.has(i));
 }
 
+/** Until version 2 every Sleep queued its beat; drop those, keep sent takes. */
+export function migrateInbox(saved: unknown): ProjectInboxState {
+  const items = (saved as Partial<ProjectInboxState> | undefined)?.items ?? [];
+  return { items: items.filter((i) => i.kind !== 'snapshot' || runOf(i)?.startsWith(TAKE_ID)) } as ProjectInboxState;
+}
+
 export const useProjectInbox = create<ProjectInboxState>()(
   persist(
     (set) => ({
@@ -96,7 +103,8 @@ export const useProjectInbox = create<ProjectInboxState>()(
     }),
     {
       name: 'codedswitch-project-inbox',
-      version: 1,
+      version: 2,
+      migrate: migrateInbox,
       storage: createJSONStorage(() => localStorage),
     },
   ),

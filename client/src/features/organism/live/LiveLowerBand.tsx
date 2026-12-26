@@ -2,7 +2,6 @@ import React from 'react'
 import { LIVE_TOKENS } from './liveTokens'
 import { LiveLeadRiff } from './LiveLeadRiff'
 import { MAX_SWING, MODE_CELLS, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
-import type { SavedSession } from '../OrganismContext'
 
 export interface LiveLowerBandProps {
   swing: number
@@ -14,10 +13,6 @@ export interface LiveLowerBandProps {
   activeScene: number | null
   midiStatus: string
   midiOut: boolean
-  lastSavedSession: SavedSession | null
-  sendingToMix: boolean
-  sharingSession: boolean
-  lastSharedPostUrl: string | null
   onNewTake: () => void
   onFromTheTop: () => void
   onSwingChange: (v: number) => void
@@ -28,10 +23,6 @@ export interface LiveLowerBandProps {
   onStoreScene: (index: number) => void
   onConnectMidi: () => void
   onToggleMidiOut: () => void
-  onDownloadLastTake: () => void
-  onSendTakeToMix: () => void
-  onDownloadMidi: () => void
-  onShareSession: () => void
 }
 
 const SCENE_KEYS = ['A', 'B', 'C', 'D'] as const
@@ -46,10 +37,6 @@ export function LiveLowerBand({
   activeScene,
   midiStatus,
   midiOut,
-  lastSavedSession,
-  sendingToMix,
-  sharingSession,
-  lastSharedPostUrl,
   onNewTake,
   onFromTheTop,
   onSwingChange,
@@ -60,10 +47,6 @@ export function LiveLowerBand({
   onStoreScene,
   onConnectMidi,
   onToggleMidiOut,
-  onDownloadLastTake,
-  onSendTakeToMix,
-  onDownloadMidi,
-  onShareSession,
 }: LiveLowerBandProps) {
   const pct = (v: number) => `${Math.round(v * 100)}%`
 
@@ -261,7 +244,7 @@ export function LiveLowerBand({
           }}
         >
           <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', color: LIVE_TOKENS.muted }}>
-            MIDI · RECORDING
+            MIDI
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
@@ -300,58 +283,6 @@ export function LiveLowerBand({
           </div>
 
           <div style={{ fontSize: 13, color: LIVE_TOKENS.muted }}>{midiStatus}</div>
-
-          {lastSavedSession && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button
-                type="button"
-                onClick={onDownloadLastTake}
-                style={{
-                  border: 'none',
-                  padding: 0,
-                  background: 'transparent',
-                  color: LIVE_TOKENS.accentDeep,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  textAlign: 'left',
-                  textDecoration: 'underline',
-                }}
-              >
-                Download last take (.webm)
-              </button>
-
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  disabled={sendingToMix}
-                  onClick={onSendTakeToMix}
-                  style={btnStyle}
-                >
-                  {sendingToMix ? 'Sending…' : 'Send to MIX'}
-                </button>
-                <button type="button" onClick={onDownloadMidi} style={btnStyle}>
-                  Export MIDI
-                </button>
-                <button
-                  type="button"
-                  disabled={sharingSession}
-                  onClick={onShareSession}
-                  style={btnStyle}
-                >
-                  {sharingSession ? 'Sharing…' : 'Share session'}
-                </button>
-              </div>
-
-              {lastSharedPostUrl && (
-                <a
-                  href={lastSharedPostUrl}
-                  style={{ fontSize: 12, fontWeight: 600, color: LIVE_TOKENS.accentDeep }}
-                >
-                  Shared link: {lastSharedPostUrl}
-                </a>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>

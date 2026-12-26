@@ -11,6 +11,7 @@ import type {
   WowMomentState,
 } from './OrganismContext'
 
+import { restoreOutputLevel } from '../../lib/outputLevel'
 import { micErrorMessage, recorderFormat, recordingExtension } from '../../lib/micRecording'
 import { AudioAnalysisEngine }    from '../../organism/analysis/AudioAnalysisEngine'
 import { PhysicsEngine }          from '../../organism/physics/PhysicsEngine'
@@ -1339,7 +1340,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
         try {
           await Tone.start()
-          Tone.getDestination().volume.value = 0
+          restoreOutputLevel()
           await orchestrRef.current?.start(undefined, true)
           if (meterIsSilent) {
             applyStablePlaybackDefaults()
@@ -1513,14 +1514,17 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
   }, [inputSource, transcriptionEnabled, scheduleSilentStartRecovery, applyStablePlaybackDefaults, seedSongRamp, waitForStartupParts])
 
-  /** The beat just played, into MIX as editable parts. */
-  const sendBeatToMix = useCallback((dna: SessionDNA) => {
-    bridgeOrganismToStore(dna.generatorEvents ?? [], {
-      runId: dna.runId,
-      label: orchestrRef.current?.getBeatName(),
-      mutedParts: mixRef.current?.getMutedRoles(),
-    })
-  }, [])
+  /** The beat playing now, or the last one, into MIX as editable parts. Only when asked. */
+  const bridgeBeat = useCallback((dna: SessionDNA) => bridgeOrganismToStore(dna.generatorEvents ?? [], {
+    runId: dna.runId,
+    label: orchestrRef.current?.getBeatName(),
+    mutedParts: mixRef.current?.getMutedRoles(),
+  }) !== null, [])
+
+  const sendBeatToMix = useCallback(async (): Promise<boolean> => {
+    const dna = await captureRef.current?.capture()
+    return dna ? bridgeBeat(dna) : false
+  }, [bridgeBeat])
 
   const stop = useCallback(() => {
     startTokenRef.current += 1
@@ -1568,13 +1572,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     isRunningRef.current = false
     orgLog('provider:stopped', { inputSource, bpm })
 
-    // Auto-bridge any accumulated generator events into the studio store
-    // so they appear in Beat Lab / Piano Roll even when the user just hits Stop
-    // without explicitly capturing a session.
+    // Keep the beat, for MIDI export and "Beat to MIX". Stopping never sends it.
     if (captureRef.current) {
-      captureRef.current.capture()
-        .then(sendBeatToMix)
-        .catch(() => { /* capture failed — no-op */ })
+      captureRef.current.capture().catch(() => { /* capture failed — no-op */ })
       captureRef.current.endRun()
     }
 
@@ -1588,8 +1588,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     if (dna) {
       window.dispatchEvent(new CustomEvent('organism:session-captured', { detail: dna }))
 
-      // Bridge captured generator events into the store
-      sendBeatToMix(dna)
+      bridgeBeat(dna)
     }
     return dna
   }, [])
@@ -1950,7 +1949,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       await orchestr.start(preset.bpm, true)
       if (swapPresetTokenRef.current !== swapToken) return
       applyStablePlaybackDefaults()
-      Tone.getDestination().volume.value = 0
+      restoreOutputLevel()
 
       // Re-compose for the new preset — Song Mode only (see quickStart note).
       if (songModeEnabledRef.current) void composeForPreset(preset).then(plan => {
@@ -3674,6 +3673,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     start,
     stop,
     capture: captureSession,
+    sendBeatToMix,
     downloadMidi,
 
     // Quick Start
@@ -3994,7 +3994,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     clearWowMomentLog,
   }), [
     lastSessionDNA,
-    start, stop, captureSession, downloadMidi,
+    start, stop, captureSession, sendBeatToMix, downloadMidi,
     quickStart, swapPreset, startRealBeat, activePresetId, v2Status, setV2MasterGain,
     setMasterBrightness,
     aceHybridMode, setAceHybridMode, aceStemsLoading,

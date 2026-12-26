@@ -1,6 +1,5 @@
-import React, { Suspense, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
-  Circle,
   Mic2,
   Pause,
   Play,
@@ -14,7 +13,9 @@ import {
   Waves,
 } from 'lucide-react';
 
-import StudioVocalRecorder, { type VocalTake } from '@/components/studio/StudioVocalRecorder';
+import StudioVocalRecorder, { makeVocalTake, type VocalTake } from '@/components/studio/StudioVocalRecorder';
+import { useBoothTakes } from '@/components/studio/boothTakesStore';
+import type { SavedSession } from '@/features/organism/OrganismContext';
 import { OrganismLive } from '@/features/organism/live/OrganismLive';
 import {
   useOrganismActivation,
@@ -29,6 +30,7 @@ import { cn } from '@/lib/utils';
 // record (CLAUDE.md; /lyric-lab used to land here with no lyrics — review K5).
 const LyricLab = React.lazy(() => import('@/components/studio/LyricLab'));
 
+const BOOTH_TRACK_ID = 'make-vocal-booth';
 const VOCAL_TRACK_COLOR = '#ef4444';
 
 function formatDuration(ms: number) {
@@ -40,8 +42,19 @@ function formatDuration(ms: number) {
 
 export default function MakeSurface() {
   const { tempo, isPlaying, play, pause, stop } = useTransport();
-  const [isBoothArmed, setIsBoothArmed] = useState(false);
-  const [takes, setTakes] = useState<VocalTake[]>([]);
+  const [takes, setTakes] = useBoothTakes(BOOTH_TRACK_ID);
+
+  // The Record button up top is the recorder; its voice is kept in the booth's list.
+  useEffect(() => {
+    const keepVoice = async (e: Event) => {
+      const session = (e as CustomEvent<SavedSession>).detail;
+      if (!session?.vocalBlob) return;
+      const take = await makeVocalTake(session.vocalBlob, session.durationMs);
+      setTakes((prev) => [...prev, take]);
+    };
+    window.addEventListener('organism:recording-stopped', keepVoice);
+    return () => window.removeEventListener('organism:recording-stopped', keepVoice);
+  }, [setTakes]);
   const [showLyrics, setShowLyrics] = useState(
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('panel') === 'lyrics',
   );
@@ -99,16 +112,6 @@ export default function MakeSurface() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
-              variant={isBoothArmed ? 'destructive' : 'outline'}
-              size="sm"
-              className="gap-2"
-              onClick={() => setIsBoothArmed((armed) => !armed)}
-            >
-              <Circle className={cn('h-4 w-4', isBoothArmed && 'fill-current')} />
-              {isBoothArmed ? 'Armed' : 'Arm'}
-            </Button>
-            <Button
-              type="button"
               variant="secondary"
               size="sm"
               className="gap-2"
@@ -153,13 +156,12 @@ export default function MakeSurface() {
         <aside className="grid min-h-[620px] gap-4 lg:grid-cols-[minmax(0,1fr)_260px] xl:grid-cols-1">
           <section className="min-h-[420px] overflow-hidden rounded-md border border-red-500/20 bg-black shadow-sm">
             <StudioVocalRecorder
-              trackId="make-vocal-booth"
+              trackId={BOOTH_TRACK_ID}
               trackName="Lead Vocal"
               trackColor={VOCAL_TRACK_COLOR}
               bpm={tempo}
               isTransportPlaying={isPlaying}
-              isArmed={isBoothArmed}
-              onTakesChange={setTakes}
+              isArmed={false}
             />
           </section>
 

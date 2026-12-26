@@ -117,6 +117,8 @@ export interface OrganismContextValue {
   start:       (options?: { bpm?: number }) => Promise<void>
   stop:        () => void
   capture:     () => Promise<SessionDNA | null>
+  /** Send the current or last beat to MIX; false when nothing has played. */
+  sendBeatToMix: () => Promise<boolean>
   downloadMidi: () => void
 
   // Quick Start — skip cold start, instant beat

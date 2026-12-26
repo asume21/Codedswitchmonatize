@@ -39,5 +39,6 @@ export function useBoothTakes(trackId: string) {
 
 /** Forget every booth take (sign-out / account switch). */
 export function clearBoothTakes(): void {
+  for (const take of Object.values(useBoothTakesStore.getState().byTrack).flat()) URL.revokeObjectURL(take.url);
   useBoothTakesStore.setState({ byTrack: {} });
 }

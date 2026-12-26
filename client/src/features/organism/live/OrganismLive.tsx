@@ -38,15 +38,18 @@ import {
 } from './liveModel'
 import {
   applyLiveSettings,
-  applyStripLevel,
   useLiveSessionOwner,
   useLiveSetting,
   useLiveWake,
+  setLiveLevel,
+  setLiveMute,
+  setLiveSolo,
   type LiveSettings,
 } from './liveSession'
 import { LiveVisualizer } from './LiveVisualizer'
 import { LiveMicMonitor } from './LiveMicMonitor'
 import { LiveMixer } from './LiveMixer'
+import { LiveTake, RecordClock } from './LiveTake'
 import { LiveLowerBand } from './LiveLowerBand'
 import { LiveArchitecture } from './LiveArchitecture'
 import { LiveFiveFingers } from './LiveFiveFingers'
@@ -405,14 +408,9 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     [cancelSettling, fx, safeEngine],
   )
 
+  // At 0 a part only goes very quiet; silence is what Mute is for.
   const handleLevelChange = useCallback(
-    (role: PerfRole, value01: number) => {
-      setLevels((prev) => ({ ...prev, [role]: value01 }))
-      setActiveScene(null)
-      // Notice: levelToMultiplier(role, 0) = 0.01 (never 0!). If the user drags all the way to 0,
-      // silence via mix-level mute only if they hit Mute; never call set*Volume(0).
-      if (organism) applyStripLevel(organism, role, value01)
-    },
+    (role: PerfRole, value01: number) => { if (organism) setLiveLevel(organism, role, value01) },
     [organism],
   )
 
@@ -426,25 +424,13 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   )
 
   const handleToggleMute = useCallback(
-    (role: PerfRole) => {
-      setMuted((prev) => {
-        const nextMuted = !prev[role]
-        safeEngine.setChannelMuted(role, nextMuted)
-        return { ...prev, [role]: nextMuted }
-      })
-    },
-    [safeEngine],
+    (role: PerfRole) => { if (organism) setLiveMute(organism, role, !muted[role]) },
+    [organism, muted],
   )
 
   const handleToggleSolo = useCallback(
-    (role: PerfRole) => {
-      setSolo((prev) => {
-        const nextSolo = prev === role ? null : role
-        safeEngine.setSolo(nextSolo)
-        return nextSolo
-      })
-    },
-    [safeEngine],
+    (role: PerfRole) => { if (organism) setLiveSolo(organism, solo === role ? null : role) },
+    [organism, solo],
   )
 
   const handleSwingChange = useCallback(
@@ -586,6 +572,14 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     }
   }, [organism])
 
+  const handleSendBeatToMix = useCallback(async () => {
+    if (!organism) return
+    const sent = await organism.sendBeatToMix().catch(() => false)
+    toast(sent
+      ? { title: 'Beat sent to MIX', description: 'Open MIX to edit its drums, bass, chords and melody.' }
+      : { title: 'No beat to send yet', description: 'Wake the band and let it play a few bars first.' })
+  }, [organism, toast])
+
   const handleSendTakeToMix = useCallback(async () => {
     const session = organism?.lastSavedSession
     if (!organism || !session) return
@@ -594,7 +588,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       const runId = takeRunId(session.sessionId)
       const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
       const parts = session.take && session.dna
-        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label }, { ...session.take, ofRun: session.dna.runId })
+        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label }, session.take)
         : null
       // The recordings start where Record was pressed, inside the parts' first bar.
       const startBar = parts && session.take ? (session.take.startStep - (parts.originStep ?? 0)) / 16 : 0
@@ -812,7 +806,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
               textAlign: 'left',
             }}
           >
-            {isRecording ? 'Stop rec' : 'Record'}
+            {isRecording ? <>Stop · <RecordClock /></> : 'Record'}
           </button>
 
           <button
@@ -824,6 +818,15 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             style={{ ...headerToggle(Boolean(organism?.isPatternLocked)), opacity: isRunning ? 1 : 0.45 }}
           >
             {organism?.isPatternLocked ? 'Groove held' : 'Hold groove'}
+          </button>
+
+          <button
+            type="button"
+            title="Put this beat, or the last one you played, in MIX as tracks you can edit"
+            onClick={() => void handleSendBeatToMix()}
+            style={headerToggle(false)}
+          >
+            Beat to MIX
           </button>
 
           <button
@@ -847,6 +850,21 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           </button>
         </div>
       </header>
+
+      {organism?.lastSavedSession && !isRecording && (
+        <LiveTake
+          take={organism.lastSavedSession}
+          sendingToMix={sendingToMix}
+          sharing={Boolean(organism.isSharingSession)}
+          sharedUrl={organism.lastSharedPostUrl ?? null}
+          onBeforePlay={() => { if (organism.isRunning) organism.stop() }}
+          onSendToMix={() => void handleSendTakeToMix()}
+          onDownload={() => { if (organism.lastSavedSession) organism.downloadSession(organism.lastSavedSession) }}
+          onDownloadMidi={() => organism.downloadMidi?.()}
+          onShare={() => void handleShareSession()}
+          onError={(description) => toast({ title: 'Your take', description, variant: 'destructive' })}
+        />
+      )}
 
       {/* 2. Audience band (only in audience view) */}
       {audience && (
@@ -1281,10 +1299,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             activeScene={activeScene}
             midiStatus={midiStatus}
             midiOut={midiOut}
-            lastSavedSession={organism?.lastSavedSession ?? null}
-            sendingToMix={sendingToMix}
-            sharingSession={Boolean(organism?.isSharingSession)}
-            lastSharedPostUrl={organism?.lastSharedPostUrl ?? null}
             onNewTake={() => organism?.reimagine?.()}
             onFromTheTop={() => safeEngine.fromTheTop()}
             onSwingChange={handleSwingChange}
@@ -1295,12 +1309,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             onStoreScene={handleStoreScene}
             onConnectMidi={handleConnectMidi}
             onToggleMidiOut={() => setMidiOut((prev) => !prev)}
-            onDownloadLastTake={() => {
-              if (organism?.lastSavedSession) organism.downloadSession(organism.lastSavedSession)
-            }}
-            onSendTakeToMix={handleSendTakeToMix}
-            onDownloadMidi={() => organism?.downloadMidi?.()}
-            onShareSession={handleShareSession}
           />
         </>
       )}

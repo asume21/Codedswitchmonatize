@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { setOutputLevel } from '@/lib/outputLevel';
 import { apiRequest } from '@/lib/queryClient';
 import { cn } from '@/lib/utils';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
@@ -683,13 +684,7 @@ Try: "play", "make a drill beat", or "analyze my project".`,
 
   const handleMasterVolume = (vol: number) => {
     setMasterVolume(vol);
-    try {
-      // Tone.js master volume: convert 0-100 to dB (-60 to 0)
-      const Tone = (window as any).Tone;
-      if (Tone?.Destination) {
-        Tone.Destination.volume.value = vol === 0 ? -Infinity : (vol / 100) * 6 - 6;
-      }
-    } catch {}
+    setOutputLevel(vol / 100);
   };
   
   const handleNavigateToTool = (tool: string) => {

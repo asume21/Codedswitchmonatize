@@ -125,6 +125,22 @@ export function applyStripLevel(organism: LiveOrganism, role: PerfRole, level01:
   }
 }
 
+/** Move a part's fader on every screen that shows it and in the engine together. */
+export function setLiveLevel(organism: LiveOrganism, role: PerfRole, level01: number): void {
+  const { settings } = useLiveSession.getState()
+  useLiveSession.setState({
+    settings: { ...settings, levels: { ...settings.levels, [role]: level01 }, activeScene: null },
+  })
+  applyStripLevel(organism, role, level01)
+}
+
+/** Play one part alone, or everything again with null. */
+export function setLiveSolo(organism: LiveOrganism, role: PerfRole | null): void {
+  const { settings } = useLiveSession.getState()
+  useLiveSession.setState({ settings: { ...settings, solo: role } })
+  createSafeEngineActions(organism).setSolo(role)
+}
+
 /** Mute or unmute a part on the screen and in the engine together. */
 export function setLiveMute(organism: LiveOrganism, role: PerfRole, muted: boolean): void {
   const { settings } = useLiveSession.getState()

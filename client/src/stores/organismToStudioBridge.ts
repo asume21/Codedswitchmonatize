@@ -2,7 +2,7 @@
  * organismToStudioBridge — converts Organism GeneratorEvent[] into
  * StudioNote[] that the Piano Roll, Beat Maker, and Beat Lab can consume.
  *
- * Called when the band goes to sleep, a recording stops, or a session is captured.
+ * Called only when the player sends a beat or a take to MIX.
  *
  * The converted notes are pushed into useStudioStore as an OrganismSnapshot,
  * preserving history so earlier generations are never lost.
@@ -41,10 +41,6 @@ const EARLY_STEPS = 0.25
 const NEW_BEAT_TEMPO_RATIO = 0.08
 
 type PlacedEvent = GeneratorEvent & { step: number; pitch: number }
-
-/** Runs already in MIX as a take. Sleep must not send them again: a new beat
- *  mutes the others, and that would silence the voice that was just sent. */
-const runsSentAsTake = new Set<string>()
 
 /** The part of the Transport a recording covers, in 16ths. */
 export interface TakeSpan { startStep: number; endStep: number }
@@ -120,14 +116,12 @@ function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars
 export function bridgeOrganismToStore(
   generatorEvents: GeneratorEvent[],
   beat: { runId?: string; label?: string; mutedParts?: GeneratorType[] } = {},
-  take?: TakeSpan & { ofRun?: string },
+  take?: TakeSpan,
 ): OrganismSnapshot | null {
-  if (!take && beat.runId && runsSentAsTake.has(beat.runId)) return null
   const played = generatorEvents.filter((e): e is PlacedEvent =>
     e.eventType === 'note_on' && e.pitch !== undefined && e.step !== undefined)
   const { notes, startStep, bars, bpm } = take ? takeBeat(played, take) : wholeBeat(played)
   if (!notes.length) return null
-  if (take?.ofRun) runsSentAsTake.add(take.ofRun)
 
   const store = useStudioStore.getState()
   const tracks: Record<GeneratorType, StudioNote[]> = { drum: [], bass: [], melody: [], texture: [], chord: [] }

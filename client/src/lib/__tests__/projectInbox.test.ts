@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useProjectInbox, sendToProject } from '../projectInbox';
+import { migrateInbox, useProjectInbox, sendToProject } from '../projectInbox';
 
 // The inbox is how MAKE / ASTUTELY / LIBRARY hand work to MIX while MIX is
 // unmounted. Items must queue in order and stay until MIX imports them.
@@ -36,5 +36,16 @@ describe('projectInbox', () => {
     const items = useProjectInbox.getState().items as any[];
     expect(items.map((i) => i.trackId ?? i.snapshot.runId)).toEqual(['voice', 'run2', 'run3', 'run4', 'run5', 'run6']);
     expect(items.at(-1).snapshot.bpm).toBe(91);
+  });
+
+  it('drops beats an older version queued on Sleep, and keeps takes and audio', () => {
+    const migrated = migrateInbox({
+      items: [
+        { kind: 'snapshot', snapshot: { runId: '123-1' } },
+        { kind: 'snapshot', snapshot: { runId: 'organism-take-s1' } },
+        { kind: 'audio', trackId: 'voice' },
+      ],
+    });
+    expect(migrated.items.map((i: any) => i.trackId ?? i.snapshot.runId)).toEqual(['organism-take-s1', 'voice']);
   });
 });

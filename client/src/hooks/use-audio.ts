@@ -60,66 +60,12 @@ function getNoteFrequency(note: string, octave: number = 4): number {
 interface UseAudioReturn {
   playNote: (note: string | number, octave?: number, duration?: number | string, instrument?: string, velocity?: number, sustainEnabled?: boolean, targetNode?: AudioNode, when?: number) => void;
   playDrum: (type: DrumType, velocity?: number, targetNode?: AudioNode) => void;
-  setMasterVolume: (volume: number) => void;
   isInitialized: boolean;
   initialize: () => Promise<void>;
   isIOSDevice: boolean;
   needsIOSAudioEnable: boolean;
   enableIOSAudio: () => Promise<void>;
   getLoadingProgress: () => number;
-}
-
-// Sequencer hook for beat patterns
-interface SequenceStep {
-  active?: boolean;
-  sound?: string;
-  velocity?: number;
-}
-
-type PatternType = SequenceStep[] | Record<string, boolean[]>;
-
-// useSequencer schedules drum-pattern callbacks against Tone.Transport but does
-// NOT own start/stop — TransportContext is the single owner of the audio clock.
-// Callers must invoke playPattern() BEFORE useTransport().play() so callbacks
-// register at Transport time 0 before the clock advances; calling start first
-// would put time 0 in the past and step 0 would never fire.
-export function useSequencer() {
-  const { playDrum } = useAudio();
-  const scheduledIds = useRef<number[]>([]);
-  const isPlayingRef = useRef(false);
-
-  const stopPattern = useCallback(() => {
-    isPlayingRef.current = false;
-    scheduledIds.current.forEach((id) => Tone.Transport.clear(id));
-    scheduledIds.current = [];
-  }, []);
-
-  const playPattern = useCallback((pattern: PatternType, bpm: number = 120) => {
-    stopPattern();
-    isPlayingRef.current = true;
-
-    useStudioStore.getState().setBpm(bpm);
-    const totalSteps = 16;
-    const stepDuration = Tone.Time('16n').toSeconds();
-
-    for (let step = 0; step < totalSteps; step++) {
-      const id = Tone.Transport.schedule((time) => {
-        if (!isPlayingRef.current) return;
-        Object.entries(pattern).forEach(([trackName, steps]) => {
-          if (Array.isArray(steps) && steps[step]) {
-            playDrum(trackName as DrumType, 0.7);
-          }
-        });
-      }, step * stepDuration);
-      scheduledIds.current.push(id);
-    }
-  }, [playDrum, stopPattern]);
-
-  const isPlaying = useCallback(() => isPlayingRef.current, []);
-
-  useEffect(() => () => stopPattern(), [stopPattern]);
-
-  return { playPattern, stopPattern, isPlaying };
 }
 
 export function useAudio(): UseAudioReturn {
@@ -200,11 +146,6 @@ export function useAudio(): UseAudioReturn {
     // but it uses realisticAudio which does. RealisticAudio is managed inside audioEngine.
   }, []);
 
-  const setMasterVolume = useCallback((volume: number) => {
-    // Map 0-1 range to decibels (Tone.js uses -60 to 0)
-    const db = volume === 0 ? -Infinity : 20 * Math.log10(volume);
-    Tone.Destination.volume.value = db;
-  }, []);
 
 
   // Initialize audio on component mount
@@ -230,7 +171,6 @@ export function useAudio(): UseAudioReturn {
   return {
     playNote,
     playDrum,
-    setMasterVolume,
     isInitialized,
     initialize,
     isIOSDevice: isIOS(),

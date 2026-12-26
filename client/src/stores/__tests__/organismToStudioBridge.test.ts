@@ -65,10 +65,4 @@ describe('sending a take', () => {
   it('sends no parts when the tempo changed under the voice', () => {
     expect(bridgeOrganismToStore([...kicks(0, 8, 90), ...kicks(8, 16, 144)], {}, { startStep: 60, endStep: 200 })).toBeNull();
   });
-
-  it('Sleep does not send the same run again and mute the voice', () => {
-    bridgeOrganismToStore(kicks(0, 8), { runId: 'take' }, { startStep: 0, endStep: 100, ofRun: 'run-1' });
-    expect(bridgeOrganismToStore(kicks(0, 9), { runId: 'run-1' })).toBeNull();
-    expect(bridgeOrganismToStore(kicks(0, 9), { runId: 'run-2' })).not.toBeNull();
-  });
 });

@@ -6,7 +6,7 @@ import type { GeneratorType, OrganismSnapshot } from '@/stores/useStudioStore';
  * Puts an Organism beat into the MIX project as its own set of tracks.
  *
  * A set you have edited is never touched. The same beat sent again only replaces
- * its own untouched set, so pressing Sleep after Record does not pile up copies.
+ * its own untouched set, so sending it twice does not pile up copies.
  */
 const PARTS: Array<{ role: GeneratorType; name: string; fallbackInstrument: string }> = [
   { role: 'drum', name: 'Drums', fallbackInstrument: 'drums' },
@@ -16,7 +16,7 @@ const PARTS: Array<{ role: GeneratorType; name: string; fallbackInstrument: stri
   { role: 'texture', name: 'Pads', fallbackInstrument: 'synth' },
 ];
 
-const TAKE_ID = 'organism-take-';
+export const TAKE_ID = 'organism-take-';
 
 /** One recorded take: its parts carry this id, its recordings start with it. */
 export function takeRunId(sessionId: string): string {

@@ -89,6 +89,23 @@ async function blobToWaveform(blob: Blob, points = 400): Promise<{ waveform: num
   return { waveform, peakDb: linearToDb(peak) };
 }
 
+/** A recorded voice as a booth take, whichever button recorded it. */
+export async function makeVocalTake(blob: Blob, durationMs: number, latencyOffsetMs = 0): Promise<VocalTake> {
+  const { waveform, peakDb } = await blobToWaveform(blob)
+    .catch(() => ({ waveform: new Array<number>(400).fill(0), peakDb: -Infinity }));
+  return {
+    id: crypto.randomUUID(),
+    name: `Take ${Date.now()}`,
+    blob,
+    url: URL.createObjectURL(blob),
+    durationMs,
+    createdAt: Date.now(),
+    waveformPoints: waveform,
+    latencyOffsetMs,
+    peakDb,
+  };
+}
+
 async function encodeWav(blob: Blob): Promise<Blob> {
   const ctx = getAudioContext();
   const buf = await blob.arrayBuffer();
@@ -453,29 +470,9 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     mr.onstop = async () => {
       const blob = new Blob(chunksRef.current, { type: mr.mimeType });
       if (blob.size < 1000) return; // discard empty recordings
-      const url = URL.createObjectURL(blob);
       const duration = Date.now() - recStartMsRef.current;
-
-      // Generate waveform thumbnail
-      let waveform: number[] = new Array(400).fill(0);
-      let peakDb = -Infinity;
-      try {
-        const r = await blobToWaveform(blob, 400);
-        waveform = r.waveform;
-        peakDb = r.peakDb;
-      } catch {}
-
-      const take: VocalTake = {
-        id: crypto.randomUUID(),
-        name: `Take ${Date.now()}`,
-        blob,
-        url,
-        durationMs: duration,
-        createdAt: Date.now(),
-        waveformPoints: waveform,
-        latencyOffsetMs: latencyMs,
-        peakDb,
-      };
+      const take = await makeVocalTake(blob, duration, latencyMs);
+      const { peakDb } = take;
 
       setTakes(prev => {
         const next = [...prev, take];
@@ -653,7 +650,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     return () => {
       teardownMic();
       playbackRef.current?.pause();
-      takes.forEach(t => URL.revokeObjectURL(t.url));
+      // Takes outlive this panel (boothTakesStore), so their URLs must too.
       if (timerRef.current) clearInterval(timerRef.current);
       if (peakHoldTimer.current) clearTimeout(peakHoldTimer.current);
     };

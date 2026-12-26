@@ -88,6 +88,7 @@ export type LoopInstrument = 'drums' | 'bass' | 'melody' | 'chords' | 'texture'
  *  Produced by the AI arranger (server/services/loopMind.ts) per section. */
 export type LoopScene = Record<LoopInstrument, string | null>
 import { getStylePreset } from '@shared/stylePresets'
+import { restoreOutputLevel } from '../../lib/outputLevel'
 import { requestTransportStart, requestTransportStop } from '../../lib/transportController'
 import { useStudioStore } from '../../stores/useStudioStore'
 
@@ -567,10 +568,7 @@ export class GeneratorOrchestrator {
     // loses its ramp (StrictMode remount, start/stop thrash) must not leave the
     // global destination at -Infinity and silence the whole app.
     if (this.running) {
-      if (dest.volume.value < -60) {
-        console.warn('[Organism] destination was stuck at silence; restoring to 0 dB')
-        dest.volume.value = 0
-      }
+      if (dest.volume.value < -60) restoreOutputLevel()
       if (startTransport && transport.state !== 'started') {
         await requestTransportStart()
         this.startedTransport = true
@@ -592,9 +590,9 @@ export class GeneratorOrchestrator {
     // two settings disagreeing, with the smaller one winning. Raise-only.
     Tone.getContext().lookAhead = Math.max(Tone.getContext().lookAhead, 0.8)
 
-    // Start at 0 dB. The prior pre-mute-to-silence was hiding an initial
+    // Start at the player's own volume. A pre-mute here once hid an initial
     // transient, but when the ramp was skipped it silently bricked audio.
-    dest.volume.value = 0
+    restoreOutputLevel()
 
     // BPM is synced from TransportContext via the store (single source of truth).
     // Route through the store so the UI and Transport stay in lock-step.
