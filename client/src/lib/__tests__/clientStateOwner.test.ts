@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { bindClientStateToUser } from '../clientStateOwner';
+import { bindClientStateToUser, clearBackupsOnSignOut, GUEST_CLIENT_STATE_OWNER } from '../clientStateOwner';
 import { useProjectInbox, sendToProject } from '../projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
+import { studioBackupKeys } from '../studioBackupStorage';
+
+const OWNER_KEY = 'codedswitch-client-state-owner';
 
 // Security review 2026-10-07: the project inbox and the open cloud project are
 // persisted in the browser. On a shared computer, user B signing in after
@@ -27,17 +30,71 @@ describe('bindClientStateToUser', () => {
     expect(useStudioStore.getState().cloudProject?.id).toBe('proj-a');
   });
 
-  it("clears A's queued items and open project when B signs in", () => {
+  it("clears A's queued items, open project, and scoped backups when B signs in", () => {
     seedForUserA();
+    const aKeys = studioBackupKeys('user-a');
+    localStorage.setItem(aKeys.autosave, 'a-autosave');
+
     bindClientStateToUser('user-b');
+
     expect(useProjectInbox.getState().items).toHaveLength(0);
     expect(useStudioStore.getState().cloudProject).toBeNull();
+    expect(localStorage.getItem(aKeys.autosave)).toBeNull();
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-b');
   });
 
-  it('clears on sign-out', () => {
+  it('clears on sign-out, backups included, and resets ownership to the guest sentinel', () => {
     seedForUserA();
+    const aKeys = studioBackupKeys('user-a');
+    localStorage.setItem(aKeys.autosave, 'a-autosave');
+    localStorage.setItem('organism:savedSessions:meta', '[{"sessionId":"a"}]');
+
+    clearBackupsOnSignOut();
+    localStorage.setItem(aKeys.undoTimeline, 'late write from MIX');
     bindClientStateToUser(null);
+
+    expect(localStorage.getItem('organism:savedSessions:meta')).toBeNull();
+    expect(localStorage.getItem(aKeys.autosave)).toBeNull();
+    expect(localStorage.getItem(aKeys.undoTimeline)).toBeNull();
     expect(useProjectInbox.getState().items).toHaveLength(0);
     expect(useStudioStore.getState().cloudProject).toBeNull();
+    expect(localStorage.getItem(OWNER_KEY)).toBe(GUEST_CLIENT_STATE_OWNER);
+  });
+
+  it('an expired login keeps the backups for the same account, and only for it', () => {
+    seedForUserA();
+    const aKeys = studioBackupKeys('user-a');
+    localStorage.setItem(aKeys.autosave, 'a-autosave');
+    localStorage.setItem('unifiedStudioCheckpoints', 'a-old-style');
+
+    bindClientStateToUser(null);
+    bindClientStateToUser('user-a');
+    expect(localStorage.getItem(aKeys.autosave)).toBe('a-autosave');
+    expect(localStorage.getItem(aKeys.checkpoints)).toBe('a-old-style');
+
+    bindClientStateToUser(null);
+    bindClientStateToUser('user-b');
+    expect(localStorage.getItem(aKeys.autosave)).toBeNull();
+    expect(localStorage.getItem(aKeys.checkpoints)).toBeNull();
+  });
+
+  it("preserves a guest's queued work across first sign-in", () => {
+    bindClientStateToUser(null);
+    sendToProject({ kind: 'audio', trackId: 'guest-take', name: 'Guest take', audioUrl: '/guest.webm', source: 'test' });
+
+    bindClientStateToUser('user-b');
+
+    expect(useProjectInbox.getState().items).toHaveLength(1);
+    expect(useProjectInbox.getState().items[0].trackId).toBe('guest-take');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-b');
+  });
+
+  it('does not trust unowned pre-existing state when the first bind is an authenticated user', () => {
+    sendToProject({ kind: 'audio', trackId: 'unknown', name: 'Unknown take', audioUrl: '/unknown.webm', source: 'test' });
+
+    bindClientStateToUser('user-b');
+
+    expect(useProjectInbox.getState().items).toHaveLength(0);
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-b');
   });
 });

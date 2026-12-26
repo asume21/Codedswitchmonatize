@@ -270,12 +270,13 @@ export default function SampleLibraryPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => handlePreview(sample)}
+                    aria-label={playingUrl === sample.url ? `Stop preview of ${sample.name}` : `Preview ${sample.name}`}
                     className="flex-1 border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/20"
                   >
                     {playingUrl === sample.url ? (
-                      <Pause className="w-4 h-4" />
+                      <Pause className="w-4 h-4" aria-hidden="true" />
                     ) : (
-                      <Play className="w-4 h-4" />
+                      <Play className="w-4 h-4" aria-hidden="true" />
                     )}
                   </Button>
 
@@ -283,9 +284,10 @@ export default function SampleLibraryPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => handleAddSample(sample)}
+                    aria-label={`Add ${sample.name} to project`}
                     className="border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/20"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4" aria-hidden="true" />
                   </Button>
                 </div>
               </div>

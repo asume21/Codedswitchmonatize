@@ -61,10 +61,13 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Package } from 'lucide-react';
 import { useTransport } from '@/contexts/TransportContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { studioBackupKeys } from '@/lib/studioBackupStorage';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { UndoManager } from '@/lib/UndoManager';
 import 'react-resizable/css/styles.css';
+import { replayForMix } from '@/lib/mixEvents';
 import { getTimelineRecorder, type RecorderState } from '@/lib/timelineRecorder';
 import AudioDetector from './AudioDetector';
 import AstutelyChatbot from '../ai/AstutelyChatbot';
@@ -117,13 +120,10 @@ const LEGACY_WORKFLOW_ID_MAP: Record<string, WorkflowPreset['id']> = {
 };
 
 const DEFAULT_TRACK_HEIGHT = 180;
-const STUDIO_AUTOSAVE_KEY = 'unifiedStudioAutosave';
 const STUDIO_AUTOSAVE_INTERVAL_MS = 30000;
 const STUDIO_AUTOSAVE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const STUDIO_CHECKPOINTS_KEY = 'unifiedStudioCheckpoints';
 const STUDIO_MAX_CHECKPOINTS = 10;
 const STUDIO_BOUNCE_SETTINGS_KEY = 'studio:bounce:settings:v1';
-const STUDIO_UNDO_TIMELINE_KEY = 'unifiedStudioUndoTimeline';
 const STUDIO_MAX_UNDO_ENTRIES = 100;
 
 type ClipType = 'midi' | 'audio';
@@ -485,6 +485,11 @@ export default function UnifiedStudioWorkspace() {
   const [, navigate] = useLocation();
   const currentKey = useStudioStore((s) => s.key);
   const { toast } = useToast();
+  const { subscription } = useAuth();
+  const backupOwnerId = subscription?.userId ?? null;
+  const backupKeys = useMemo(() => backupOwnerId ? studioBackupKeys(backupOwnerId) : null, [backupOwnerId]);
+  const [undoTimelineLoadedKey, setUndoTimelineLoadedKey] = useState<string | null>(null);
+  const [autosaveRecoveryReadyKey, setAutosaveRecoveryReadyKey] = useState<string | null>(null);
   const {
     tempo,
     setTempo: setTransportTempo,
@@ -513,20 +518,27 @@ export default function UnifiedStudioWorkspace() {
     isSynced: tracksSynced,
   } = useTracks();
 
+  const tracksRef = useRef<StudioTrack[]>(tracks as StudioTrack[]);
+  useEffect(() => {
+    tracksRef.current = tracks as StudioTrack[];
+  }, [tracks]);
+
   const setTracks = useCallback((next: StudioTrack[] | ((prev: StudioTrack[]) => StudioTrack[])) => {
     if (!undoManagerRef.current) {
       undoManagerRef.current = new UndoManager<StudioTrack[]>();
     }
 
+    const currentTracks = tracksRef.current;
     let nextTracks: StudioTrack[];
     if (typeof next === 'function') {
-      nextTracks = (next as (prev: StudioTrack[]) => StudioTrack[])(tracks as StudioTrack[]);
+      nextTracks = (next as (prev: StudioTrack[]) => StudioTrack[])(currentTracks);
     } else {
       nextTracks = next;
     }
+    tracksRef.current = nextTracks;
 
     if (!isRestoringTracksRef.current) {
-      const currentSnapshot = tracks.map(t => ({ ...t }));
+      const currentSnapshot = currentTracks.map(t => ({ ...t }));
       undoManagerRef.current.record(currentSnapshot);
       setTrackHistory((prev) => [...prev, currentSnapshot].slice(-STUDIO_MAX_UNDO_ENTRIES));
       setTrackFuture([]);
@@ -536,7 +548,7 @@ export default function UnifiedStudioWorkspace() {
 
     const nextIds = new Set(nextTracks.map((t) => t.id));
 
-    tracks.forEach((track) => {
+    currentTracks.forEach((track) => {
       if (!nextIds.has(track.id)) {
         removeTrackFromStore(track.id);
       }
@@ -554,7 +566,7 @@ export default function UnifiedStudioWorkspace() {
         data: track.data,
       };
 
-      if (tracks.some((existing) => existing.id === track.id)) {
+      if (currentTracks.some((existing) => existing.id === track.id)) {
         updateTrackInStore(track.id, {
           name: track.name,
           muted: track.muted,
@@ -587,7 +599,7 @@ export default function UnifiedStudioWorkspace() {
         });
       }
     });
-  }, [tracks, addTrackToStore, updateTrackInStore, removeTrackFromStore]);
+  }, [addTrackToStore, updateTrackInStore, removeTrackFromStore]);
 
   const timelineAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timelinePremixCacheRef = useRef(new AudioPremixCache());
@@ -1259,31 +1271,45 @@ export default function UnifiedStudioWorkspace() {
   };
 
   useEffect(() => {
+    if (!backupKeys) {
+      setTrackHistory([]);
+      setTrackFuture([]);
+      setUndoTimelineLoadedKey(null);
+      return;
+    }
+
+    let history: StudioTrack[][] = [];
+    let future: StudioTrack[][] = [];
     try {
-      const raw = localStorage.getItem(STUDIO_UNDO_TIMELINE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<{ history: StudioTrack[][]; future: StudioTrack[][] }>;
-      if (Array.isArray(parsed.history)) {
-        setTrackHistory(parsed.history.slice(-STUDIO_MAX_UNDO_ENTRIES));
-      }
-      if (Array.isArray(parsed.future)) {
-        setTrackFuture(parsed.future.slice(0, STUDIO_MAX_UNDO_ENTRIES));
+      const raw = localStorage.getItem(backupKeys.undoTimeline);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<{ history: StudioTrack[][]; future: StudioTrack[][] }>;
+        if (Array.isArray(parsed.history)) {
+          history = parsed.history.slice(-STUDIO_MAX_UNDO_ENTRIES);
+        }
+        if (Array.isArray(parsed.future)) {
+          future = parsed.future.slice(0, STUDIO_MAX_UNDO_ENTRIES);
+        }
       }
     } catch {
       // ignore invalid persisted undo timeline payloads
     }
-  }, []);
+    setTrackHistory(history);
+    setTrackFuture(future);
+    setUndoTimelineLoadedKey(backupKeys.undoTimeline);
+  }, [backupKeys]);
 
   useEffect(() => {
+    if (!backupKeys || undoTimelineLoadedKey !== backupKeys.undoTimeline) return;
     try {
-      localStorage.setItem(STUDIO_UNDO_TIMELINE_KEY, JSON.stringify({
+      localStorage.setItem(backupKeys.undoTimeline, JSON.stringify({
         history: trackHistory.slice(-STUDIO_MAX_UNDO_ENTRIES),
         future: trackFuture.slice(0, STUDIO_MAX_UNDO_ENTRIES),
       }));
     } catch {
       // ignore non-blocking undo timeline persistence failures
     }
-  }, [trackHistory, trackFuture]);
+  }, [trackHistory, trackFuture, backupKeys, undoTimelineLoadedKey]);
 
   useEffect(() => {
     const handleFocusTrack = (event: Event) => {
@@ -1315,6 +1341,8 @@ export default function UnifiedStudioWorkspace() {
     window.addEventListener('studio:focusTrack', handleFocusTrack as EventListener);
     return () => window.removeEventListener('studio:focusTrack', handleFocusTrack as EventListener);
   }, []);
+  // Both listeners above are on: run what was asked for from another tab.
+  useEffect(() => replayForMix(), []);
 
   // Workflow Selector State
   const [showWorkflowSelector, setShowWorkflowSelector] = useState(false);
@@ -2352,20 +2380,22 @@ export default function UnifiedStudioWorkspace() {
   }, [toast]);
 
   const saveAutosaveSnapshot = useCallback(() => {
+    if (!backupKeys) return;
     try {
       const snapshot = {
         savedAt: Date.now(),
         projectData: buildProjectData(),
       };
-      localStorage.setItem(STUDIO_AUTOSAVE_KEY, JSON.stringify(snapshot));
+      localStorage.setItem(backupKeys.autosave, JSON.stringify(snapshot));
     } catch {
       warnLocalStorageFull();
     }
-  }, [buildProjectData, warnLocalStorageFull]);
+  }, [backupKeys, buildProjectData, warnLocalStorageFull]);
 
   const pushProjectCheckpoint = useCallback((reason: 'autosave' | 'manual-save' | 'restore') => {
+    if (!backupKeys) return;
     try {
-      const raw = localStorage.getItem(STUDIO_CHECKPOINTS_KEY);
+      const raw = localStorage.getItem(backupKeys.checkpoints);
       const existing = raw ? JSON.parse(raw) as Array<{ createdAt: number; reason: string; projectData: unknown }> : [];
       const checkpoint = {
         createdAt: Date.now(),
@@ -2375,17 +2405,18 @@ export default function UnifiedStudioWorkspace() {
 
       const next = [checkpoint, ...existing].slice(0, STUDIO_MAX_CHECKPOINTS);
       try {
-        localStorage.setItem(STUDIO_CHECKPOINTS_KEY, JSON.stringify(next));
+        localStorage.setItem(backupKeys.checkpoints, JSON.stringify(next));
       } catch {
         // Storage full: keep fewer checkpoints rather than none.
-        localStorage.setItem(STUDIO_CHECKPOINTS_KEY, JSON.stringify(next.slice(0, 2)));
+        localStorage.setItem(backupKeys.checkpoints, JSON.stringify(next.slice(0, 2)));
       }
     } catch {
       warnLocalStorageFull();
     }
-  }, [buildProjectData, warnLocalStorageFull]);
+  }, [backupKeys, buildProjectData, warnLocalStorageFull]);
 
   useEffect(() => {
+    if (!backupKeys || autosaveRecoveryReadyKey !== backupKeys.autosave) return;
     saveAutosaveSnapshot();
     pushProjectCheckpoint('autosave');
     const timer = window.setInterval(() => {
@@ -2394,7 +2425,7 @@ export default function UnifiedStudioWorkspace() {
     }, STUDIO_AUTOSAVE_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [saveAutosaveSnapshot, pushProjectCheckpoint]);
+  }, [backupKeys, autosaveRecoveryReadyKey, saveAutosaveSnapshot, pushProjectCheckpoint]);
 
   // Account autosave: once a project lives in the user's account, keep it
   // current every 30s when something changed. The browser snapshot above stays
@@ -2423,40 +2454,39 @@ export default function UnifiedStudioWorkspace() {
     return () => window.clearInterval(timer);
   }, [cloudProject, buildProjectData, toast]);
 
-  const autosaveCheckedRef = useRef(false);
+  const autosaveCheckedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (autosaveCheckedRef.current) return;
-    autosaveCheckedRef.current = true;
+    const autosaveKey = backupKeys?.autosave;
+    if (!autosaveKey || autosaveCheckedKeyRef.current === autosaveKey) return;
+    autosaveCheckedKeyRef.current = autosaveKey;
 
     try {
-      const raw = localStorage.getItem(STUDIO_AUTOSAVE_KEY);
-      if (!raw) return;
+      const raw = localStorage.getItem(autosaveKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { savedAt?: number; projectData?: any };
+        const savedAt = typeof parsed?.savedAt === 'number' ? parsed.savedAt : null;
+        const isCurrent = savedAt !== null && Date.now() - savedAt <= STUDIO_AUTOSAVE_MAX_AGE_MS;
+        const hasRecoverableContent =
+          Array.isArray(parsed?.projectData?.tracks) && parsed.projectData.tracks.length > 0;
 
-      const parsed = JSON.parse(raw) as { savedAt?: number; projectData?: any };
-      if (!parsed?.savedAt || !parsed?.projectData) return;
-
-      if (Date.now() - parsed.savedAt > STUDIO_AUTOSAVE_MAX_AGE_MS) {
-        return;
+        if (savedAt !== null && parsed?.projectData && isCurrent && hasRecoverableContent) {
+          const shouldRestore = window.confirm('Recovered autosave found. Restore the previous session?');
+          if (shouldRestore) {
+            applyProjectData(parsed.projectData);
+            pushProjectCheckpoint('restore');
+            toast({
+              title: 'Recovered Autosave',
+              description: 'Restored your previous studio session from autosave.',
+            });
+          }
+        }
       }
-
-      const hasRecoverableContent =
-        Array.isArray(parsed.projectData?.tracks) && parsed.projectData.tracks.length > 0;
-      if (!hasRecoverableContent) return;
-
-      const shouldRestore = window.confirm('Recovered autosave found. Restore the previous session?');
-      if (!shouldRestore) return;
-
-      applyProjectData(parsed.projectData);
-      pushProjectCheckpoint('restore');
-      toast({
-        title: 'Recovered Autosave',
-        description: 'Restored your previous studio session from autosave.',
-      });
     } catch {
       // ignore corrupted autosave payloads
     }
-     
-  }, []);
+
+    setAutosaveRecoveryReadyKey(autosaveKey);
+  }, [backupKeys, applyProjectData, pushProjectCheckpoint, toast]);
 
   const handleNewProject = () => {
     if (confirm('Create new project? This will clear all tracks.')) {

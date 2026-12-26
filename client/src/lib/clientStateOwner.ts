@@ -7,31 +7,86 @@
  * vocal URLs included) into B's project and keep A's project "open" (security
  * review of the inbox commit, 2026-10-07). AuthProvider calls this whenever
  * auth settles: a different user, or signing out, clears that state.
+ *
+ * Studio backups (autosave, checkpoints, undo) are stored per account, so an
+ * expired login keeps them: they may be the only copy of unsaved work. They go
+ * when the person presses Sign out, or when a different account signs in.
  */
 import { useProjectInbox } from '@/lib/projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { clearBoothTakes } from '@/components/studio/boothTakesStore';
+import {
+  migrateLegacyStudioBackupStateForUser,
+  removeLegacyStudioBackupState,
+  removeOtherStudioBackupState,
+} from '@/lib/studioBackupStorage';
 
 const OWNER_KEY = 'codedswitch-client-state-owner';
+export const GUEST_CLIENT_STATE_OWNER = '__codedswitch_guest__';
+
+function readPreviousOwner(): string | null {
+  try {
+    return localStorage.getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearOwnedClientState(): void {
+  useProjectInbox.setState({ items: [] });
+  useStudioStore.getState().setCloudProject(null);
+  clearBoothTakes();
+  try {
+    localStorage.removeItem('organism:savedSessions:meta');
+  } catch { /* storage unavailable */ }
+}
+
+/** Unscoped backups from before 2026-12-26 belong to the last known account. */
+function reconcileLegacyBackupState(userId: string | null, previous: string | null): void {
+  try {
+    if (previous && previous !== GUEST_CLIENT_STATE_OWNER && (userId === null || userId === previous)) {
+      migrateLegacyStudioBackupStateForUser(previous);
+    } else {
+      removeLegacyStudioBackupState();
+    }
+  } catch { /* storage unavailable */ }
+}
+
+function writeOwner(owner: string): void {
+  try {
+    localStorage.setItem(OWNER_KEY, owner);
+  } catch { /* storage unavailable */ }
+}
+
+let signedOutOnPurpose = false;
+
+/** Call when the person presses Sign out (not when a login expires). */
+export function clearBackupsOnSignOut(): void {
+  signedOutOnPurpose = true;
+  try {
+    removeOtherStudioBackupState(null);
+    removeLegacyStudioBackupState();
+  } catch { /* storage unavailable */ }
+}
 
 export function bindClientStateToUser(userId: string | null): void {
-  let previous: string | null = null;
-  try {
-    previous = localStorage.getItem(OWNER_KEY);
-  } catch {
-    // storage unavailable — fall through and clear to be safe
+  const previous = readPreviousOwner();
+  const nextOwner = userId ?? GUEST_CLIENT_STATE_OWNER;
+  const effectivePrevious = previous ?? (userId === null ? GUEST_CLIENT_STATE_OWNER : null);
+  const ownerChanged = effectivePrevious !== nextOwner;
+  const guestUpgrade = effectivePrevious === GUEST_CLIENT_STATE_OWNER && userId !== null;
+
+  if (ownerChanged && !guestUpgrade) {
+    clearOwnedClientState();
   }
 
-  if (previous !== userId) {
-    useProjectInbox.setState({ items: [] });
-    useStudioStore.getState().setCloudProject(null);
-    clearBoothTakes();
+  reconcileLegacyBackupState(userId, previous);
+  if (userId !== null) {
+    signedOutOnPurpose = false;
+    try { removeOtherStudioBackupState(userId); } catch { /* storage unavailable */ }
+  } else if (signedOutOnPurpose) {
+    // Again: MIX may have autosaved between the press and this.
+    clearBackupsOnSignOut();
   }
-
-  try {
-    if (userId) localStorage.setItem(OWNER_KEY, userId);
-    else localStorage.removeItem(OWNER_KEY);
-  } catch {
-    // ignore — state was already cleared above when ownership was unknown
-  }
+  writeOwner(nextOwner);
 }

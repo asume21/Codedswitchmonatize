@@ -32,7 +32,7 @@ import path from 'path';
  *  `/data`, one directory too high; harmless while LOCAL_OBJECTS_DIR is set,
  *  but it would have silently resolved every path to the wrong root the moment
  *  it was not. Same rule as index.ts:22, index.prod.ts:144, routes.ts:764. */
-function objectsDir(): string {
+export function objectsDir(): string {
   return process.env.LOCAL_OBJECTS_DIR
     || (fs.existsSync('/data')
       ? path.resolve('/data', 'objects')

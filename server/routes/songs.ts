@@ -19,6 +19,7 @@ import { deductCredits, refundFailedRender, requireCredits } from "../middleware
 import { CREDIT_COSTS } from "../services/credits";
 import { masterAudioFile, MASTERING_DEFAULTS } from "../services/mastering";
 import { resolveLocalAudioPath } from "../services/audioPathResolver";
+import { convertToMp3 } from "../services/mp3Conversion";
 
 export function createSongRoutes(storage: IStorage) {
   const router = Router();
@@ -821,11 +822,8 @@ export function createSongRoutes(storage: IStorage) {
         try {
           console.log(`🔄 Converting: ${song.name} (${song.format || 'unknown format'})`);
           
-          // Generate a unique file ID for this conversion
-          const fileId = `migrated-${song.id}-${Date.now()}`;
-          
           // Attempt conversion
-          const convertedUrl = await convertToMp3WithCustomId(song.originalUrl, fileId);
+          const convertedUrl = await convertToMp3(song.originalUrl);
           
           // Update the song in database
           await storage.updateSong(song.id, {
@@ -986,141 +984,6 @@ export function createSongRoutes(storage: IStorage) {
   });
 
   return router;
-}
-
-// Helper function to convert with custom fileId (for on-demand conversion)
-async function convertToMp3WithCustomId(inputURL: string, fileId: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const objectsDir = process.env.LOCAL_OBJECTS_DIR || join(process.cwd(), 'objects');
-    const convertedDir = join(objectsDir, 'converted');
-    
-    // Sanitize fileId to prevent directory traversal but allow nested structure if needed
-    // But simpler is to just flatten the structure for converted files
-    const safeFileId = fileId.replace(/[^a-zA-Z0-9-_\.]/g, '_');
-    
-    if (!existsSync(convertedDir)) {
-      mkdirSync(convertedDir, { recursive: true });
-    }
-
-    const outputPath = join(convertedDir, `${safeFileId}.mp3`);
-
-    // Convert API URL to file system path
-    let inputPath = inputURL;
-    if (inputURL.startsWith('/api/internal/uploads/')) {
-      const objectKey = decodeURIComponent(inputURL.replace('/api/internal/uploads/', ''));
-      inputPath = join(objectsDir, objectKey);
-      console.log(`📁 Converted URL to path: ${inputURL} → ${inputPath}`);
-    }
-
-    // Check if input file exists
-    if (!existsSync(inputPath)) {
-      console.error('❌ Input file not found:', inputPath);
-      reject(new Error(`Input file not found: ${inputPath}`));
-      return;
-    }
-    
-    console.log('🎵 Starting FFmpeg conversion:', inputPath, '→', outputPath);
-
-    const timeout = setTimeout(() => {
-      console.error('❌ FFmpeg conversion timeout after 120s');
-      reject(new Error('FFmpeg conversion timeout'));
-    }, 120000);
-
-    ffmpeg(inputPath)
-      .toFormat('mp3')
-      .audioCodec('libmp3lame')
-      .audioBitrate('192k')
-      .on('start', (cmd: string) => {
-        console.log('🎬 FFmpeg started:', cmd);
-      })
-      .on('progress', (progress: any) => {
-        if (progress.percent) {
-          console.log(`⏳ FFmpeg progress: ${Math.round(progress.percent)}%`);
-        }
-      })
-      .on('error', (err: Error) => {
-        clearTimeout(timeout);
-        console.error('❌ FFmpeg error:', err.message);
-        reject(err);
-      })
-      .on('end', () => {
-        clearTimeout(timeout);
-        console.log('✅ FFmpeg conversion finished');
-        // Use the safe ID for the serving URL
-        const serveURL = `/api/songs/converted/${safeFileId}`;
-        console.log('📡 Converted file will be served at:', serveURL);
-        resolve(serveURL);
-      })
-      .save(outputPath);
-  });
-}
-
-// Helper function to convert any audio format to MP3
-async function convertToMp3(inputURL: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Store converted files in persistent objects directory instead of temp
-    const objectsDir = process.env.LOCAL_OBJECTS_DIR || join(process.cwd(), 'objects');
-    const convertedDir = join(objectsDir, 'converted');
-    if (!existsSync(convertedDir)) {
-      mkdirSync(convertedDir, { recursive: true });
-    }
-
-    const fileId = Date.now().toString();
-    const outputPath = join(convertedDir, `${fileId}.mp3`);
-
-    // Convert API URL to file system path
-    // Example: /api/internal/uploads/songs%2F123.m4a → /home/runner/workspace/objects/songs/123.m4a
-    let inputPath = inputURL;
-    if (inputURL.startsWith('/api/internal/uploads/')) {
-      const objectKey = decodeURIComponent(inputURL.replace('/api/internal/uploads/', ''));
-      const objectsDir = process.env.LOCAL_OBJECTS_DIR || join(process.cwd(), 'objects');
-      inputPath = join(objectsDir, objectKey);
-      console.log(`📁 Converted URL to path: ${inputURL} → ${inputPath}`);
-    }
-
-    // Check if input file exists
-    if (!existsSync(inputPath)) {
-      console.error('❌ Input file not found:', inputPath);
-      reject(new Error(`Input file not found: ${inputPath}`));
-      return;
-    }
-    
-    console.log('🎵 Starting FFmpeg conversion:', inputPath, '→', outputPath);
-
-    // Set a timeout for the conversion (120 seconds for larger files)
-    const timeout = setTimeout(() => {
-      console.error('❌ FFmpeg conversion timeout after 120s');
-      reject(new Error('FFmpeg conversion timeout'));
-    }, 120000);
-
-    ffmpeg(inputPath)
-      .toFormat('mp3')
-      .audioCodec('libmp3lame')
-      .audioBitrate('192k')
-      .on('start', (cmd: string) => {
-        console.log('🎬 FFmpeg started:', cmd);
-      })
-      .on('progress', (progress: any) => {
-        if (progress.percent) {
-          console.log(`⏳ FFmpeg progress: ${Math.round(progress.percent)}%`);
-        }
-      })
-      .on('error', (err: Error) => {
-        clearTimeout(timeout);
-        console.error('❌ FFmpeg error:', err.message);
-        reject(err);
-      })
-      .on('end', () => {
-        clearTimeout(timeout);
-        console.log('✅ FFmpeg conversion finished');
-        // Return a URL that can be served by the browser
-        // Use relative URL so it works in any environment
-        const serveURL = `/api/songs/converted/${fileId}`;
-        console.log('📡 Converted file will be served at:', serveURL);
-        resolve(serveURL);
-      })
-      .save(outputPath);
-  });
 }
 
 // Basic SSRF guardrails for external fetches
