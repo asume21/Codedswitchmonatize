@@ -8,6 +8,7 @@ import { createToneMock, mockGainRampTo, mockFilterFreqRampTo } from './__mocks_
 
 vi.mock('tone', () => createToneMock())
 
+import * as Tone from 'tone'
 import { TextureGenerator, buildTextureBedVoicing, castPad } from '../TextureGenerator'
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -45,6 +46,26 @@ describe('TextureGenerator', () => {
 
   it('has correct generator name', () => {
     expect(gen.name).toBe(GeneratorName.Texture)
+  })
+
+  it('re-strikes a 2-bar pad when the recording cannot ring that long', () => {
+    // The mock has no Tone.Time, so a bar is the 2 s fallback.
+    const strikes = (ringSec: number) => {
+      const pad = new TextureGenerator() as any
+      pad.setEnabled(true)
+      const schedule = vi.spyOn(Tone.getTransport(), 'scheduleRepeat')
+      vi.spyOn(Tone, 'getTransport').mockReturnValue({ ...Tone.getTransport(), scheduleRepeat: schedule } as any)
+      pad.sectionPadHoldBars = 2
+      const trigger = vi.fn()
+      pad.padSampler = { isLoaded: true, ringSec, releaseAll: vi.fn(), triggerAttackRelease: trigger }
+      pad.startPadLoop()
+      const bar = schedule.mock.calls.at(-1)![0] as (time: number) => void
+      bar(1); bar(3)
+      vi.restoreAllMocks()
+      return trigger.mock.calls.map((c) => c[1])
+    }
+    expect(strikes(2.7)).toEqual(['1m', '1m'])
+    expect(strikes(9)).toEqual(['2m'])
   })
 
   it('DORMANT → gain ramps to 0', () => {

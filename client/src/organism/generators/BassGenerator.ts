@@ -1,6 +1,7 @@
 // Section 04 — Bass Generator
 
 import * as Tone from 'tone'
+import { VoiceGate } from './VoiceGate'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }      from './GeneratorBase'
 import { GeneratorName, BassBehavior } from './types'
@@ -108,6 +109,9 @@ export class BassGenerator extends GeneratorBase {
   // setSubLevel(); 808 styles use 0 (the 808 already IS the sub).
   private subSynth!: Tone.MonoSynth
   private subGain!: Tone.Gain
+  // Unplugged until used: most styles run on the sampler with no sub layer.
+  private subGate!: VoiceGate
+  private fallbackGate!: VoiceGate
   private currentSubLevel: number = 0
 
   private isCurrentVoiceSampler: boolean = false
@@ -273,7 +277,7 @@ export class BassGenerator extends GeneratorBase {
       },
     })
     this.fallbackSynth.volume.value = -7
-    this.fallbackSynth.connect(this.filter)
+    this.fallbackGate = new VoiceGate(this.fallbackSynth, this.filter)
 
     // Sub layer — pure sine, routed CLEAN to output (no bass filter/distortion)
     // so it stays a tight fundamental. Gain starts at 0; setSubLevel() opens it
@@ -287,7 +291,7 @@ export class BassGenerator extends GeneratorBase {
     this.subSynth.volume.value = -2
     this.subGain = new Tone.Gain(0)
     this.subSynth.connect(this.subGain)
-    this.subGain.connect(this.output)
+    this.subGate = new VoiceGate(this.subGain, this.output)
 
     this.setOutputLevel(0)
 
@@ -386,7 +390,6 @@ export class BassGenerator extends GeneratorBase {
     if (!this.isCurrentVoiceSampler) {
       const cutoff = getBassFilterCutoff(physics.mode, physics.pocket)
       if (Math.abs(cutoff - this.lastFilterCutoff) > 15) {
-        this.filter.frequency.cancelScheduledValues(Tone.now())
         this.filter.frequency.rampTo(cutoff, 0.4)
         this.lastFilterCutoff = cutoff
       }
@@ -819,6 +822,7 @@ export class BassGenerator extends GeneratorBase {
       if (this.currentSubLevel > 0) {
         const subNote = this.toSubNote(playableNote)
         if (subNote) {
+          this.subGate.open(Math.max(0, scheduledTime) + durSec + 1)
           try { this.subSynth.triggerAttackRelease(subNote, event.dur, Math.max(0, scheduledTime), pocketVelocity) }
           catch { /* monophonic retrigger race — safe to drop */ }
         }
@@ -1045,7 +1049,7 @@ export class BassGenerator extends GeneratorBase {
     const linear = db === -Infinity ? 0 : Math.pow(10, db / 20)
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
-    this.output.gain.cancelScheduledValues(Tone.now())
+    // rampTo carries on from a ramp in progress; cancelling first would discard it.
     this.output.gain.rampTo(linear, 0.35)
   }
 
@@ -1060,7 +1064,10 @@ export class BassGenerator extends GeneratorBase {
   /** Return the best available bass voice: real 808 sampler > loaded sampler > synth > fallback. */
   private getActiveVoice(): Tone.MonoSynth | LoadableSampler | Real808BassSampler {
     if (this.use808Active && this.real808Sampler?.isLoaded()) return this.real808Sampler
-    return this.isSamplerReady() ? this.synth : this.fallbackSynth
+    if (this.isSamplerReady()) return this.synth
+    // Longer than any bass note (two bars at 60 BPM is 8 s).
+    this.fallbackGate.open(Tone.now() + 12)
+    return this.fallbackSynth
   }
 
   dispose(): void {
@@ -1082,6 +1089,8 @@ export class BassGenerator extends GeneratorBase {
     this.lfo.dispose()
     this.lfoGain.dispose()
     this.synth.dispose()
+    this.fallbackGate.dispose()
+    this.subGate.dispose()
     this.fallbackSynth.dispose()
     this.disposeReal808Sampler()
     this.subSynth.dispose()

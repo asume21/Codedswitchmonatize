@@ -439,7 +439,7 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
   // (a beat-3 kick turns boom-bap into house), never near the skeleton's own
   // hits. That keeps the pocket locked while making the kick agree with what the
   // bass is landing on and the chords are answering.
-  const cell = getSongCell(ctx.sectionName, ctx.subGenre, ctx.rng, ctx.density)
+  const cell = getSongCell(ctx.sectionName, ctx.subGenre)
   const kickMotif: number[] = cell.accents
     .filter(s => s !== 0 && s % 4 !== 0 && !protectedSlots.has(s))
     .slice(0, 2)

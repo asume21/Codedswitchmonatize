@@ -78,7 +78,7 @@ describe('ChannelStrip', () => {
 
   it('dispose() cleans up all Tone.js nodes without error', () => {
     expect(() => strip.dispose()).not.toThrow()
-    // 10 nodes: input, highpass, lowShelf, midPeak, highShelf, compressor, panner, fader, analyser, output
-    expect(mockDispose).toHaveBeenCalledTimes(10)
+    // 11 nodes: input, highpass x2 (-24 dB), lowShelf, midPeak, highShelf, compressor, panner, fader, analyser, output
+    expect(mockDispose).toHaveBeenCalledTimes(11)
   })
 })

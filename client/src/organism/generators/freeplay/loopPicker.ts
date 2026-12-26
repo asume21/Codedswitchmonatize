@@ -1,0 +1,96 @@
+// Make several loops, keep the best one (loop brief, 2026-12-23).
+//
+// A rap beat is a pure function of the session salt, so choosing a beat is
+// choosing a number: write the four bars each candidate would play, score them
+// (loopScore.ts), and start the band on the winner. Notes only, no audio, so
+// it runs before the first sound. The salt is still drawn at random, so every
+// start is a new beat; it is just never the weakest of the bunch.
+import { buildFreeplayBassNotes } from './BassImproviser'
+import { buildFreeplayMelodyNotes } from './MelodyImproviser'
+import { scoreLoop, type LoopNote, type LoopSketch } from './loopScore'
+import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberry32, setSessionSalt } from './utils'
+import { settleOnChord } from '../melody/chordFit'
+import { getRapStyle } from '../rap/rapStyles'
+import type { ScheduledNote } from '../types'
+
+/** Enough to skip the weak loops, few enough to stay unnoticeable at Wake. */
+export const LOOP_CANDIDATES = 24
+/** Any tune this close to the best is good enough: the score rules out weak
+ *  loops, it does not get to have a favourite. */
+const GOOD_ENOUGH = 0.06
+
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+
+function toLoopNote(n: ScheduledNote, atBar: number): LoopNote {
+  const [bar, beat, sub] = n.time.split(':').map(Number)
+  const [, name, octave] = /^([A-G]#?)(-?\d+)$/.exec(n.pitch) ?? ['', 'C', '4']
+  return {
+    at: (atBar + bar) * 16 + beat * 4 + Math.floor(sub),
+    dur: durationToSixteenths(n.duration),
+    midi: (Number(octave) + 1) * 12 + NAMES.indexOf(name),
+  }
+}
+
+/** The four bars this salt would play in the verse, or null outside rap styles. */
+export function sketchLoop(subGenre: string, salt: number, userScale?: readonly number[] | null): LoopSketch | null {
+  const style = getRapStyle(subGenre)
+  if (!style) return null
+  const before = getSessionSalt()
+  setSessionSalt(salt)
+  try {
+    const scale = userScale?.length ? [...userScale] : style.scale
+    // The same two-bar riff MelodyGenerator holds (see holdsRiff there).
+    const riff = buildFreeplayMelodyNotes({
+      rootMidi: 36, chordIntervals: [0, 3, 7], bars: 2, swing: 0, subGenre, energy: 0.7, density: 0.7,
+      sectionName: 'verse', motifSeed: 0, kickTimes16ths: [], scaleIntervals: scale, keyPitchClass: 0,
+      chordDegrees: [], preferredDegrees: [], octave: 5, length16ths: 32, behavior: 'lead',
+      rng: mulberry32(hashString(`riff:${subGenre}`) + salt),
+    })
+    // Harmony as the Conductor picks it: a 7-note scale voices the chords.
+    const chordScale = scale.length === 7 ? scale : style.scale
+    const degrees = style.progressions[Math.abs(salt) % style.progressions.length]
+    const rootAt = (i: number) => 36 + chordScale[degrees[i % degrees.length] % 7]
+    const bass: LoopNote[] = []
+    const slides: number[] = []
+    for (let bar = 0, i = 0; bar < 4; bar += style.barsPerChord, i++) {
+      const seed = hashString(`bass:verse:0:${subGenre}`)
+      for (const n of buildFreeplayBassNotes({
+        rootMidi: rootAt(i), nextRootMidi: rootAt(i + 1), chordIntervals: [0, 3, 7], bars: style.barsPerChord, swing: 0,
+        subGenre, energy: 0.7, density: 0.7, sectionName: 'verse', motifSeed: seed, kickTimes16ths: [], rng: mulberry32(seed + salt),
+      })) {
+        const note = toLoopNote(n, bar)
+        bass.push(note)
+        if (n.slideSemitones) slides.push(note.at + (n.slideAt16ths ?? 0))
+      }
+    }
+    return {
+      kicks: [0, 1, 2, 3].flatMap((b) => (b % 2 ? style.kicksB : style.kicksA).map((k) => b * 16 + k)),
+      bass,
+      // Notes that sit on a chord settle onto it, as MelodyGenerator.fitToChord does.
+      lead: [0, 2].flatMap((b) => riff.map((n) => toLoopNote(n, b))).map((n) => {
+        if (n.at % 4 !== 0 && n.dur < 2) return n
+        const deg = degrees[Math.floor(n.at / 16 / style.barsPerChord) % degrees.length]
+        return { ...n, midi: settleOnChord(n.midi, new Set([0, 2, 4].map((t) => chordScale[(deg + t) % 7]))) }
+      }),
+      slides,
+    }
+  } finally {
+    setSessionSalt(before)
+  }
+}
+
+/** Move the session onto one of the best of several loops. A pinned seed stays put. */
+export function pickBestLoop(subGenre: string, userScale?: readonly number[] | null, candidates = LOOP_CANDIDATES): number {
+  const start = getSessionSalt()
+  if (isSeedPinned() || !getRapStyle(subGenre)) return start
+  const rng = mulberry32(start)
+  const scored = Array.from({ length: candidates }, (_, i) => {
+    const salt = i === 0 ? start : Math.floor(rng() * 0x7fffffff)
+    const loop = sketchLoop(subGenre, salt, userScale)!
+    return { salt, tune: loop.lead.map((n) => `${n.at}:${n.midi}`).join(), total: scoreLoop(loop).total }
+  })
+  const best = Math.max(...scored.map((s) => s.total))
+  // One entry per tune, so a riff that many salts share is not picked more often.
+  const good = [...new Map(scored.filter((s) => s.total >= best - GOOD_ENOUGH).map((s) => [s.tune, s])).values()]
+  return setSessionSalt(good[Math.floor(rng() * good.length)].salt)
+}

@@ -54,6 +54,12 @@ export function setFreeplaySeed(seed: number | null): number {
   return sessionSalt
 }
 
+/** Move to a chosen salt without pinning it: the next start still rolls anew. */
+export function setSessionSalt(salt: number): number {
+  sessionSalt = salt
+  return sessionSalt
+}
+
 /** Whether a seed is currently pinned (same beat on every start). */
 export function isSeedPinned(): boolean {
   return pinnedSeed !== null

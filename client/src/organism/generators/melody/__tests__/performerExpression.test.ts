@@ -1,25 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { getPerformerExpressionConfig, isSustainedPitch, sixteenthPosOf } from '../performerExpression'
+import { getPerformerExpressionConfig, isSustainedPitch, sixteenthPosOf, vibratoDepthForCents } from '../performerExpression'
 
 describe('getPerformerExpressionConfig', () => {
   it('returns the tuned config for each known family', () => {
     expect(getPerformerExpressionConfig('bowed')).toEqual({
-      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoDepthCap: 0.35, downbeatAccent: 0,
+      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoCents: 18, downbeatAccent: 0,
     })
     expect(getPerformerExpressionConfig('wind')).toEqual({
-      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoDepthCap: 0.35, downbeatAccent: 0,
+      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoCents: 14, downbeatAccent: 0,
     })
     expect(getPerformerExpressionConfig('brass')).toEqual({
-      peakPosition: 0.72, restDensityMultiplier: 0.6, octaveRecastEnabled: true, vibratoDepthCap: 0.22, downbeatAccent: 0,
+      peakPosition: 0.72, restDensityMultiplier: 0.6, octaveRecastEnabled: true, vibratoCents: 10, downbeatAccent: 0,
     })
     expect(getPerformerExpressionConfig('keyboard')).toEqual({
-      peakPosition: 0.60, restDensityMultiplier: 1.4, octaveRecastEnabled: false, vibratoDepthCap: null, downbeatAccent: 0,
+      peakPosition: 0.60, restDensityMultiplier: 1.4, octaveRecastEnabled: false, vibratoCents: null, downbeatAccent: 0,
     })
     expect(getPerformerExpressionConfig('plucked')).toEqual({
-      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoDepthCap: null, downbeatAccent: 0.12,
+      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoCents: null, downbeatAccent: 0.12,
     })
     expect(getPerformerExpressionConfig('synth')).toEqual({
-      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoDepthCap: null, downbeatAccent: 0,
+      peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true, vibratoCents: null, downbeatAccent: 0,
     })
   })
 
@@ -208,5 +208,23 @@ describe('developPhraseCharacter', () => {
   it('never recasts register when octaveRecastEnabled is false (e.g. keyboard)', () => {
     const out = developPhraseCharacter(notes(), 1, false)
     expect(out.map(n => n.pitch)).toEqual(['C4', 'E4'])
+  })
+})
+
+describe('vibratoDepthForCents', () => {
+  /** What Tone.Vibrato does: a sine swings the delay across 0..5 ms, scaled by depth. */
+  const bendOf = (depth: number, rateHz: number) =>
+    1200 * Math.log2(1 + 2 * Math.PI * rateHz * 0.0025 * depth)
+
+  it('bends by the cents asked for, at any rate', () => {
+    for (const rate of [5, 6.5]) for (const cents of [10, 18, 25]) {
+      expect(bendOf(vibratoDepthForCents(cents, rate), rate)).toBeCloseTo(cents, 5)
+    }
+  })
+
+  it('keeps every family inside a real player\'s vibrato, soloed or not', () => {
+    for (const family of ['bowed', 'wind', 'brass']) {
+      expect(getPerformerExpressionConfig(family).vibratoCents! * 1.37).toBeLessThanOrEqual(30)
+    }
   })
 })

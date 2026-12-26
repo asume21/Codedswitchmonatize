@@ -201,7 +201,7 @@ function DesktopSurfaceRail({
       // ROUTES_WITH_OWN_NAV) because at ~54px it could not fit this 48px band
       // and always overhung the bar below. The right alignment is kept — it
       // matches the toolbars underneath, which are also right-weighted.
-      className="sticky top-0 z-40 flex items-center justify-end gap-3 border-b border-border bg-background/95 backdrop-blur px-4 h-12"
+      className="sticky top-0 z-40 flex items-center justify-end gap-3 border-b border-border bg-background/95 px-4 h-12"
     >
       <ul className="flex items-center gap-1">
         {SURFACES.map((s) => (
@@ -242,7 +242,7 @@ function MobileSurfaceTabs({
   return (
     <nav
       data-testid="studio-shell-tabs-mobile"
-      className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 backdrop-blur h-16"
+      className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 h-16"
     >
       {SURFACES.map((s) => (
         <SurfaceButton

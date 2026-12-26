@@ -38,10 +38,17 @@ describe('MasterBus', () => {
     bus0.dispose()
   })
 
+  it('the cutoff knob moves both halves of the -24 dB filter', () => {
+    bus.setFilterCutoff01(0)
+    const { hiCut, hiCut2 } = bus as unknown as Record<string, { frequency: { rampTo: ReturnType<typeof vi.fn> } }>
+    expect(hiCut.frequency.rampTo).toHaveBeenCalledWith(250, 0.05)
+    expect(hiCut2.frequency.rampTo).toHaveBeenCalledWith(250, 0.05)
+  })
+
   it('dispose() cleans up all nodes', () => {
     expect(() => bus.dispose()).not.toThrow()
-    // 12 nodes: input, masterGain, lowShelf, midCut, highShelf, hiCut,
+    // 13 nodes: input, masterGain, lowShelf, midCut, highShelf, hiCut x2 (-24 dB),
     // compressor, saturator, safetyClip, limiter, tapGain, analyser
-    expect(mockDispose).toHaveBeenCalledTimes(12)
+    expect(mockDispose).toHaveBeenCalledTimes(13)
   })
 })

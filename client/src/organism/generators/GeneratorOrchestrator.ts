@@ -31,12 +31,14 @@ import { loadRealInstruments } from '../instruments/realInstruments'
 import type { ArrangementPlan } from '@shared/arrangement'
 import type { LoopPack, LoopClip } from '@shared/loopPack'
 import { GeneratorBase } from './GeneratorBase'
+import { VoiceGate } from './VoiceGate'
 import type { GeneratorEvent } from '../session/types'
 import type { MelodicLoopPlayer } from '../loops/MelodicLoopPlayer'
 import type { AceStemLayer } from '../loops/AceStemLayer'
 import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
 import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey } from './freeplay/utils'
+import { pickBestLoop } from './freeplay/loopPicker'
 import { clearMotifs } from './freeplay/motif'
 import { setSampleCell, cellFromOnsetGrid, setSongCellStyle } from './freeplay/songCell'
 import { buildFreeplaySectionDrumHits, drumSectionSeedKey, DRUM_CORE_BARS } from './freeplay/DrumImproviser'
@@ -54,6 +56,8 @@ import { beatModeDrumDensity, beatModeMultiplier } from './beatMode'
  *  the same reason the drums use two — more makes every loop unique, which
  *  stops it being one tune. */
 const MELODY_VARIATIONS = 2
+/** How long a stopped band stays plugged in so its reverbs can ring out. */
+const SLEEP_TAIL_SEC = 3
 
 /** A seat that can be reimagined on its own. */
 export type ReimagineSeat = 'drums' | 'bass' | 'melody' | 'chord' | 'texture'
@@ -579,6 +583,7 @@ export class GeneratorOrchestrator {
       }
       return
     }
+    this.plugIn()
     await Tone.start()
 
     // Look-ahead controls scheduling headroom. 0.1s caused crackling when 5+
@@ -645,7 +650,9 @@ export class GeneratorOrchestrator {
     // back to zero so a pinned seed reproduces the beat EXACTLY. Must run
     // BEFORE the initial drum pattern below, or bar 1 plays the old session's
     // motif and self-heals a rebuild later.
-    const freeplaySeed = rerollSessionSalt()
+    // Several loops are written and scored first; the band starts on a good one.
+    rerollSessionSalt()
+    const freeplaySeed = pickBestLoop(startSubGenre, getConductor().getUserScale())
     clearMotifs()
     clearCompCounters()
     // Only the melody still counts phrases — it's the soloist, and it develops
@@ -770,6 +777,7 @@ export class GeneratorOrchestrator {
       requestTransportStop()
       this.startedTransport = false
     }
+    this.unplugAfterTails()
   }
 
   setMelodicLoopPlayer(player: MelodicLoopPlayer | null): void {
@@ -907,7 +915,8 @@ export class GeneratorOrchestrator {
   }
 
   reimagine(): number {
-    const seed = rerollSessionSalt()
+    rerollSessionSalt()
+    const seed = pickBestLoop(this.director.getState().subGenre, getConductor().getUserScale())
     const loopRows = (Object.keys(this._rowSources) as LoopInstrument[])
       .filter((r) => this._rowSources[r] === 'loop')
     // With loops in play the harmonic bed is set by the clips (or locked by
@@ -1125,6 +1134,8 @@ export class GeneratorOrchestrator {
     this.lastScheduledBreakBar = -1
 
     this.stop()
+    for (const { gate } of this.outputPlugs) gate.dispose()
+    this.outputPlugs.length = 0
     this.drum.dispose()
     this.bass.dispose()
     this.melody.dispose()
@@ -1822,44 +1833,76 @@ export class GeneratorOrchestrator {
     this.director.setGrooveLocked(locked)
   }
 
+  /**
+   * A sleeping band is unplugged from the mixer: the browser computes every
+   * node that can reach the speakers, and the silent band cost 20-40% of the
+   * audio thread. Plugged in from start() until its tails ring out after stop().
+   */
+  private readonly outputPlugs: { output: Tone.ToneAudioNode; destination: Tone.InputNode; gate: VoiceGate }[] = []
+  private awake = false
+
+  private connectOutput(output: Tone.ToneAudioNode, destination: Tone.InputNode): void {
+    const gate = new VoiceGate(output, destination)
+    this.outputPlugs.push({ output, destination, gate })
+    if (this.awake) gate.open(Infinity)
+  }
+
+  private disconnectOutput(output: Tone.ToneAudioNode, destination: Tone.InputNode): void {
+    const index = this.outputPlugs.findIndex((p) => p.output === output && p.destination === destination)
+    if (index < 0) return
+    const [{ gate }] = this.outputPlugs.splice(index, 1)
+    if (gate.isOpen) output.disconnect(destination)
+    gate.dispose()
+  }
+
+  private plugIn(): void {
+    this.awake = true
+    for (const { gate } of this.outputPlugs) gate.open(Infinity)
+  }
+
+  private unplugAfterTails(): void {
+    this.awake = false
+    for (const { gate } of this.outputPlugs) gate.closeAt(Tone.immediate() + SLEEP_TAIL_SEC)
+  }
+
   connectDrumOutput(destination: Tone.InputNode): void {
-    this.drum.output.connect(destination)
+    this.connectOutput(this.drum.output, destination)
   }
 
   disconnectDrumOutput(destination: Tone.InputNode): void {
-    this.drum.output.disconnect(destination)
+    this.disconnectOutput(this.drum.output, destination)
   }
 
   connectBassOutput(destination: Tone.InputNode): void {
-    this.bass.output.connect(destination)
+    this.connectOutput(this.bass.output, destination)
   }
 
   disconnectBassOutput(destination: Tone.InputNode): void {
-    this.bass.output.disconnect(destination)
+    this.disconnectOutput(this.bass.output, destination)
   }
 
   connectMelodyOutput(destination: Tone.InputNode): void {
-    this.melody.output.connect(destination)
+    this.connectOutput(this.melody.output, destination)
   }
 
   disconnectMelodyOutput(destination: Tone.InputNode): void {
-    this.melody.output.disconnect(destination)
+    this.disconnectOutput(this.melody.output, destination)
   }
 
   connectTextureOutput(destination: Tone.InputNode): void {
-    this.texture.output.connect(destination)
+    this.connectOutput(this.texture.output, destination)
   }
 
   disconnectTextureOutput(destination: Tone.InputNode): void {
-    this.texture.output.disconnect(destination)
+    this.disconnectOutput(this.texture.output, destination)
   }
 
   connectChordOutput(destination: Tone.InputNode): void {
-    this.chord.output.connect(destination)
+    this.connectOutput(this.chord.output, destination)
   }
 
   disconnectChordOutput(destination: Tone.InputNode): void {
-    this.chord.output.disconnect(destination)
+    this.disconnectOutput(this.chord.output, destination)
   }
 
   /**
@@ -2506,11 +2549,12 @@ export class GeneratorOrchestrator {
 
   /** Riffs and rhythms are remembered per family, so without the clear a second
    *  type beat of the same family would open with the first one's ideas. */
-  private playTypeBeat(style: RapStyle | null): void {
-    if (!setActiveRapStyle(style)) return
+  private playTypeBeat(style: RapStyle | null): boolean {
+    if (!setActiveRapStyle(style)) return false
     clearMotifs()
     clearCompCounters()
     clearMelodyMotifs()
+    return true
   }
 
   /** The mic went away: drop its last frame's biases instead of freezing on them. */
@@ -2538,11 +2582,14 @@ export class GeneratorOrchestrator {
     // every generator hands off on the same tick (see getLivePartStart).
     if (!this.stylePinned || !this.running) this.cutActivePartsForSwap()
     this.clearAIDirectives()   // written for the outgoing style
-    this.playTypeBeat(this.stylePinned ? typeBeat : null)
+    const newRules = this.playTypeBeat(this.stylePinned ? typeBeat : null)
     // Harmony, song cell and cast switch WITH the drums. With Song Mode on they
     // used to wait for the next section, so a new style played the old chords.
-    getConductor().switchStyle(subGenre)
+    // The loop is chosen first: its number also decides which chords are played.
+    const saltBefore = getSessionSalt()
     setSongCellStyle(subGenre)
+    if (newRules || getSessionSalt() !== saltBefore) pickBestLoop(subGenre, getConductor().getUserScale())
+    getConductor().switchStyle(subGenre)
     if (this.stylePinned) {
       setPerformerStyle(subGenre)
       this.melody.refreshPerformer()
@@ -2750,8 +2797,7 @@ export class GeneratorOrchestrator {
           // sections the planner tucks them slightly (negative space makes the
           // drop feel bigger); otherwise they hold at current-section levels
           // and cross-fade into the next section at the bar boundary.
-          this.bass.output.gain.setValueAtTime(this.bass.output.gain.value, time)
-          this.bass.output.gain.linearRampToValueAtTime(moment.bassDuck, time + 0.02)
+          this.bass.output.gain.rampTo(moment.bassDuck, 0.02, time)
           this.bass.applyArrangementMultiplier(moment.bassDuck)
           this.melody.applyArrangementMultiplier(moment.melodyDuck)
           this.chord.applyArrangementMultiplier(moment.chordDuck)

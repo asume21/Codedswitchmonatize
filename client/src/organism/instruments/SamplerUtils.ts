@@ -48,7 +48,50 @@ function resolveSelfHostedInstrument(instrumentName: string): string {
 export type LoadableSampler = Tone.Sampler & {
   isLoaded: boolean;
   loadedPromise: Promise<void>;
+  /** Seconds the shortest recording can hold a note. Unset until loaded. */
+  ringSec?: number;
 };
+
+const END_FADE_SEC = 0.25;
+/** Below this (-80 dB) a recording has already ended by itself. */
+const SILENCE = 1e-4;
+
+/**
+ * Fade the end of a recording to silence, in place, and return the seconds of
+ * sound it holds. The bundled soundfont notes stop mid-wave after ~3 s, so a
+ * chord held longer ended in a tick (heard 2026-12-25 on the pad's 2-bar holds).
+ */
+export function softenSampleEnd(channels: Float32Array[], sampleRate: number): number {
+  let end = 0;
+  for (const data of channels) {
+    let i = data.length;
+    while (i > end && Math.abs(data[i - 1]) < SILENCE) i--;
+    end = Math.max(end, i);
+  }
+  const fade = Math.min(Math.round(END_FADE_SEC * sampleRate), Math.floor(end / 4));
+  for (const data of channels) {
+    for (let k = 0; k < fade; k++) data[end - 1 - k] *= Math.sin((k / fade) * (Math.PI / 2));
+  }
+  return end / sampleRate;
+}
+
+/** Tone.Sampler keeps its recordings private; both factories own their sampler. */
+function softenSampler(sampler: LoadableSampler): void {
+  const buffers = (sampler as unknown as {
+    _buffers?: { has(midi: number): boolean; get(midi: number): Tone.ToneAudioBuffer };
+  })._buffers;
+  if (!buffers) return;
+  let shortest = Infinity;
+  for (let midi = 0; midi < 128; midi++) {
+    if (!buffers.has(midi)) continue;
+    const audio = buffers.get(midi).get();
+    if (!audio) continue;
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c));
+    shortest = Math.min(shortest, softenSampleEnd(channels, audio.sampleRate));
+  }
+  // A note between recordings plays the nearest one up to 2 semitones faster.
+  if (Number.isFinite(shortest)) sampler.ringSec = shortest / 2 ** (2 / 12);
+}
 
 /**
  * Creates a Tone.Sampler loaded with general MIDI soundfont files.
@@ -102,6 +145,7 @@ export function createSoundfontSampler(
       console.log(`🎵 Sampler loaded: ${instrumentName}`, {
         source: resolvedInstrument,
       });
+      softenSampler(sampler);
       (sampler as LoadableSampler).isLoaded = true;
       resolveLoaded!();
       if (onLoad) onLoad();
@@ -140,6 +184,7 @@ export function createMultisampleSampler(
     release: envelope.release,
     volume,
     onload: () => {
+      softenSampler(sampler);
       (sampler as LoadableSampler).isLoaded = true;
       resolveLoaded!();
       if (onLoad) onLoad();

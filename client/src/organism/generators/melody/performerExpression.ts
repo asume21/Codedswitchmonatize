@@ -22,19 +22,19 @@ export interface PerformerExpressionConfig {
   restDensityMultiplier: number
   /** Whether phrase-character development recasts the register by an octave. */
   octaveRecastEnabled: boolean
-  /** Max vibrato depth (0..1), or null if this family doesn't vibrato. */
-  vibratoDepthCap: number | null
+  /** Widest vibrato swing each way, in cents, or null if this family doesn't vibrato. */
+  vibratoCents: number | null
   /** Velocity boost added to notes landing on a 16th-grid downbeat (picking-style accent). 0 = no accent. */
   downbeatAccent: number
 }
 
 const PERFORMER_EXPRESSION_CONFIG: Record<PerformerFamily, PerformerExpressionConfig> = {
-  bowed:    { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoDepthCap: 0.35, downbeatAccent: 0 },
-  wind:     { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoDepthCap: 0.35, downbeatAccent: 0 },
-  brass:    { peakPosition: 0.72, restDensityMultiplier: 0.6, octaveRecastEnabled: true,  vibratoDepthCap: 0.22, downbeatAccent: 0 },
-  keyboard: { peakPosition: 0.60, restDensityMultiplier: 1.4, octaveRecastEnabled: false, vibratoDepthCap: null, downbeatAccent: 0 },
-  plucked:  { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoDepthCap: null, downbeatAccent: 0.12 },
-  synth:    { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoDepthCap: null, downbeatAccent: 0 },
+  bowed:    { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoCents: 18, downbeatAccent: 0 },
+  wind:     { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoCents: 14, downbeatAccent: 0 },
+  brass:    { peakPosition: 0.72, restDensityMultiplier: 0.6, octaveRecastEnabled: true,  vibratoCents: 10, downbeatAccent: 0 },
+  keyboard: { peakPosition: 0.60, restDensityMultiplier: 1.4, octaveRecastEnabled: false, vibratoCents: null, downbeatAccent: 0 },
+  plucked:  { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoCents: null, downbeatAccent: 0.12 },
+  synth:    { peakPosition: 0.66, restDensityMultiplier: 1.0, octaveRecastEnabled: true,  vibratoCents: null, downbeatAccent: 0 },
 }
 
 const SUSTAINED_FAMILIES = new Set<PerformerFamily>(['bowed', 'wind', 'brass'])
@@ -157,4 +157,17 @@ export function developPhraseCharacter(
       return note // leave the pitch as-is if it can't be parsed
     }
   })
+}
+
+/** Tone.Vibrato swings a delay line across 5 ms; its `depth` scales that swing. */
+const VIBRATO_HALF_SWING_SEC = 0.0025
+
+/**
+ * Tone.Vibrato depth that bends a note `cents` each way. A moving delay shifts
+ * pitch by its rate of change, so the same depth bends further at a faster
+ * rate: 0.35 at 5 Hz was 48 cents, 0.48 at 6.5 Hz was 87 — out of tune.
+ */
+export function vibratoDepthForCents(cents: number, rateHz: number): number {
+  const ratio = 2 ** (cents / 1200) - 1
+  return Math.min(1, ratio / (2 * Math.PI * rateHz * VIBRATO_HALF_SWING_SEC))
 }

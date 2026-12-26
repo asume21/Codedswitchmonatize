@@ -33,8 +33,8 @@ export const mockTransportStart = vi.fn()
 export const mockTransportStop = vi.fn()
 export const mockToneStart = vi.fn().mockResolvedValue(undefined)
 
-// Tone.js audio-param shape. Production code calls cancelScheduledValues +
-// rampTo back-to-back (cancel pending automation, then schedule new ramp).
+// Tone.js audio-param shape. rampTo alone carries on from a ramp in
+// progress; cancelling first would discard that ramp.
 // Real Tone params expose the full Web Audio AudioParam surface plus rampTo;
 // we stub all of it so any caller works without per-test boilerplate.
 function audioParam(value = 0, rampToFn: ReturnType<typeof vi.fn> = vi.fn()) {
@@ -42,6 +42,7 @@ function audioParam(value = 0, rampToFn: ReturnType<typeof vi.fn> = vi.fn()) {
     value,
     rampTo: rampToFn,
     cancelScheduledValues: vi.fn(),
+    setRampPoint: vi.fn(),
     setValueAtTime: vi.fn(),
     linearRampTo: vi.fn(),
     linearRampToValueAtTime: vi.fn(),
@@ -271,6 +272,13 @@ export function createToneMock() {
         connect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         frequency: audioParam(400, mockFilterFreqRampTo),
+      })
+    }),
+    BiquadFilter: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+      return Object.assign(this, {
+        connect: vi.fn().mockReturnThis(),
+        dispose: vi.fn(),
+        frequency: audioParam(400),
       })
     }),
     Reverb: vi.fn().mockImplementation(function (this: Record<string, unknown>) {

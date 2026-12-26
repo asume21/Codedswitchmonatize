@@ -451,6 +451,10 @@ has one standout sound. Change mostly by dropping parts out and back; small touc
 raps. Build: make several loops, score them, play the best, hold it. The score must
 rate the reference beats high first, otherwise fix the score.
 
+**Shipped (2026-12-24):** `loopPicker.ts` writes 24 loops for the rap styles, scores them
+with `loopScore.ts` and starts on one of the best. The score passes the reference check.
+Not yet heard by the user. Gaps: the "Loop score" row in `docs/product-review.md`.
+
 ## 13. Hold the Part, mutate it in place — stop the build/teardown/rebuild crackle (2026-08-03)
 
 User's words: *"why does it always have to build tear down and rebuild all the time

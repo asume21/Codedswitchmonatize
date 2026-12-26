@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { buildFreeplayMelodyNotes, clearMelodyMotifs, type MelodyFreeplayContext } from '../MelodyImproviser'
 import { clearMotifs } from '../motif'
 import { getSongCell } from '../songCell'
-import { hashString, mulberry32 } from '../utils'
+import { hashString, mulberry32, setFreeplaySeed } from '../utils'
 
 function ctx(overrides: Partial<MelodyFreeplayContext> = {}): MelodyFreeplayContext {
   return {
@@ -121,9 +121,10 @@ describe('MelodyImproviser', () => {
     for (let seed = 1; seed <= 12; seed++) {
       clearMotifs()
       clearMelodyMotifs()
+      setFreeplaySeed(seed)
       // Build (and cache) the cell first so we can assert against the exact one
       // the improviser will receive.
-      const cell = getSongCell('verse', 'boom-bap', mulberry32(seed), 0.72)
+      const cell = getSongCell('verse', 'boom-bap')
       const lateAccents = cell.accents.filter(slot => slot !== 0)
       if (lateAccents.length === 0) continue
 

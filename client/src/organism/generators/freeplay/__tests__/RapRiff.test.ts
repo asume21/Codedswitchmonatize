@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildFreeplayMelodyNotes, clearMelodyMotifs } from '../MelodyImproviser'
 import { clearMotifs } from '../motif'
-import { mulberry32 } from '../utils'
+import { hashString, mulberry32, setFreeplaySeed } from '../utils'
 import { buildFreeplayCompPlan } from '../ChordImproviser'
 import { getRapStyle } from '../../rap/rapStyles'
 
 const STYLES = ['trap', 'drill', 'boom-bap', 'lo-fi', 'dirty-south', 'west-coast']
-const build = (subGenre: string, seed: number, over: Record<string, unknown> = {}) => {
-  clearMotifs(); clearMelodyMotifs()
+const build = (subGenre: string, seed: number, over: Record<string, unknown> = {}, clear = true) => {
+  if (clear) { clearMotifs(); clearMelodyMotifs() }
   return buildFreeplayMelodyNotes({
     rootMidi: 36, chordIntervals: [0, 3, 7], bars: 2, swing: 0, subGenre, energy: 0.7, density: 0.6,
     sectionName: 'verse', motifSeed: 1, kickTimes16ths: [], scaleIntervals: [0, 2, 3, 5, 7, 8, 10], keyPitchClass: 0,
@@ -27,6 +27,25 @@ describe('the rap riff is one idea', () => {
       expect(line(build(s, seed, { sectionName: 'drop', density: 0.95 })), s).toEqual(home)
       expect(line(build(s, seed, { rootMidi: 44, chordDegrees: [0, 2, 5], kickTimes16ths: [2, 6, 10] })), s).toEqual(home)
     }
+  })
+
+  it('is the same tune after the part is rebuilt, without anything being cleared', () => {
+    // The app never clears between rebuilds; the riff used to change on the first one.
+    for (const s of STYLES) for (let salt = 1; salt <= 40; salt++) {
+      setFreeplaySeed(salt)
+      const again = () => line(build(s, hashString(`riff:${s}`) + salt, {}, false))
+      const first = line(build(s, hashString(`riff:${s}`) + salt))
+      expect(again(), `${s} ${salt}`).toEqual(first)
+      expect(again(), `${s} ${salt}`).toEqual(first)
+    }
+    setFreeplaySeed(null)
+  })
+
+  it('keeps the riff of the trap beat the user approved (seed 404)', () => {
+    setFreeplaySeed(404)
+    const n = build('trap', hashString('riff:trap') + 404, { keyPitchClass: 5 })
+    expect(line(n)).toEqual(['2:F5', '4:G#5', '6:C6', '11:F6', '18:F5', '20:G#5', '22:C6', '30:C6'])
+    setFreeplaySeed(null)
   })
 
   it('answers in the rhythm it asked in, and ends each half differently', () => {

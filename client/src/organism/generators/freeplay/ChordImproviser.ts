@@ -3,7 +3,6 @@
 // voicing owns the notes; ChordGenerator maps this plan onto it).
 
 import type { FreeplayContext, CompGesture } from './types'
-import { getSectionMotif, varyMotif, type RhythmMotif } from './motif'
 import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
@@ -219,24 +218,6 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   const key = `chord:${ctx.sectionName}:${ctx.subGenre}`
   const count = (compCounters.get(key) ?? 0) + 1
   compCounters.set(key, count)
-
-  // COHESION — the chords ANSWER the song cell. The comp speaks in the idea's
-  // GAPS (call and response): the band states the cell, the keys reply in the
-  // holes it leaves. Doubling the cell would be a unison and read as robotic;
-  // ignoring it — which is what a private `chord:<section>` motif did — is why
-  // nobody sounded like they were playing together.
-  //
-  // The comp keeps its own motif machinery (the gesture/mask logic downstream
-  // depends on its density contract) and is ANCHORED to the cell's gaps rather
-  // than replaced by them.
-  const cell = getSongCell(ctx.sectionName, ctx.subGenre, ctx.rng, ctx.density)
-  const answerAnchors = [0, ...cell.gaps.filter(s => s !== 0 && s % 2 === 0).slice(0, 2)]
-  // Hook mode gets a denser motif ceiling — a support comp answers in gaps,
-  // a hook states a real riff.
-  // Kept so the section's motif memory (and its rng draws) stay stable for the
-  // other gestures and for anything downstream that reads the cell — the stab
-  // path no longer derives its PLACEMENT from it (§14).
-  void getSectionMotif(key, ctx.rng, Math.min(ctx.density, hook ? 0.7 : 0.5), answerAnchors)
 
   // The section's committed comp figure. One per style+seed, identical in every
   // bar — this is the loop the listener locks onto.

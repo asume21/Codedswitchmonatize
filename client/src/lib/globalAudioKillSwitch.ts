@@ -28,12 +28,16 @@ class GlobalAudioKillSwitch {
     this.audioContexts.add(ctx);
   }
 
+  // A finished source must leave the set, or every note ever played stays in
+  // memory until Kill All (measured 2026-12-25: ~22 nodes a second).
   registerOscillator(osc: OscillatorNode) {
     this.oscillators.add(osc);
+    osc.addEventListener('ended', () => this.oscillators.delete(osc), { once: true });
   }
 
   registerAudioSource(source: AudioBufferSourceNode) {
     this.audioSources.add(source);
+    source.addEventListener('ended', () => this.audioSources.delete(source), { once: true });
   }
 
   unregisterAudioElement(audio: HTMLAudioElement) {
@@ -68,16 +72,16 @@ class GlobalAudioKillSwitch {
       } catch (e) { /* ignore */ }
     });
 
-    // 2. Stop ALL oscillators
+    // 2. Stop ALL oscillators. Stop only, never disconnect: Tone.js owns this
+    // wiring, and its dispose() throws on a node someone else unplugged, which
+    // crashed the page when the Organism was torn down after Kill All.
     this.oscillators.forEach(osc => {
       try { osc.stop(); } catch { /* already stopped */ }
-      try { osc.disconnect(); } catch { /* ignore */ }
     });
 
     // 3. Stop ALL AudioBufferSourceNodes
     this.audioSources.forEach(source => {
       try { source.stop(); } catch { /* already stopped */ }
-      try { source.disconnect(); } catch { /* ignore */ }
     });
 
     // 4. Suspend ALL AudioContexts (do NOT close — closed contexts can never be reused)

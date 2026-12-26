@@ -57,6 +57,13 @@ vi.mock('tone', async () => {
         Q: makeParam(opts?.Q ?? 1),
       })
     }),
+    BiquadFilter: vi.fn(function (this: any, opts: any = {}) {
+      return makeNode({
+        frequency: makeParam(opts?.frequency ?? 1000),
+        gain: makeParam(opts?.gain ?? 0),
+        Q: makeParam(opts?.Q ?? 1),
+      })
+    }),
     Compressor: vi.fn(function () {
       return makeNode({
         threshold: makeParam(-18),

@@ -7,10 +7,11 @@ import { SidechainDucker, type SidechainConfig } from './SidechainDucker'
 export class ChannelStrip {
   readonly name:       string
   readonly input:      Tone.Gain
-  private  highpass:   Tone.Filter
-  private  lowShelf:   Tone.Filter
-  private  midPeak:    Tone.Filter
-  private  highShelf:  Tone.Filter
+  private  highpass:   Tone.BiquadFilter
+  private  highpass2:  Tone.BiquadFilter
+  private  lowShelf:   Tone.BiquadFilter
+  private  midPeak:    Tone.BiquadFilter
+  private  highShelf:  Tone.BiquadFilter
   private  compressor: Tone.Compressor
   private  panner:     Tone.Panner
   private  fader:      Tone.Gain
@@ -24,8 +25,8 @@ export class ChannelStrip {
   private  _userMuted: boolean = false
 
   // Bass parallel saturation crossover
-  private  bassLowpass?:    Tone.Filter
-  private  bassBandpass?:   Tone.Filter
+  private  bassLowpass?:    Tone.BiquadFilter
+  private  bassBandpass?:   Tone.BiquadFilter
   private  bassDistortion?: Tone.Distortion
   private  bassSum?:        Tone.Gain
 
@@ -36,10 +37,13 @@ export class ChannelStrip {
 
     // Per-channel EQ — highpass, low shelf, mid peak, high shelf
     const eq = config.eq
-    this.highpass  = new Tone.Filter({ type: 'highpass',  frequency: eq?.highpassHz  ?? 20,  rolloff: -24 })
-    this.lowShelf  = new Tone.Filter({ type: 'lowshelf',  frequency: eq?.lowShelfHz  ?? 200, gain: eq?.lowShelfGain  ?? 0 })
-    this.midPeak   = new Tone.Filter({ type: 'peaking',   frequency: eq?.midHz       ?? 1000, gain: eq?.midGain      ?? 0, Q: eq?.midQ ?? 1.0 })
-    this.highShelf = new Tone.Filter({ type: 'highshelf', frequency: eq?.highShelfHz ?? 8000, gain: eq?.highShelfGain ?? 0 })
+    // BiquadFilter, not Filter: Tone.Filter runs four always-on control signals
+    // per filter for settings that rarely move. Two in a row = a -24 dB rolloff.
+    this.highpass  = new Tone.BiquadFilter({ type: 'highpass',  frequency: eq?.highpassHz  ?? 20 })
+    this.highpass2 = new Tone.BiquadFilter({ type: 'highpass',  frequency: eq?.highpassHz  ?? 20 })
+    this.lowShelf  = new Tone.BiquadFilter({ type: 'lowshelf',  frequency: eq?.lowShelfHz  ?? 200, gain: eq?.lowShelfGain  ?? 0 })
+    this.midPeak   = new Tone.BiquadFilter({ type: 'peaking',   frequency: eq?.midHz       ?? 1000, gain: eq?.midGain      ?? 0, Q: eq?.midQ ?? 1.0 })
+    this.highShelf = new Tone.BiquadFilter({ type: 'highshelf', frequency: eq?.highShelfHz ?? 8000, gain: eq?.highShelfGain ?? 0 })
 
     this.compressor = new Tone.Compressor({
       threshold: config.compThresholdDb,
@@ -61,18 +65,18 @@ export class ChannelStrip {
 
     // Signal chain: input → HP → lowShelf → midPeak → highShelf → comp → [Bass Saturation Split if bass] → panner → fader → analyser → output
     this.input.connect(this.highpass)
-    this.highpass.connect(this.lowShelf)
+    this.highpass.connect(this.highpass2)
+    this.highpass2.connect(this.lowShelf)
     this.lowShelf.connect(this.midPeak)
     this.midPeak.connect(this.highShelf)
     this.highShelf.connect(this.compressor)
 
     if (this.name === 'bass') {
-      this.bassLowpass = new Tone.Filter({
+      this.bassLowpass = new Tone.BiquadFilter({
         frequency: 120,
         type: 'lowpass',
-        rolloff: -12
       })
-      this.bassBandpass = new Tone.Filter({
+      this.bassBandpass = new Tone.BiquadFilter({
         frequency: 575, // Center between 150Hz and 1000Hz
         Q: 0.5,
         type: 'bandpass'
@@ -231,6 +235,7 @@ export class ChannelStrip {
   dispose(): void {
     this.input.dispose()
     this.highpass.dispose()
+    this.highpass2.dispose()
     this.lowShelf.dispose()
     this.midPeak.dispose()
     this.highShelf.dispose()

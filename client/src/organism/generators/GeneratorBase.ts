@@ -197,11 +197,8 @@ export abstract class GeneratorBase {
    *  arrangement multiplier and the mute control so they don't fight. */
   private rampLoopGain(target: number): void {
     if (!this.loopGain) return
-    const now = Tone.now()
-    const g = this.loopGain.gain
-    g.cancelScheduledValues(now)
-    g.setValueAtTime(g.value, now)
-    g.linearRampToValueAtTime(target, now + 0.08)
+    // rampTo carries on from a ramp in progress; cancelling first would discard it.
+    this.loopGain.gain.rampTo(target, 0.08)
   }
 
   // ── Loop playback (centralized — was duplicated across all 5 generators) ────

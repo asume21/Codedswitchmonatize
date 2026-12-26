@@ -67,6 +67,8 @@ export interface RapStyle {
     /** Where riff notes may land. 'gaps' = not on kick slots. */
     placement: 'gaps' | 'eighths' | 'offbeats'
     voice: string
+    /** Longest a lead note may ring, in 16ths. Past it is a rest: the rapper's room. */
+    maxHold?: number
   }
   /** Who plays it, best first. Used when the performer picks the style by name
    *  (see setPerformerStyle); presets keep their own mode pools. */
@@ -132,7 +134,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     bass: 'kick808', glideMs: 70,
     scale: MINOR, progressions: [[0], [0, 5], [0, 6]], barsPerChord: 2, extensions: [],
     compWeights: { sustain: 0.7, 'phrase-end': 0.3 },
-    melody: { riffBars: 2, notesPerBar: [3, 6], octave: 5, placement: 'gaps', voice: 'bells / pluck / flute' },
+    melody: { riffBars: 2, notesPerBar: [3, 6], octave: 5, placement: 'gaps', voice: 'bells / pluck / flute', maxHold: 8 },
     band: { lead: ['violin', 'harp', 'flute'], bass: ['bass-synth'], chord: ['strings', 'piano', 'rhodes'] },
     confidence: 'high',
   },

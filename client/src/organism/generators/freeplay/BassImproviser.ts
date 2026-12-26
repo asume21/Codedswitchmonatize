@@ -316,7 +316,7 @@ export function buildFreeplayBassNotes(ctx: FreeplayContext): ScheduledNote[] {
   // a large part of why the band had no cohesion. Keep the downbeat (the bass
   // must anchor), then take the rest of this section's onsets FROM the shared
   // idea, capped at the section's onset budget so the bass still breathes.
-  const cell = getSongCell(ctx.sectionName, ctx.subGenre, ctx.rng, ctx.density)
+  const cell = getSongCell(ctx.sectionName, ctx.subGenre)
   const budget = hitPatterns[kind].length
   const fromCell = cell.slots.filter(s => s !== 0).slice(0, Math.max(0, budget - 1))
   const hitSlots = [0, ...fromCell].sort((a, b) => a - b)

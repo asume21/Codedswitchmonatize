@@ -8,6 +8,7 @@
 // mode and the section riser are unchanged.
 
 import * as Tone from 'tone'
+import { VoiceGate } from './VoiceGate'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }      from './GeneratorBase'
 import { GeneratorName }      from './types'
@@ -113,6 +114,9 @@ export class TextureGenerator extends GeneratorBase {
   private riserNoise:  Tone.Noise
   private riserFilter: Tone.Filter
   private riserGain:   Tone.Gain
+  // Unplugged whenever their gain sits at 0.
+  private riserGate:   VoiceGate
+  private bedGate:     VoiceGate
   private riserStarted: boolean = false
 
   // Thinning state (responds to DensityComputer.thinningRequested)
@@ -191,7 +195,7 @@ export class TextureGenerator extends GeneratorBase {
     this.noiseSource.connect(this.highpass)
     this.highpass.connect(this.filter)
     this.filter.connect(this.gain)
-    this.gain.connect(this.output)
+    this.bedGate = new VoiceGate(this.gain, this.output)
 
     // Riser sub-chain: white noise → resonant bandpass → gain → output.
     // Starts silent; triggerRiser() opens the gain and sweeps the filter freq.
@@ -200,7 +204,7 @@ export class TextureGenerator extends GeneratorBase {
     this.riserGain   = new Tone.Gain(0)
     this.riserNoise.connect(this.riserFilter)
     this.riserFilter.connect(this.riserGain)
-    this.riserGain.connect(this.output)
+    this.riserGate = new VoiceGate(this.riserGain, this.output)
 
     // Synth-pad/keys chain: sampler → lush reverb → padGain → output. Unlike the
     // old stretched one-shot, this uses the same sample-backed sources as the
@@ -243,7 +247,10 @@ export class TextureGenerator extends GeneratorBase {
       const bar = this.padLoopBar++
       // Multi-bar holds: on a 2-bar wash, re-attack only on even bars and let
       // the sustained voicing ring through the odd bar (no releaseAll then).
-      const hold = Math.max(1, this.sectionPadHoldBars)
+      // Only as long as the recording lasts: past its end the bed drops out.
+      const barSec = (() => { try { return Tone.Time('1m').toSeconds() } catch { return 2 } })()
+      const wanted = Math.max(1, this.sectionPadHoldBars)
+      const hold = wanted * barSec > (this.padSampler.ringSec ?? Infinity) ? 1 : wanted
       if (bar % hold !== 0) return
       const inner = getConductor().currentVoicing().inner
       if (!inner.length) return
@@ -259,7 +266,7 @@ export class TextureGenerator extends GeneratorBase {
       this.emitNoteEvents(
         notes.map((n) => ({ time: '0:0:0', note: n, dur: `${hold}m`, vel: this.sectionPadVelocity })),
       )
-      const holdSec = (() => { try { return Tone.Time(`${hold}m`).toSeconds() } catch { return 2 } })()
+      const holdSec = hold * barSec
       emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity })
       try {
         this.padSampler.releaseAll(time)
@@ -332,7 +339,6 @@ export class TextureGenerator extends GeneratorBase {
     }
     try { this.padSampler.releaseAll() } catch { /* */ }
     this.lastPadGain = 0
-    this.padGain.gain.cancelScheduledValues(Tone.now())
     this.padGain.gain.rampTo(0, 0.4)
   }
 
@@ -455,13 +461,14 @@ export class TextureGenerator extends GeneratorBase {
     this.riserGain.gain.setValueAtTime(0, startAt)
     this.riserGain.gain.linearRampToValueAtTime(peakGain, peak)
     this.riserGain.gain.linearRampToValueAtTime(0, peak + 0.15)
+    this.riserGate.open(peak + 1)
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled
     if (!enabled) {
       this.activityLevel = 0
-      this.gain.gain.rampTo(0, 0.3)
+      this.silenceBed(0.3)
       this.stopPadLoop()
     }
   }
@@ -501,14 +508,14 @@ export class TextureGenerator extends GeneratorBase {
     // restarting ramps every frame. Previous threshold of 0.001 was too tight.
     if (Math.abs(linear - this.lastOutputGain) > 0.008) {
       this.lastOutputGain = linear
-      this.gain.gain.cancelScheduledValues(Tone.now())
+      if (linear > 0) this.bedGate.open(Infinity)
+      else this.bedGate.closeAt(Tone.now() + 1)
       this.gain.gain.rampTo(linear, 0.5)
     }
 
     // Morph filter cutoff toward mode target — only if changed
     if (Math.abs(layer.filterFreq - this.lastFilterFreq) > 1) {
       this.lastFilterFreq = layer.filterFreq
-      this.filter.frequency.cancelScheduledValues(Tone.now())
       this.filter.frequency.rampTo(layer.filterFreq, 1.0)
     }
 
@@ -538,7 +545,6 @@ export class TextureGenerator extends GeneratorBase {
       * this.arrangementMultiplier * this.padVolumeMultiplier
     if (Math.abs(padTarget - this.lastPadGain) > 0.008) {
       this.lastPadGain = padTarget
-      this.padGain.gain.cancelScheduledValues(Tone.now())
       this.padGain.gain.rampTo(padTarget, 0.6)
     }
   }
@@ -551,7 +557,7 @@ export class TextureGenerator extends GeneratorBase {
   onStateTransition(to: OState, _physics: PhysicsState): void {
     if (to === OState.Dormant || !this.enabled) {
       this.activityLevel = 0
-      this.gain.gain.rampTo(0, 1.0)
+      this.silenceBed(1.0)
       this.stopPadLoop()
       // Do NOT stop the noise source — Tone.Noise.stop()+start() creates a new
       // AudioBufferSourceNode each time without freeing the old one, leaking ~4MB
@@ -570,10 +576,18 @@ export class TextureGenerator extends GeneratorBase {
   reset(): void {
     this.activityLevel  = 0
     this.thinningActive = false
-    this.gain.gain.rampTo(0, 0.5)
+    this.silenceBed(0.5)
     this.stopPadLoop()
     // Do NOT stop noiseSource here — same leak as onStateTransition.
     // Gain ramp to 0 provides silence; source is disposed in dispose().
+  }
+
+  /** Fade the noise bed out, then unplug it. lastOutputGain resets with it so
+   *  the next processFrame sees a change and plugs the bed back in. */
+  private silenceBed(fadeSec: number): void {
+    this.gain.gain.rampTo(0, fadeSec)
+    this.lastOutputGain = 0
+    this.bedGate.closeAt(Tone.now() + fadeSec + 0.5)
   }
 
   /**
@@ -590,6 +604,8 @@ export class TextureGenerator extends GeneratorBase {
   hardSilence(): void {
     this.gain.gain.cancelScheduledValues(0)
     this.gain.gain.value = 0
+    this.lastOutputGain = 0
+    this.bedGate.closeAt(0)
     try { if (this.noiseStarted) this.noiseSource.stop() } catch { /* already stopped */ }
     this.noiseStarted = false
     try { if (this.riserStarted) this.riserNoise.stop() } catch { /* already stopped */ }
@@ -647,6 +663,8 @@ export class TextureGenerator extends GeneratorBase {
     this.padWidener.dispose()
     try { if (this.noiseStarted) this.noiseSource.stop() } catch { /* already stopped */ }
     try { if (this.riserStarted) this.riserNoise.stop() } catch { /* already stopped */ }
+    this.bedGate.dispose()
+    this.riserGate.dispose()
     this.noiseSource.dispose()
     this.highpass.dispose()
     this.filter.dispose()

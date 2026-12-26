@@ -27,6 +27,10 @@ export interface LoopScore {
   hummable: number
   askAnswer: number
   roomForVoice: number
+  /** Lead and bass belong to one key, and do not rub against each other. */
+  inTune: number
+  /** The lead is an idea that comes back, not a stream of new notes. */
+  oneIdea: number
 }
 
 const BARS = 4
@@ -113,6 +117,31 @@ function scoreRoom(lead: LoopNote[]): number {
   return mean([within(rest, 0.05, 0.3, 0.85, 1), within(Math.min(longest, LOOP), 1, 4, 40, 65)])
 }
 
+const KEY_SHAPES = [[0, 2, 3, 5, 7, 8, 10], [0, 2, 3, 5, 7, 8, 11]]  // natural (= its relative major) and harmonic minor
+
+/** Share of the notes the best-fitting key explains. Twelve random notes still
+ *  land in some key about two times in three, so only the top of the range counts. */
+function scoreInTune(s: LoopSketch): number {
+  const notes = [...s.lead, ...s.bass]
+  if (!notes.length) return 0
+  const fit = Math.max(...KEY_SHAPES.flatMap((shape) => Array.from({ length: 12 }, (_, root) =>
+    notes.filter((n) => shape.includes((((n.midi - root) % 12) + 12) % 12)).length / notes.length)))
+  const held = s.lead.filter((n) => n.dur >= 1.5)
+  const rubs = held.filter((n) => s.bass.some((b) =>
+    (((n.midi - b.midi) % 12) + 12) % 12 === 1 && Math.min(n.at + n.dur, b.at + b.dur) - Math.max(n.at, b.at) > 1)).length
+  return within(fit, 0.7, 0.95, 1, 1) * (held.length ? 1 - rubs / held.length : 1)
+}
+
+/** How much of the lead comes back at the same place one or two bars later. */
+function scoreOneIdea(lead: LoopNote[]): number {
+  if (lead.length < 4) return 0
+  const returns = (lag: number) => lead.filter((n) => lead.some((m) => {
+    const gap = Math.abs((((m.at - n.at - lag) % LOOP) + LOOP + LOOP / 2) % LOOP - LOOP / 2)
+    return m !== n && gap <= 0.75 && m.midi % 12 === n.midi % 12
+  })).length / lead.length
+  return within(Math.max(returns(16), returns(32)), 0.1, 0.5, 1, 1)
+}
+
 export function scoreLoop(s: LoopSketch): LoopScore {
   const kicks = slotsOf(s.kicks)
   const lead = [...s.lead].sort((a, b) => a.at - b.at)
@@ -123,8 +152,12 @@ export function scoreLoop(s: LoopSketch): LoopScore {
     hummable: scoreHummable(lead),
     askAnswer: scoreAskAnswer(lead),
     roomForVoice: scoreRoom(lead),
+    inTune: scoreInTune({ ...s, bass, lead }),
+    oneIdea: scoreOneIdea(lead),
   }
   // One dead quality spoils a loop, so the weakest counts as well as the average.
-  const values = Object.values(parts)
-  return { total: 0.7 * mean(values) + 0.3 * Math.min(...values), ...parts }
+  // Only these four may spoil it: every real beat we measured has them, while the
+  // room and the pickup depend on how cleanly the lead could be read.
+  const weakest = Math.min(parts.bounce, parts.hummable, parts.inTune, parts.oneIdea)
+  return { total: 0.6 * mean(Object.values(parts)) + 0.4 * weakest, ...parts }
 }

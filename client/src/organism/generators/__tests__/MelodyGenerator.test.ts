@@ -60,6 +60,17 @@ describe('MelodyGenerator', () => {
     expect(mockPartStart).not.toHaveBeenCalled()
   })
 
+  it('glides vibrato depth into a new note instead of stepping it (a tick)', () => {
+    const depth = (gen as any).vibrato.depth
+    ;(gen as any).currentPerformer = { family: 'bowed' }
+    depth.setValueAtTime.mockClear()
+    ;(gen as any).shapeVibrato(1, 10)
+    expect(depth.setRampPoint).toHaveBeenCalledWith(10)
+    expect(depth.linearRampToValueAtTime.mock.calls[0][1]).toBeGreaterThan(10)
+    expect(depth.setValueAtTime).not.toHaveBeenCalled()
+    expect(depth.cancelScheduledValues).not.toHaveBeenCalled()
+  })
+
   it('invalidates the short phrase when promoted to a featured solo', () => {
     ;(gen as any).phraseDirty = false
     ;(gen as any).phraseRefreshEventId = 77
@@ -405,6 +416,19 @@ describe('MelodyGenerator', () => {
     gen.triggerAnswerLick(10, 0.8)
     expect(triggerAttackReleaseMock).toHaveBeenCalled()
     chordTonesSpy.mockRestore()
+  })
+
+  it('plugs the backup synth in only while the sampler is still loading', () => {
+    const inner = gen as unknown as { synth: { isLoaded?: boolean }; fallbackGate: { isOpen: boolean } }
+    const spy = vi.spyOn(getConductor(), 'chordTones').mockReturnValue([60, 64, 67])
+    inner.synth = { triggerAttackRelease: vi.fn(), isLoaded: true } as never
+    gen.triggerAnswerLick(10, 0.8)
+    expect(inner.fallbackGate.isOpen).toBe(false)
+
+    inner.synth.isLoaded = false
+    gen.triggerAnswerLick(10, 0.8)
+    expect(inner.fallbackGate.isOpen).toBe(true)
+    spy.mockRestore()
   })
 
   it('caches samplers and avoids reloading same voice', () => {

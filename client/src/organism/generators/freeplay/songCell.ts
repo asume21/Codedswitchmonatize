@@ -28,7 +28,7 @@
 // section lasts — see the locked-loop work: the SECTION is the unit of change.
 
 import { getSectionMotif, clearMotifsByPrefix, type RhythmMotif } from './motif'
-import { rerollSessionSalt } from './utils'
+import { hashString, rerollSessionSalt, sectionKind } from './utils'
 
 export interface SongCell {
   /** The idea: 16th-note slots (0..15) the section's rhythm lives on. */
@@ -114,14 +114,12 @@ export function cellFromOnsetGrid(onsetGrid: number[]): SongCell {
  * The section's rhythmic idea. Every freeplay improviser derives its part from
  * this, so the band states ONE thought instead of five.
  *
- * Cached by section+sub-genre (via the motif store), so the first caller builds
- * it and the rest receive the identical cell. Cleared with clearMotifs().
+ * A pure function of section, style and session salt, so it does not matter
+ * which player asks first or how often the part is rebuilt.
  */
 export function getSongCell(
   sectionName: string,
   subGenre: string,
-  rng: () => number,
-  density: number,
 ): SongCell {
   // Sample Leads: when a loop is the sample, its bounce IS the idea — for
   // every section, for every player. No generated motif competes with it.
@@ -133,11 +131,13 @@ export function getSongCell(
 
   // Always anchor slot 0: the idea has to declare itself on the downbeat, or
   // the section has no centre of gravity.
+  const kind = sectionKind(sectionName)
   const motif: RhythmMotif = getSectionMotif(
     cellKey(sectionName, style),
-    rng,
-    Math.min(0.6, Math.max(0.25, density)),   // a hook rhythm is a few strong hits, not a wall
+    kind === 'intro' || kind === 'breakdown' ? 0.35 : 0.6,   // a hook rhythm is a few strong hits, not a wall
     [0],
+    // The verse cell shares the riff's seed: the pairing the user approved by ear.
+    hashString(`riff:${style}`) + (kind === 'verse' ? 0 : hashString(sectionName)),
   )
 
   const slots = [...motif.slots].sort((a, b) => a - b)

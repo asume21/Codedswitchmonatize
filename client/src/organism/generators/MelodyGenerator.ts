@@ -2,6 +2,7 @@
 
 import * as Tone from 'tone'
 import { GeneratorBase }      from './GeneratorBase'
+import { VoiceGate } from './VoiceGate'
 import { GeneratorName, MelodyBehavior } from './types'
 import type { ScheduledNote } from './types'
 import {
@@ -52,6 +53,7 @@ import {
   phraseCharacterOf,
   developPhraseCharacter,
   type PhraseCharacter,
+  vibratoDepthForCents,
 } from './melody/performerExpression'
 import { applyVoiceLeading } from './melody/voiceLeading'
 import { getRapStyle } from './rap/rapStyles'
@@ -106,6 +108,9 @@ export function snapNoteToScale(
   return note
 }
 
+/** How long a new note takes to calm the previous note's vibrato. */
+const VIBRATO_SETTLE_SEC = 0.04
+
 export class MelodyGenerator extends GeneratorBase {
   /** The performer's real multisample when it has one, else its sampler preset. */
   protected currentVoiceId(): string | null {
@@ -121,6 +126,8 @@ export class MelodyGenerator extends GeneratorBase {
   private human = buildHumanizeTemplate('melody-hand')
   // Fallback synth — always available for instant playback while CDN samplers load
   private fallbackSynth: Tone.PolySynth
+  // Unplugged once the sampler has loaded: its idle FM voices keep running.
+  private fallbackGate: VoiceGate
   private hasStartedPlayback: boolean = false
 
   // Expression & Phrasing — Tone.Vibrato sits inline in the audio chain so it
@@ -397,8 +404,8 @@ export class MelodyGenerator extends GeneratorBase {
   private dryBus:          Tone.Gain
   private delaySend:       Tone.Gain
   private reverbSend:      Tone.Gain
-  private delayReturnHP:   Tone.Filter
-  private reverbReturnHP:  Tone.Filter
+  private delayReturnHP:   Tone.BiquadFilter
+  private reverbReturnHP:  Tone.BiquadFilter
 
   constructor() {
     super(GeneratorName.Melody)
@@ -432,11 +439,11 @@ export class MelodyGenerator extends GeneratorBase {
     this.delay  = new Tone.FeedbackDelay({ delayTime: '8n.', feedback: 0.12, wet: 1.0 })
     this.reverb = new Tone.Reverb({ decay: 0.6, wet: 1.0 })  // CPU: 0.8 -> 0.6, see TextureGenerator.padReverb
 
-    this.delayReturnHP  = new Tone.Filter({ type: 'highpass', frequency: 300, rolloff: -12 })
-    this.reverbReturnHP = new Tone.Filter({ type: 'highpass', frequency: 250, rolloff: -12 })
+    this.delayReturnHP  = new Tone.BiquadFilter({ type: 'highpass', frequency: 300 })
+    this.reverbReturnHP = new Tone.BiquadFilter({ type: 'highpass', frequency: 250 })
 
     this.synth.connect(this.vibrato)
-    this.fallbackSynth.connect(this.vibrato)
+    this.fallbackGate = new VoiceGate(this.fallbackSynth, this.vibrato)
     this.vibrato.connect(this.chorus)
     this.chorus.connect(this.dryBus)
     this.chorus.connect(this.delaySend)
@@ -676,7 +683,7 @@ export class MelodyGenerator extends GeneratorBase {
   triggerAnswerLick(time: number, velocity: number): void {
     const tones = getConductor().chordTones()   // MIDI, ~octave 4
     if (tones.length === 0) return
-    const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
+    const voice = this.getActiveVoice()
     const vel = Math.max(0.1, Math.min(1, velocity))
     let eighth = 0.25
     try { eighth = Tone.Time('8n').toSeconds() } catch { /* keep default */ }
@@ -838,7 +845,7 @@ export class MelodyGenerator extends GeneratorBase {
     // without sounding seasick.
     // Only instruments that can bend a held note get it: on a plucked string or a
     // key it is a wobble no player could make.
-    const canVibrato = getPerformerExpressionConfig(this.currentPerformer?.family).vibratoDepthCap !== null
+    const canVibrato = getPerformerExpressionConfig(this.currentPerformer?.family).vibratoCents !== null
     this.vibrato.depth.rampTo(canVibrato ? this.lastPerformerEnergy * 0.06 : 0, 0.4)
   }
 
@@ -1136,7 +1143,7 @@ export class MelodyGenerator extends GeneratorBase {
 
     this.part = this.createLivePart((time, event) => {
       const presenceDuck = Math.max(0.3, 1 - this.currentPresence * 0.5)
-      const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
+      const voice = this.getActiveVoice()
       // Touch (see buildHumanizeTemplate): the seeded per-slot scale is applied
       // below once sixteenthPos is known — a lead played at one uniform velocity
       // is the clearest "beginner" tell there is.
@@ -1275,31 +1282,31 @@ export class MelodyGenerator extends GeneratorBase {
    * shared Tone.Vibrato depth signal per note at the scheduled audio time.
    */
   private shapeVibrato(dur: Tone.Unit.Time, time: number): void {
-    const depthCap = getPerformerExpressionConfig(this.currentPerformer?.family).vibratoDepthCap
-    if (depthCap === null) return // this family doesn't vibrato (plucked/keyboard/synth)
+    const maxCents = getPerformerExpressionConfig(this.currentPerformer?.family).vibratoCents
+    if (maxCents === null) return // this family doesn't vibrato (plucked/keyboard/synth)
 
     const depth = this.vibrato.depth
     let durSec = 0.25
     try { durSec = Tone.Time(dur).toSeconds() } catch { /* keep default */ }
 
     // Intense vibrato for soloists
-    this.vibrato.frequency.value = this.isSoloMode ? 6.5 : 5.0
+    const rateHz = this.isSoloMode ? 6.5 : 5.0
+    this.vibrato.frequency.value = rateHz
 
     try {
-      depth.cancelScheduledValues(time)
+      // Glide, never step: depth moves a delay line, so a step skips a few
+      // samples of whatever is still ringing and ticks on the new note.
+      depth.setRampPoint(time)
       if (durSec < 0.22) {
         // Fast passing note — straight tone, no vibrato.
-        depth.setValueAtTime(0.012, time)
+        depth.linearRampToValueAtTime(0.012, time + VIBRATO_SETTLE_SEC)
       } else {
         // Sustained note — straight attack, then vibrato blooms in and widens
-        // with length (capped per-family so it stays musical, not seasick;
-        // soloed leads get a proportionally wider, faster-blooming vibrato —
-        // same 0.48/0.35 ratio the original bowed-only solo boost used).
-        const target = this.isSoloMode
-          ? Math.min(depthCap * 1.37, 0.22 + durSec * 0.15)
-          : Math.min(depthCap, 0.16 + durSec * 0.12)
+        // with length, up to the family's cents (a soloed lead goes wider).
+        const widest = this.isSoloMode ? maxCents * 1.37 : maxCents
+        const target = vibratoDepthForCents(widest * Math.min(1, 0.45 + durSec * 0.35), rateHz)
         const bloomAt = time + Math.min(0.35, durSec * 0.45)
-        depth.setValueAtTime(0.02, time)
+        depth.linearRampToValueAtTime(0.02, time + VIBRATO_SETTLE_SEC)
         depth.linearRampToValueAtTime(target, bloomAt)
       }
     } catch { /* signal busy / negative time — skip this note's vibrato shaping */ }
@@ -1770,7 +1777,7 @@ export class MelodyGenerator extends GeneratorBase {
     const linear = shaped <= 0.0001 ? 0 : shaped
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
-    this.output.gain.cancelScheduledValues(Tone.now())
+    // rampTo carries on from a ramp in progress; cancelling first would discard it.
     this.output.gain.rampTo(linear, 0.35)
   }
 
@@ -1778,6 +1785,14 @@ export class MelodyGenerator extends GeneratorBase {
   private isSamplerReady(): boolean {
     if (this.synth instanceof Tone.PolySynth) return false
     return (this.synth as LoadableSampler).isLoaded === true
+  }
+
+  /** The loaded sampler, or the backup synth plugged in for this note. */
+  private getActiveVoice(): Tone.PolySynth | LoadableSampler {
+    if (this.isSamplerReady()) return this.synth
+    // Longer than any lead note plus its release (two bars at 60 BPM is 8 s).
+    this.fallbackGate.open(Tone.now() + 12)
+    return this.fallbackSynth
   }
 
   getBusySlots16ths(): number[] {
@@ -1808,6 +1823,7 @@ export class MelodyGenerator extends GeneratorBase {
     if (!cachedSamplers.has(this.synth as any)) {
       try { this.synth.dispose() } catch { /* */ }
     }
+    this.fallbackGate.dispose()
     try { this.fallbackSynth.dispose() } catch { /* */ }
     try { this.chorus.dispose() } catch { /* */ }
     try { this.dryBus.dispose() } catch { /* */ }

@@ -38,14 +38,13 @@ describe('motif', () => {
   beforeEach(() => clearMotifs())
 
   it('same key returns the SAME committed motif (repetition is the rhyme)', () => {
-    const rng = mulberry32(1)
-    const m1 = getSectionMotif('bass:verse:boom-bap', rng, 0.6, [0, 6])
-    const m2 = getSectionMotif('bass:verse:boom-bap', rng, 0.6, [0, 6])
+    const m1 = getSectionMotif('bass:verse:boom-bap', 0.6, [0, 6])
+    const m2 = getSectionMotif('bass:verse:boom-bap', 0.6, [0, 6])
     expect(m2).toEqual(m1)
   })
 
   it('includes the anchor slots and the downbeat', () => {
-    const m = getSectionMotif('k', mulberry32(2), 0.5, [6, 10])
+    const m = getSectionMotif('k', 0.5, [6, 10])
     expect(m.slots).toContain(0)
     expect(m.slots).toContain(6)
     expect(m.slots).toContain(10)
@@ -54,7 +53,7 @@ describe('motif', () => {
   it('slots are sorted, unique, within 0..15, and 2..8 in count', () => {
     for (let seed = 0; seed < 20; seed++) {
       clearMotifs()
-      const m = getSectionMotif('k', mulberry32(seed), seed / 20, [])
+      const m = getSectionMotif('k', seed / 20, [], seed)
       expect(m.slots.length).toBeGreaterThanOrEqual(2)
       expect(m.slots.length).toBeLessThanOrEqual(8)
       expect([...m.slots]).toEqual([...new Set(m.slots)].sort((a, b) => a - b))
@@ -63,7 +62,7 @@ describe('motif', () => {
   })
 
   it('varyMotif changes at most one onset and never drops the downbeat', () => {
-    const m = getSectionMotif('k', mulberry32(3), 0.6, [0])
+    const m = getSectionMotif('k', 0.6, [0])
     for (let seed = 0; seed < 20; seed++) {
       const v = varyMotif(m, mulberry32(seed))
       expect(v.slots).toContain(0)

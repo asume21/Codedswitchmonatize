@@ -1,6 +1,7 @@
 // Section 04 — Drum Generator
 
 import * as Tone from 'tone'
+import { VoiceGate } from './VoiceGate'
 import { orgLog }             from '../../lib/perf/organismLog'
 import { GeneratorBase }      from './GeneratorBase'
 import { GeneratorName, DrumInstrument } from './types'
@@ -60,6 +61,9 @@ export function keepAtDensity(hit: DrumHit, density: number): boolean {
   return true
 }
 
+/** Longest synth drum (the drop impact: a half note plus release) with room to spare. */
+const SYNTH_TAIL_SEC = 4
+
 export class DrumGenerator extends GeneratorBase {
   /** The loaded drum kit, so the editor can play the captured hits on the same
    *  samples instead of falling back to its own synth drum set. */
@@ -73,7 +77,6 @@ export class DrumGenerator extends GeneratorBase {
   private kickSub:   Tone.MembraneSynth | null = null
   private kickClick: Tone.NoiseSynth | null = null
   private kickBus:   Tone.Gain | null = null
-  private kickDist:  Tone.Distortion | null = null
 
   // Snare: noise body + tonal ring
   private snareBody: Tone.NoiseSynth | null = null
@@ -93,6 +96,12 @@ export class DrumGenerator extends GeneratorBase {
   // Master drum bus
   private compressor: Tone.Compressor | null = null
   private sampleBus: Tone.Gain | null = null
+  // The synth drums only back up the samples (and layer the drop impact), so
+  // they stay unplugged until one is hit.
+  private kickGate:  VoiceGate | null = null
+  private snareGate: VoiceGate | null = null
+  private hatGate:   VoiceGate | null = null
+  private percGate:  VoiceGate | null = null
   private sampledKit: SampledDrumKit | null = null
 
   private part: Tone.Part | null = null
@@ -142,10 +151,8 @@ export class DrumGenerator extends GeneratorBase {
 
     // ── Kick: sub + click layered ──
     this.kickBus  = new Tone.Gain(0.85)
-    // Remove kick distortion — saturator on master bus is sufficient
-    this.kickDist = new Tone.Distortion({ distortion: 0.0, wet: 0.0 })
-    this.kickBus.connect(this.kickDist)
-    this.kickDist.connect(this.compressor)
+    // No kick distortion — saturator on master bus is sufficient.
+    this.kickGate = new VoiceGate(this.kickBus, this.compressor)
 
     this.kickSub = new Tone.MembraneSynth({
       pitchDecay:  0.06,
@@ -165,7 +172,7 @@ export class DrumGenerator extends GeneratorBase {
 
     // ── Snare: body + tonal ring ──
     this.snareBus = new Tone.Gain(0.9)
-    this.snareBus.connect(this.compressor)
+    this.snareGate = new VoiceGate(this.snareBus, this.compressor)
 
     this.snareBody = new Tone.NoiseSynth({
       noise:    { type: 'pink' },
@@ -187,7 +194,7 @@ export class DrumGenerator extends GeneratorBase {
 
     // ── Hat: white NoiseSynth + highpass — natural hi-hat snap without FM screeching ──
     this.hatFilter = new Tone.Filter({ frequency: 8000, type: 'highpass', Q: 0.4 })
-    this.hatFilter.connect(this.compressor)
+    this.hatGate = new VoiceGate(this.hatFilter, this.compressor)
 
     this.hat = new Tone.NoiseSynth({
       noise:    { type: 'white' },
@@ -208,7 +215,7 @@ export class DrumGenerator extends GeneratorBase {
 
     // ── Perc: bandpass noise for rim/shaker ──
     this.percFilter = new Tone.Filter({ frequency: 2000, type: 'bandpass', Q: 1.5 })
-    this.percFilter.connect(this.compressor)
+    this.percGate = new VoiceGate(this.percFilter, this.compressor)
 
     this.perc = new Tone.NoiseSynth({
       noise:    { type: 'pink' },
@@ -498,12 +505,14 @@ export class DrumGenerator extends GeneratorBase {
     // its decay. We re-use kickSub rather than allocating a new voice so the
     // hit goes through the existing kick → kickBus → compressor signal chain.
     const subTime = this.clampTime('kickSub', at)
+    this.kickGate?.open(subTime + SYNTH_TAIL_SEC)
     this.kickSub!.triggerAttackRelease('G0', '2n', subTime, vel)
     // Click layer for transient definition on small speakers.
     this.triggerNoise('kickClick', this.kickClick!, '16n', at, vel * 0.55)
     // Hi-frequency splash — re-use the open-hat NoiseSynth via a longer release.
     // It already routes through the high-pass filter so it reads as cymbal-like.
     const hatTime = this.clampTime('hatOpen', at + 0.002)
+    this.hatGate?.open(hatTime + SYNTH_TAIL_SEC)
     this.hatOpen!.triggerAttackRelease('4n', hatTime, vel * 0.7)
 
     this.lastKickTime = subTime
@@ -913,6 +922,7 @@ export class DrumGenerator extends GeneratorBase {
     switch (instrument) {
       case DrumInstrument.Kick: {
         const tSub = this.clampTime('kickSub', t)
+        this.kickGate?.open(tSub + SYNTH_TAIL_SEC)
         this.kickSub!.triggerAttackRelease(this.currentKickNote, '8n', tSub, velocity)
         this.triggerNoise('kickClick', this.kickClick!, '32n', t, velocity * 0.6)
         this.lastKickTime = tSub
@@ -921,11 +931,13 @@ export class DrumGenerator extends GeneratorBase {
       }
       case DrumInstrument.Snare: {
         const tTone = this.clampTime('snareTone', t)
+        this.snareGate?.open(tTone + SYNTH_TAIL_SEC)
         this.triggerNoise('snareBody', this.snareBody!, '8n', t, velocity)
         this.snareTone!.triggerAttackRelease('E3', '16n', tTone, velocity * 0.7)
         break
       }
       case DrumInstrument.Hat:
+        this.hatGate?.open(t + SYNTH_TAIL_SEC)
         if (open) {
           const tOpen = this.clampTime('hatOpen', t)
           this.hatOpen!.triggerAttackRelease('32n', tOpen, velocity * 0.85)
@@ -935,6 +947,7 @@ export class DrumGenerator extends GeneratorBase {
         }
         break
       case DrumInstrument.Perc: {
+        this.percGate?.open(t + SYNTH_TAIL_SEC)
         this.triggerNoise('perc', this.perc!, '16n', t, velocity)
         break
       }
@@ -1033,16 +1046,16 @@ export class DrumGenerator extends GeneratorBase {
     const linear = shaped <= 0.0001 ? 0 : shaped
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
-    this.output.gain.cancelScheduledValues(Tone.now())
+    // rampTo carries on from a ramp in progress; cancelling first would discard it.
     this.output.gain.rampTo(linear, 0.35)
   }
 
   dispose(): void {
     this.stopPart()
+    for (const gate of [this.kickGate, this.snareGate, this.hatGate, this.percGate]) gate?.dispose()
     this.kickSub?.dispose()
     this.kickClick?.dispose()
     this.kickBus?.dispose()
-    this.kickDist?.dispose()
     this.snareBody?.dispose()
     this.snareTone?.dispose()
     this.snareBus?.dispose()
@@ -1059,7 +1072,6 @@ export class DrumGenerator extends GeneratorBase {
     this.kickSub = null
     this.kickClick = null
     this.kickBus = null
-    this.kickDist = null
     this.snareBody = null
     this.snareTone = null
     this.snareBus = null

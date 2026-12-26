@@ -10,6 +10,9 @@ export interface LiveVisualizerProps {
   metersPct: Record<PerfRole, number>
 }
 
+/** ~30 fps. Slightly under 33.3 so a 60 Hz screen draws every second frame. */
+const FRAME_MS = 30
+
 const ROLES: PerfRole[] = ['drum', 'bass', 'chord', 'melody', 'texture']
 const ROLE_LABELS: Record<PerfRole, string> = {
   drum: 'DRUMS',
@@ -26,9 +29,14 @@ export function LiveVisualizer({ running, bpm, audience, metersPct }: LiveVisual
 
   useEffect(() => {
     let rafId = 0
+    let lastDrawMs = -Infinity
 
-    const draw = () => {
-      rafId = requestAnimationFrame(draw)
+    const draw = (frameMs: number) => {
+      // Asleep, nothing moves: one drawing is enough. Awake, 30 a second reads
+      // the same as 60 for lanes that scroll over 4 s, at half the paint cost.
+      if (propsRef.current.running) rafId = requestAnimationFrame(draw)
+      if (propsRef.current.running && frameMs - lastDrawMs < FRAME_MS) return
+      lastDrawMs = frameMs
       const c = canvasRef.current
       if (!c) return
       const g = c.getContext('2d')
@@ -154,7 +162,7 @@ export function LiveVisualizer({ running, bpm, audience, metersPct }: LiveVisual
 
     rafId = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(rafId)
-  }, [])
+  }, [running, audience])
 
   const canvasHeight = audience ? 'max(360px, 50vh)' : '320px'
 

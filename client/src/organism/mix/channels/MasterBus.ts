@@ -19,10 +19,11 @@ const BRIGHTNESS_TILT_DB = 4
 export class MasterBus {
   readonly input:      Tone.Gain
   private  masterGain: Tone.Gain
-  private  lowShelf:   Tone.Filter
-  private  midCut:     Tone.Filter
-  private  highShelf:  Tone.Filter
-  private  hiCut:      Tone.Filter      // safety low-pass — never an audible cut
+  private  lowShelf:   Tone.BiquadFilter
+  private  midCut:     Tone.BiquadFilter
+  private  highShelf:  Tone.BiquadFilter
+  private  hiCut:      Tone.BiquadFilter // safety low-pass — never an audible cut
+  private  hiCut2:     Tone.BiquadFilter // second half of its -24 dB rolloff
   private  compressor: Tone.Compressor
   private  saturator:  Tone.Distortion
   private  limiter:    Tone.Limiter
@@ -50,10 +51,13 @@ export class MasterBus {
     // the bass a mid-rangey "grunt". Move the corner down to 30 Hz and back off
     // to -3 dB so true sub-rumble below ~30 Hz is tamed but the 40-80 Hz
     // foundation that drives hip-hop survives.
-    this.lowShelf  = new Tone.Filter({ type: 'lowshelf',  frequency: 30,    gain: BASE_LOW_SHELF_GAIN_DB })
-    this.midCut    = new Tone.Filter({ type: 'peaking',   frequency: 200,   gain: -1.5, Q: 2.0 })
-    this.highShelf = new Tone.Filter({ type: 'highshelf', frequency: 10000, gain: BASE_HIGH_SHELF_GAIN_DB })
-    this.hiCut     = new Tone.Filter({ type: 'lowpass',   frequency: 18000, rolloff: -24 })
+    // BiquadFilter, not Filter: Tone.Filter runs four always-on control signals
+    // per filter for settings that rarely move. Two in a row = a -24 dB rolloff.
+    this.lowShelf  = new Tone.BiquadFilter({ type: 'lowshelf',  frequency: 30,    gain: BASE_LOW_SHELF_GAIN_DB })
+    this.midCut    = new Tone.BiquadFilter({ type: 'peaking',   frequency: 200,   gain: -1.5, Q: 2.0 })
+    this.highShelf = new Tone.BiquadFilter({ type: 'highshelf', frequency: 10000, gain: BASE_HIGH_SHELF_GAIN_DB })
+    this.hiCut     = new Tone.BiquadFilter({ type: 'lowpass', frequency: 18000 })
+    this.hiCut2    = new Tone.BiquadFilter({ type: 'lowpass', frequency: 18000 })
 
     // Glue compressor — fast attack catches transients before they hit the
     // limiter, gentle ratio keeps the program "feel" intact.
@@ -110,7 +114,8 @@ export class MasterBus {
     this.lowShelf.connect(this.midCut)
     this.midCut.connect(this.highShelf)
     this.highShelf.connect(this.hiCut)
-    this.hiCut.connect(this.compressor)
+    this.hiCut.connect(this.hiCut2)
+    this.hiCut2.connect(this.compressor)
     this.compressor.connect(this.saturator)
     this.saturator.connect(this.limiter)
     this.limiter.connect(this.safetyClip)
@@ -179,6 +184,7 @@ export class MasterBus {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(cutoff01) ? cutoff01 : 1))
     const hz = 250 * Math.pow(2, clamped * 6.3)
     this.hiCut.frequency.rampTo(hz, 0.05)
+    this.hiCut2.frequency.rampTo(hz, 0.05)
   }
 
   getFilterCutoffHz(): number {
@@ -200,6 +206,7 @@ export class MasterBus {
     this.midCut.dispose()
     this.highShelf.dispose()
     this.hiCut.dispose()
+    this.hiCut2.dispose()
     this.compressor.dispose()
     this.saturator.dispose()
     this.limiter.dispose()

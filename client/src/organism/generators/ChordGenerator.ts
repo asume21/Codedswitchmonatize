@@ -11,6 +11,7 @@ import { slotsToDur, compVoicingForHit } from './freeplay/score'
 import { logPart } from './partLog'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }  from './GeneratorBase'
+import { VoiceGate } from './VoiceGate'
 import { GeneratorName }  from './types'
 import type { PhysicsState }  from '../physics/types'
 import { OrganismMode }       from '../physics/types'
@@ -79,11 +80,13 @@ export class ChordGenerator extends GeneratorBase {
   private synth:   Tone.PolySynth | LoadableSampler
   // Fallback synth — always available for instant playback while CDN samplers load
   private fallbackSynth: Tone.PolySynth
+  // Unplugged once the sampler has loaded: its idle FM voices keep running.
+  private fallbackGate: VoiceGate
   private chorus:  Tone.Chorus
   private reverb:  Tone.Reverb
   private dryBus:  Tone.Gain
   private reverbSend: Tone.Gain
-  private reverbReturnHP: Tone.Filter
+  private reverbReturnHP: Tone.BiquadFilter
   private part:    Tone.Part | null = null
   private hasStartedPlayback: boolean = false
 
@@ -414,10 +417,10 @@ export class ChordGenerator extends GeneratorBase {
     // CPU (2026-08-04): decay 1.5 -> 0.9 — see TextureGenerator.padReverb for the
     // measured stall numbers. Convolution cost tracks IR length.
     this.reverb = new Tone.Reverb({ decay: 0.9, wet: 1.0 })
-    this.reverbReturnHP = new Tone.Filter({ type: 'highpass', frequency: 250, rolloff: -12 })
+    this.reverbReturnHP = new Tone.BiquadFilter({ type: 'highpass', frequency: 250 })
 
     this.synth.connect(this.chorus)
-    this.fallbackSynth.connect(this.chorus)
+    this.fallbackGate = new VoiceGate(this.fallbackSynth, this.chorus)
     this.chorus.connect(this.dryBus)
     this.chorus.connect(this.reverbSend)
     this.dryBus.connect(this.output)
@@ -942,7 +945,7 @@ export class ChordGenerator extends GeneratorBase {
         event.vel * (this.human.velScale[sixteenthPos] ?? 1) + (touch() - 0.5) * 0.05))
 
       // Use sampler only if fully loaded; otherwise use fallback PolySynth
-      const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
+      const voice = this.getActiveVoice()
       const instrumentNotes = this.currentPerformer
         ? conformChordToInstrument(event.notes, this.currentPerformer)
         : event.notes
@@ -1103,7 +1106,7 @@ export class ChordGenerator extends GeneratorBase {
     const playable = this.currentPerformer
       ? conformChordToInstrument(notes, this.currentPerformer)
       : notes
-    const voice = this.isSamplerReady() ? this.synth : this.fallbackSynth
+    const voice = this.getActiveVoice()
     const vel = Math.max(0.05, Math.min(1, velocity))
     try { voice.triggerAttackRelease(playable, '8n', Math.max(0, time), vel) }
     catch { /* voice not ready / negative time — drop the answer, never throw */ }
@@ -1186,7 +1189,7 @@ export class ChordGenerator extends GeneratorBase {
     const linear = db === -Infinity ? 0 : Math.pow(10, db / 20)
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
-    this.output.gain.cancelScheduledValues(Tone.now())
+    // rampTo carries on from a ramp in progress; cancelling first would discard it.
     this.output.gain.rampTo(linear, 0.35)
   }
 
@@ -1194,6 +1197,14 @@ export class ChordGenerator extends GeneratorBase {
   private isSamplerReady(): boolean {
     if (this.synth instanceof Tone.PolySynth) return false
     return (this.synth as LoadableSampler).isLoaded === true
+  }
+
+  /** The loaded sampler, or the backup synth plugged in for this note. */
+  private getActiveVoice(): Tone.PolySynth | LoadableSampler {
+    if (this.isSamplerReady()) return this.synth
+    // Longer than any chord plus its 2 s release (four bars at 60 BPM is 16 s).
+    this.fallbackGate.open(Tone.now() + 20)
+    return this.fallbackSynth
   }
 
   // Loop playback (_loopPlayer / _loopMode / loadLoop / setLoopMode / swapLoop)
@@ -1215,6 +1226,7 @@ export class ChordGenerator extends GeneratorBase {
       this.pendingOldSynth = null
     }
     this.synth.dispose()
+    this.fallbackGate.dispose()
     this.fallbackSynth.dispose()
     this.chorus.dispose()
     this.dryBus.dispose()

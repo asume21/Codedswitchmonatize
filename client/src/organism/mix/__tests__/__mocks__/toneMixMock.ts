@@ -43,11 +43,11 @@ export function createMixToneMock() {
         getValue: vi.fn().mockReturnValue(new Float32Array(1024)),
       })
     }),
-    // Tone.Filter exposes `frequency` and `gain` as Params with a `.value`, and
+    // Tone.BiquadFilter exposes `frequency` and `gain` as Params with a `.value`, and
     // takes both as constructor options. The mock used to hardcode them, so a
     // strip's configured EQ was invisible to tests and `gain` did not exist at
     // all — reading opts here is what makes per-band assertions mean anything.
-    Filter: vi.fn().mockImplementation(function (
+    BiquadFilter: vi.fn().mockImplementation(function (
       this: Record<string, unknown>,
       opts?: { frequency?: number; gain?: number; Q?: number },
     ) {

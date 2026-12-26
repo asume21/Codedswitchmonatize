@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach, type Mock } from 'vitest'
 import { OrganismMode } from '../../physics/types'
 import type { PhysicsState } from '../../physics/types'
 import { OState } from '../../state/types'
@@ -10,6 +10,7 @@ import type { PhysicsStateCallback } from '../../physics/types'
 import { createToneMock, mockToneStart, mockTransportStart, mockTransportStop } from './__mocks__/toneMock'
 
 vi.mock('tone', () => createToneMock())
+import * as Tone from 'tone'
 
 import { GeneratorOrchestrator } from '../GeneratorOrchestrator'
 import { useStudioStore } from '../../../stores/useStudioStore'
@@ -980,6 +981,59 @@ describe('GeneratorOrchestrator — kick anchors stay within the 4-bar phrase', 
       const anchors = spy.mock.calls[spy.mock.calls.length - 1][0] as number[]
       expect(anchors.length).toBeGreaterThan(0)
       expect(Math.max(...anchors)).toBeLessThan(64)
+    }
+  })
+})
+
+describe('GeneratorOrchestrator — a sleeping band costs nothing', () => {
+  it('plugs into the mixer on start and out again after the tails ring out', async () => {
+    vi.useFakeTimers()
+    const clock = vi.spyOn(Tone, 'immediate').mockReturnValue(0)
+    const orch = new GeneratorOrchestrator()
+    try {
+      const mixer = {} as Tone.InputNode
+      const output = (orch as unknown as { drum: { output: { connect: Mock; disconnect: Mock } } }).drum.output
+      output.disconnect = vi.fn()
+      output.connect.mockClear()
+      output.disconnect.mockClear()
+
+      orch.connectDrumOutput(mixer)
+      expect(output.connect).not.toHaveBeenCalled()
+
+      await orch.start(undefined, false)
+      expect(output.connect).toHaveBeenCalledExactlyOnceWith(mixer)
+
+      orch.stop()
+      expect(output.disconnect).not.toHaveBeenCalled()
+      clock.mockReturnValue(4)
+      vi.advanceTimersByTime(4000)
+      expect(output.disconnect).toHaveBeenCalledExactlyOnceWith(mixer)
+    } finally {
+      orch.dispose()
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('a quick restart cancels the unplugging', async () => {
+    vi.useFakeTimers()
+    const clock = vi.spyOn(Tone, 'immediate').mockReturnValue(0)
+    const orch = new GeneratorOrchestrator()
+    try {
+      const output = (orch as unknown as { drum: { output: { disconnect: Mock } } }).drum.output
+      output.disconnect = vi.fn()
+      orch.connectDrumOutput({} as Tone.InputNode)
+      await orch.start(undefined, false)
+      output.disconnect.mockClear()
+      orch.stop()
+      await orch.start(undefined, false)
+      clock.mockReturnValue(10)
+      vi.advanceTimersByTime(10_000)
+      expect(output.disconnect).not.toHaveBeenCalled()
+    } finally {
+      orch.dispose()
+      clock.mockRestore()
+      vi.useRealTimers()
     }
   })
 })

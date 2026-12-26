@@ -5,7 +5,7 @@ import type { ScheduledNote } from '../types'
 import type { FreeplayContext } from './types'
 import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
-import { jitterVel, midiToNote, swungTime, sectionKind, SectionKind } from './utils'
+import { getSessionSalt, hashString, jitterVel, midiToNote, mulberry32, swungTime, sectionKind, SectionKind } from './utils'
 import { getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
 import {
   contourOffset,
@@ -187,19 +187,21 @@ function isPop(subGenre: string): boolean {
 
 function pitchIdeaFor(ctx: MelodyFreeplayContext, chordDegrees: number[], preferredDegrees: number[]): PitchIdea {
   const kind = sectionKind(ctx.sectionName)
-  const key = `melody-pitch:${kind}:${ctx.subGenre}:${ctx.motifSeed}`
+  const key = `melody-pitch:${kind}:${ctx.subGenre}:${ctx.motifSeed}:${getSessionSalt()}`
   const existing = pitchIdeaStore.get(key)
   if (existing) return existing
 
+  // Its own stream: drawing from ctx.rng only on a miss changed the next rebuild.
+  const rng = mulberry32(hashString(key))
   const anchors = preferredDegrees.length > 0 ? preferredDegrees : chordDegrees
-  const anchorDegree = anchors[Math.floor(ctx.rng() * anchors.length)] ?? chordDegrees[0] ?? 0
+  const anchorDegree = anchors[Math.floor(rng() * anchors.length)] ?? chordDegrees[0] ?? 0
 
   // Genre-specific contour selection
   const contourBank = isClassical(ctx.subGenre) ? CLASSICAL_CONTOURS
     : isElectronic(ctx.subGenre) ? ELECTRONIC_CONTOURS
     : isPop(ctx.subGenre) ? POP_CONTOURS
     : (SECTION_CONTOURS[kind] ?? PITCH_CONTOURS)
-  const moves = contourBank[Math.floor(ctx.rng() * contourBank.length)] ?? contourBank[0]
+  const moves = contourBank[Math.floor(rng() * contourBank.length)] ?? contourBank[0]
   const idea: PitchIdea = {
     anchorDegree: kind === 'intro' || kind === 'breakdown'
       ? chordDegrees[0] ?? anchorDegree
@@ -207,10 +209,10 @@ function pitchIdeaFor(ctx: MelodyFreeplayContext, chordDegrees: number[], prefer
         ? anchors[Math.min(anchors.length - 1, 1)] ?? anchorDegree
         : anchorDegree,
     moves,
-    answerShift: ctx.rng() < 0.5 ? -1 : 1,
+    answerShift: rng() < 0.5 ? -1 : 1,
     peakLift: kind === 'drop' || kind === 'hook'
-      ? (ctx.rng() < 0.5 ? 2 : 3)
-      : ctx.rng() < 0.55 ? 1 : 2,
+      ? (rng() < 0.5 ? 2 : 3)
+      : rng() < 0.55 ? 1 : 2,
   }
   pitchIdeaStore.set(key, idea)
   return idea
@@ -566,12 +568,14 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
   const kickInRiffBar = (rBar: number): Set<number> => new Set(rBar % 2 === 0 ? style.kicksA : style.kicksB)
 
   // Song cell accents keep cohesion with the rest of the band
-  const cell = getSongCell('verse', ctx.subGenre, ctx.rng, 0.6)
+  const cell = getSongCell('verse', ctx.subGenre)
   const cellAccentSet = new Set(cell.accents.map(s => mod(s, 16)))
 
   const [minN, maxN] = style.melody.notesPerBar
   // Short enough to hum and to rap over, the same size in every section.
-  const targetPerBar = Math.min(4, Math.max(minN, Math.round((minN + maxN) / 2)))
+  const middle = Math.min(4, Math.max(minN, Math.round((minN + maxN) / 2)))
+  // Two notes a bar can only make a handful of tunes, so sparse styles sometimes take a third.
+  const targetPerBar = middle < 3 && maxN >= 3 && ctx.rng() < 0.6 ? 3 : middle
   // Quiet sections play fewer notes OF the idea, not another idea.
   const sparse = kind === 'intro' || kind === 'breakdown' || behavior === 'hint'
 
@@ -697,7 +701,11 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
     }
   }
   const cadenceAbs = Math.max(0, (bars - 1) * 16 + cadenceInBar)
-  const cadenceDeg = fifthDegree >= 0 ? fifthDegree : (chordDegrees[0] ?? 0)
+  // The answer has to end somewhere else than the question did, or it is a copy.
+  const asked = riffEvents.filter((e) => e.rBar === 0).pop()
+  const askedTheFifth = asked !== undefined && fifthDegree >= 0 && mod(asked.degree, scale.length) === fifthDegree
+  const cadenceDeg = fifthDegree < 0 ? (chordDegrees[0] ?? 0)
+    : askedTheFifth && asked.slot === cadenceInBar ? asked.degree - fifthDegree : fifthDegree
   if (cadenceAbs < totalSlots) {
     const existingIdx = tiled.findIndex(e => e.absSlot === cadenceAbs)
     const cadEv = { absSlot: cadenceAbs, degree: cadenceDeg, velocity: velocityFor(scaleCtx, cadenceAbs) }
@@ -720,7 +728,7 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
     const gap = Math.max(1, (next?.absSlot ?? totalSlots) - ev.absSlot)
     const bar = Math.floor(ev.absSlot / 16)
     const slot = mod(ev.absSlot, 16)
-    const dur = durationFromGap(Math.min(8, gap), ctx.performerFamily, 'normal')
+    const dur = durationFromGap(Math.min(style.melody.maxHold ?? 4, gap), ctx.performerFamily, 'normal')
     const baseMidi = degreeToMidi(scaleCtx, ev.degree)
     const shift = pocketShift()
     notes.push({
@@ -762,10 +770,9 @@ export function buildFreeplayMelodyNotes(ctx: MelodyFreeplayContext): ScheduledN
   // are the idea's landing points, so the melody's own motif is seeded with them
   // as anchors: it is free to embellish around them (that is what a soloist
   // does), but it starts where the band is.
-  const cell = getSongCell(ctx.sectionName, ctx.subGenre, ctx.rng, ctx.density)
+  const cell = getSongCell(ctx.sectionName, ctx.subGenre)
   const motif = getSectionMotif(
     `melody:${ctx.sectionName}:${ctx.subGenre}`,
-    ctx.rng,
     behavior === 'lead' ? Math.min(0.9, Math.max(0.55, ctx.density))
       : behavior === 'respond' ? Math.min(0.65, Math.max(0.35, ctx.density))
       : Math.min(0.25, ctx.density),
