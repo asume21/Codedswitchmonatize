@@ -124,6 +124,22 @@ describe('MusicalDirector section identity', () => {
     expect(fired).toEqual([0, 15, 31])
   })
 
+  it('from the top: announces the first section again, even from inside it, one bar before', () => {
+    const director = new MusicalDirector()
+    director.setArrangementEnabled(true)
+    for (let bar = 0; bar < 6; bar++) director.update(makePhysics(), makeOrganism(), bar)
+    const fired: number[] = []
+    let bar = -2
+    director.onSectionChange((_name, _slot, ctx) => fired.push(bar, ctx!.slotIndex))
+    director.restartForm()
+    for (; bar < 3; bar++) {
+      director.update(makePhysics(), makeOrganism(), bar)
+      // The bars before the downbeat still belong to the section that was playing.
+      expect(director.getState().sectionBar).toBe(bar < 0 ? 5 : bar)
+    }
+    expect(fired).toEqual([-1, 0])
+  })
+
   it('fires a change for each same-named slot, and again on the wrap', () => {
     const director = new MusicalDirector()
     director.setArrangementEnabled(true)

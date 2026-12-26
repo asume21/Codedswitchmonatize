@@ -17,6 +17,7 @@ import { MusicalDirector }     from '../state/MusicalDirector'
 import type { MusicalState, HipHopSubGenre } from '../state/MusicalState'
 import { SUBGENRE_BPM } from '../state/MusicalState'
 import { getProducerArrangementTotalBars, getProducerArrangementSlot, setArrangementFromPlan, clearArrangementFromPlan } from '../state/ProducerArrangement'
+import { getSongBar, getSongStartBar, resetSongForm, restartSongForm } from './CompositionClock'
 import { buildSubGenrePattern, mutatePattern, swingForSubGenre, setGlobalSwingOverride } from './patterns/DrumPatternLibrary'
 import { setBassSwingFromSubGenre } from './patterns/BassPatternLibrary'
 import { orgLog } from '../../lib/perf/organismLog'
@@ -416,8 +417,7 @@ export class GeneratorOrchestrator {
     // When director changes section, dispatch event for AI pattern generation
     this.unsubDirectorSection = this.director.onSectionChange((section, slot, ctx) => {
       const transport = Tone.getTransport()
-      const position = transport.position as string
-      const barNumber = parseInt(position.split(':')[0], 10) || 0
+      const barNumber = getSongBar()
       // Freeplay improvisers key their committed motifs on the section name.
       this.currentSectionName = section
       // A new pass through the form starts the section counts over, so the
@@ -749,13 +749,9 @@ export class GeneratorOrchestrator {
     ;[this.drum, this.bass, this.melody, this.chord, this.texture]
       .forEach(g => g.stopLoopPlayback())
 
-    // Clear any pending scheduled break events
-    const transport = Tone.getTransport()
-    this.scheduledBreakEventIds.forEach(id => {
-      try { transport.clear(id) } catch { /* */ }
-    })
-    this.scheduledBreakEventIds = []
-    this.lastScheduledBreakBar = -1
+    this.clearScheduledBreaks()
+    this.restartPending = false
+    resetSongForm()
 
     // Single-owner contract: if Organism started Transport, Organism stops it.
     // Without this, generators go silent but Tone.Transport keeps ticking and
@@ -767,6 +763,16 @@ export class GeneratorOrchestrator {
       this.startedTransport = false
     }
     this.unplugAfterTails()
+  }
+
+  /** Clear any pending scheduled break events. */
+  private clearScheduledBreaks(): void {
+    const transport = Tone.getTransport()
+    this.scheduledBreakEventIds.forEach(id => {
+      try { transport.clear(id) } catch { /* */ }
+    })
+    this.scheduledBreakEventIds = []
+    this.lastScheduledBreakBar = -1
   }
 
   setMelodicLoopPlayer(player: MelodicLoopPlayer | null): void {
@@ -923,6 +929,42 @@ export class GeneratorOrchestrator {
     for (const r of loopRows) this.reimagineLoopRow(r) // fresh clip per looped row
     orgLog('reimagine', { seed, loopRows })
     return seed
+  }
+
+  /** Play the same beat again from its first section, starting on the next downbeat. */
+  fromTheTop(): void {
+    if (!this.running) return
+    restartSongForm()
+    this.restartPending = true
+  }
+  private restartPending = false
+
+  /** The bar before the top: announce the first section, like any section change. */
+  private beginRestart(): void {
+    this.restartPending = false
+    this.clearScheduledBreaks()
+    this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier) // a cleared break may have owned the settle
+    this.sectionEntryCounts.clear()
+    this.currentSectionOccurrence = 0
+    this.currentSectionPass = 0
+    this.currentSectionVariantKey = sectionVariantKey(0, 0)
+    this.introStartBar = -1
+    this.lastArrangementBar = -1
+    this.lastPlanSectionLoadBar = -1
+    this.lastArrangementSection = ''
+    this.harmonyReadyForBar = 0
+    this.director.restartForm()
+    getConductor().rewind()
+    this.melody.resetFreeplayCounter()
+    this.bass.restartPart()
+    this.melody.restartPart()
+    this.chord.restartPart()
+    // With Song Mode on, the section change below builds the drums.
+    if (!this.arrangementEnabled && this.drumEnabled) {
+      const { subGenre, drums } = this.director.getState()
+      this.drum.loadGeneratedPattern(this.buildDrumHits(subGenre as HipHopSubGenre, drums.variantIndex), true)
+    }
+    orgLog('fromTheTop', {})
   }
 
   /** Force all generators to rebuild their patterns with current physics. */
@@ -2183,9 +2225,8 @@ export class GeneratorOrchestrator {
     // ── Musical Director update ──────────────────────────────────
     // The director reads physics + organism state and updates the
     // unified MusicalState. If it returns true, patterns need rebuilding.
-    const transport = Tone.getTransport()
-    const position = transport.position as string
-    const currentBar = parseInt(position.split(':')[0], 10) || 0
+    if (this.restartPending && getSongBar() >= -1) this.beginRestart()
+    const currentBar = getSongBar()
     const needsRebuild = this.director.update(physics, organism, currentBar)
 
     if (needsRebuild && !this.melodyOnlyMode) {
@@ -2674,14 +2715,15 @@ export class GeneratorOrchestrator {
   /** Reads the current Transport bar and applies arrangement section multipliers. */
   private applyArrangement(): void {
     if (!this.running) return
+    // Waiting for a restart's downbeat: the old section plays out as it was.
+    const barNumber = getSongBar()
+    if (barNumber < 0) return
 
     // Song Mode OFF = pure beat machine: no section multipliers, no section
     // FX, no plan-section loading — but the HARMONIC clock still beats. The
     // chord advance used to live behind the arrangement gate, so disabling
     // the arrangement froze the progression on one chord forever.
     if (!this.arrangementEnabled) {
-      const transport = Tone.getTransport()
-      const barNumber = parseInt(String(transport.position).split(':')[0], 10) || 0
       if (barNumber === this.lastArrangementBar) return
       this.lastArrangementBar = barNumber
       // HARMONIC RHYTHM. Advance on the bar BEFORE the boundary so the new
@@ -2762,10 +2804,9 @@ export class GeneratorOrchestrator {
       return
     }
 
-    // Get current bar from Tone.js Transport
     const transport = Tone.getTransport()
-    const position  = transport.position as string  // "bars:beats:16ths"
-    const barNumber = parseInt(position.split(':')[0], 10) || 0
+    // Tone schedules on the Transport's own bars, not the song's.
+    const transportBar = barNumber + getSongStartBar()
 
     // Only update when bar changes
     if (barNumber === this.lastArrangementBar) return
@@ -2789,7 +2830,7 @@ export class GeneratorOrchestrator {
         current: section,
         next: nextSection,
         sectionBar,
-        barNumber,
+        barNumber: transportBar,
         cycleBar,
         arrangementEnabled: this.arrangementEnabled,
         melodyOnlyMode: this.melodyOnlyMode,
@@ -3045,7 +3086,7 @@ export class GeneratorOrchestrator {
         const settleId = transport.scheduleOnce(() => {
           this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier)
           this.drum.setHatDensityMultiplier(this.hatDensityMultiplier * this.hatArcMultiplier)
-        }, `${barNumber + boost.settleBars}:0:0`)
+        }, `${transportBar + boost.settleBars}:0:0`)
         this.scheduledBreakEventIds.push(settleId)
       }
       this.fireSectionFx(section.name, transport.bpm.value, boost.shouldBoost ? boost.impactVelocity : undefined)

@@ -182,6 +182,12 @@ export class MelodyGenerator extends GeneratorBase {
 
   getPhraseVariation(): number { return this.phraseVariation }
 
+  /** The song starts over: rebuild for the next bar line. */
+  restartPart(): void {
+    this.phraseDirty = true
+    this.lastRebuildTime = -Infinity
+  }
+
   /** How often a held riff changes, in the evolver's loops (see riffForm). */
   setRiffLoops(loops: number): void {
     if (loops === this.riffLoops) return

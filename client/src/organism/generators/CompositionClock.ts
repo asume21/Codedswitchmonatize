@@ -17,6 +17,26 @@ let cachedLivePartStart: {
   createdAtMs: number
 } | null = null
 
+/** The Transport bar the song form counts from. "From the top" moves it; the
+ *  Transport itself never jumps, because every part is scheduled ahead on it. */
+let songStartBar = 0
+
+export const getSongStartBar = (): number => songStartBar
+
+/** Start the form over at the next downbeat every part can make. */
+export function restartSongForm(): void {
+  const ticks = ticksFromTransportTime(getLivePartStart(true)) ?? 0
+  songStartBar = Math.round(ticks / (Tone.getTransport().PPQ * STEPS_PER_BAR / 4))
+}
+
+export function resetSongForm(): void { songStartBar = 0 }
+
+/** Bars into the song. Negative while a restart waits for its downbeat. */
+export function getSongBar(): number {
+  const bar = Number.parseInt(String(Tone.getTransport().position).split(':')[0], 10) || 0
+  return bar - songStartBar
+}
+
 export interface ParsedGridTime {
   bar: number
   beat: number
@@ -140,7 +160,8 @@ export function livePartStartOffset(startAt: Tone.Unit.Time, loopBars: number): 
   const ticks = ticksFromTransportTime(startAt)
   if (ticks === null) return 0
   const ticksPerBar = Tone.getTransport().PPQ * 4
-  const offsetBars = Math.round(ticks / ticksPerBar) % loopBars
+  const songBar = Math.round(ticks / ticksPerBar) - songStartBar
+  const offsetBars = ((songBar % loopBars) + loopBars) % loopBars
   // Written like the notes' own times, NOT in ticks. Tone rounds the two forms
   // differently, and an offset a hair past the first note skips that note: a loop
   // entered partway lost its beat 1 in 13% of tempo/position pairs (142 BPM, bar 9).

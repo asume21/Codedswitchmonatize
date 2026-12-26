@@ -19,6 +19,7 @@ export interface LiveLowerBandProps {
   sharingSession: boolean
   lastSharedPostUrl: string | null
   onNewTake: () => void
+  onFromTheTop: () => void
   onSwingChange: (v: number) => void
   onDensityChange: (v: number) => void
   onMutationChange: (v: number) => void
@@ -50,6 +51,7 @@ export function LiveLowerBand({
   sharingSession,
   lastSharedPostUrl,
   onNewTake,
+  onFromTheTop,
   onSwingChange,
   onDensityChange,
   onMutationChange,
@@ -116,9 +118,20 @@ export function LiveLowerBand({
           <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', color: LIVE_TOKENS.muted }}>
             GENERATIVE RULES
           </div>
-          <button type="button" onClick={onNewTake} title="Replaces this beat with a new one" style={btnStyle}>
-            New take
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" onClick={onNewTake} title="Replaces this beat with a new one" style={btnStyle}>
+              New take
+            </button>
+            <button
+              type="button"
+              onClick={onFromTheTop}
+              disabled={!running}
+              title="Plays this beat again from the start"
+              style={{ ...btnStyle, opacity: running ? 1 : 0.5 }}
+            >
+              From the top
+            </button>
+          </div>
         </div>
 
         {genSliders.map((g) => (

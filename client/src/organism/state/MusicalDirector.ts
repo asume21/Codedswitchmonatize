@@ -201,7 +201,8 @@ export class MusicalDirector {
     }
 
     // ── Arrangement section ───────────────────────────────────────
-    if (currentBar !== this.lastArrangementBar) {
+    // Below -1 a restart is still waiting: the old section plays on.
+    if (currentBar !== this.lastArrangementBar && currentBar >= -1) {
       this.lastArrangementBar = currentBar
       if (this.subGenreLockBars > 0) this.subGenreLockBars--
       this.state.barsSinceLastMutation++
@@ -235,20 +236,23 @@ export class MusicalDirector {
         // stated requirement ("to freestyle you have to know where the beat is
         // GOING to go... change must be ANNOUNCED — that's what a turnaround is
         // for"), and the engine simply was not saying it.
-        this.state.drums.fillRequested = (currentBar % JAM_LOOP_BARS) === JAM_LOOP_BARS - 1
+        this.state.drums.fillRequested = (currentBar + JAM_LOOP_BARS) % JAM_LOOP_BARS === JAM_LOOP_BARS - 1
       } else {
-        const { slot, sectionBar } = getProducerArrangementSlot(currentBar)
         // Announced one bar early, like chord changes: parts hand over at the next
         // bar line, so announcing on the section's own first bar made the new
         // drums and chords arrive a bar late (no hats on bar 1 of the verse).
         const coming = getProducerArrangementSlot(currentBar + 1)
 
         // Section masks belong to the bar that is playing, never the announced one.
-        this.state.sectionBar = sectionBar
-        this.state.drums.dropout = slot.drumDropout
-        this.state.bass.dropout = slot.bassDropout
-        this.state.melody.dropout = slot.melodyDropout
-        this.state.drums.fillRequested = (sectionBar === slot.bars - 1)
+        // Bar -1 is the bar before a restart: it still belongs to the old section.
+        if (currentBar >= 0) {
+          const { slot, sectionBar } = getProducerArrangementSlot(currentBar)
+          this.state.sectionBar = sectionBar
+          this.state.drums.dropout = slot.drumDropout
+          this.state.bass.dropout = slot.bassDropout
+          this.state.melody.dropout = slot.melodyDropout
+          this.state.drums.fillRequested = (sectionBar === slot.bars - 1)
+        }
 
         if (coming.slotIndex !== this.lastSlotIndex) {
           this.lastSlotIndex = coming.slotIndex
@@ -387,6 +391,13 @@ export class MusicalDirector {
   }
 
   /** Reset to default state */
+  /** Count the song form from its first section again, whatever is playing now. */
+  restartForm(): void {
+    this.lastArrangementBar = NaN
+    this.lastSlotIndex = -1
+    this.state.drums.variantIndex = 0
+  }
+
   reset(): void {
     this.state = createDefaultMusicalState()
     this.lastArrangementBar = -1

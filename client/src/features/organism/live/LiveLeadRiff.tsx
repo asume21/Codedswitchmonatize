@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import * as Tone from 'tone'
 import { recentNotes } from '../../../organism/performance/performanceStream'
+import { getSongStartBar } from '../../../organism/generators/CompositionClock'
 import { LIVE_TOKENS } from './liveTokens'
 import { LEAD_STEPS, leadRiffGrid, type LeadGrid } from './liveModel'
 
@@ -13,7 +14,7 @@ function readGrid(): LeadGrid {
     const perStep = transport.PPQ / 4
     // immediate(), not now(): now() runs ahead of what is sounding.
     const heard = Tone.immediate()
-    const stepAt = (time: number) => transport.getTicksAtTime(time) / perStep
+    const stepAt = (time: number) => transport.getTicksAtTime(time) / perStep - (getSongStartBar() % 2) * 16
     return leadRiffGrid(recentNotes(heard - 10), heard, stepAt)
   } catch {
     return EMPTY

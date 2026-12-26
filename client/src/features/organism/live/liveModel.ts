@@ -500,6 +500,7 @@ export interface SafeEngineTargets {
     setDelayAmount?: (v: number) => void
     setMelodyEvolveLoops?: (loops: number) => number
     setLiveSwing?: (swing: number | null) => void
+    fromTheTop?: () => void
     setHatAmount?: (amount: number) => void
   } | null | undefined
   mixEngine: {
@@ -556,6 +557,9 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
       // 0 = locked; otherwise vary every 1/rate loops, so the 25% default is the engine's own 4.
       const loops = clamped <= 0.02 ? 0 : Math.max(1, Math.min(32, Math.round(1 / clamped)))
       targets.orchestrator?.setMelodyEvolveLoops?.(loops)
+    },
+    fromTheTop() {
+      targets.orchestrator?.fromTheTop?.()
     },
     /** How many hi-hats play; 0.6 is the beat as written. */
     setDensity(density01: number) {

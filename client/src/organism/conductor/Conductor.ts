@@ -899,6 +899,17 @@ export class Conductor {
     this.chordIndex = 0
   }
 
+  /** Back to the song's first chord. A plan goes back to before its first section, which loads next. */
+  rewind(): void {
+    if (this.activePlan) {
+      this.activeSectionIndex = -1
+      return
+    }
+    this.chordIndex = 0
+    const chord = this.currentChord()
+    for (const cb of this.chordChangeListeners) cb(chord)
+  }
+
   /**
    * Lock the active progression so pickNewProgression() can't replace it.
    * advanceChord() still rotates within the locked progression. Section

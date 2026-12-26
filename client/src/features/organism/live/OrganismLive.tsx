@@ -381,11 +381,12 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     onFinished: () => toast({ title: 'You made it through Five Fingers of Death', description: 'The last beat keeps playing.' }),
   })
 
+  // A mode re-tunes the beat that is playing. The style is the player's pick, and
+  // only New take replaces the beat.
   const handleModeClick = useCallback(
     (nextMode: ModeKey) => {
       const spec = MODE_CELLS[nextMode]
       setMode(nextMode)
-      setStyle(spec.defaultStyle)
       setBpm(spec.bpm)
       setRoot(spec.root)
       setScale(spec.scale)
@@ -399,11 +400,9 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       safeEngine.setKeyScale(spec.root, spec.scale)
       cancelSettling()
       safeEngine.setSwing(spec.swing)
-      safeEngine.setStyle(spec.defaultStyle, spec.bpm)
       safeEngine.setFx(nextFx)
-      organism?.reimagine?.()
     },
-    [cancelSettling, fx, organism, safeEngine],
+    [cancelSettling, fx, safeEngine],
   )
 
   const handleLevelChange = useCallback(
@@ -1287,6 +1286,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             sharingSession={Boolean(organism?.isSharingSession)}
             lastSharedPostUrl={organism?.lastSharedPostUrl ?? null}
             onNewTake={() => organism?.reimagine?.()}
+            onFromTheTop={() => safeEngine.fromTheTop()}
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}
             onMutationChange={handleMutationChange}

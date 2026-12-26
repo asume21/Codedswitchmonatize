@@ -540,6 +540,12 @@ export class ChordGenerator extends GeneratorBase {
     }
   }
 
+  /** The song starts over: rebuild for the next bar line. */
+  restartPart(): void {
+    this.conductorChordDirty = true
+    this.lastRebuildTime = -Infinity
+  }
+
   reset(): void {
     this.stopPart()
     this.activityLevel = 0

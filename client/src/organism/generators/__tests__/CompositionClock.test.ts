@@ -4,12 +4,13 @@ import { createToneMock } from './__mocks__/toneMock'
 vi.mock('tone', () => createToneMock())
 
 import * as Tone from 'tone'
-import { getLivePartStart, msUntilTransportTime, quantizeGridTime, resetLivePartStartCacheForTests } from '../CompositionClock'
+import { getLivePartStart, getSongBar, livePartStartOffset, resetSongForm, restartSongForm, msUntilTransportTime, quantizeGridTime, resetLivePartStartCacheForTests } from '../CompositionClock'
 
 describe('CompositionClock', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetLivePartStartCacheForTests()
+    resetSongForm()
     const transport = Tone.getTransport()
     transport.state = 'stopped'
     transport.bpm.value = 90
@@ -57,6 +58,20 @@ describe('CompositionClock', () => {
 
     // next downbeat = ceil(2000/768) * 768 = 3 * 768 = 2304
     expect(getLivePartStart(true)).toBe('2304i')
+  })
+
+  it('from the top: bar 1 of the song moves to the next downbeat, and loops enter at their start', () => {
+    const transport = Tone.getTransport() as unknown as { state: string; ticks: number; position: string }
+    transport.state = 'started'
+    transport.ticks = 5 * 768 + 100
+    transport.position = '5:0:2'
+    restartSongForm()
+
+    expect(getSongBar()).toBe(-1)
+    expect(livePartStartOffset(getLivePartStart(true), 16)).toBe(0)
+    expect(livePartStartOffset(`${9 * 768}i`, 16)).toBe('3:0:0')
+    transport.position = '6:0:0'
+    expect(getSongBar()).toBe(0)
   })
 
   it('shares one live rebuild target across staggered generator rebuilds', () => {

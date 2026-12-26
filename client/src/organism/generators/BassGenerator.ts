@@ -457,6 +457,13 @@ export class BassGenerator extends GeneratorBase {
     this.rebuildPart(physics)
   }
 
+  /** The song starts over: hand the line over at the next bar line, notes changed or not. */
+  restartPart(): void {
+    this.conductorChordDirty = true
+    this.sectionPending = true
+    this.lastRebuildTime = -Infinity
+  }
+
   reset(): void {
     this.stopPart()
     this.activityLevel   = 0

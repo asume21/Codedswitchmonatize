@@ -86,6 +86,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setMelodyEvolveLoops: vi.fn(),
       setLiveSwing: vi.fn(),
       setHatAmount: vi.fn(),
+      fromTheTop: vi.fn(),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
       getCurrentSection: () => 'verse',
       getCurrentChord: () => ({ rootOffset: 0, intervals: [0, 3, 7], label: 'Fm' }),
@@ -260,9 +261,36 @@ describe('OrganismLive surface (Task 4)', () => {
     }
   })
 
+  it('From the top restarts the playing beat without rolling a new one', () => {
+    mockOrganism = createMockOrganism({ isRunning: true })
+    render(<OrganismLive />)
+    fireEvent.click(screen.getByRole('button', { name: 'From the top' }))
+    expect(mockOrganism.orchestrator.fromTheTop).toHaveBeenCalledTimes(1)
+    expect(mockOrganism.reimagine).not.toHaveBeenCalled()
+  })
+
   it('names the button that replaces the beat', () => {
     render(<OrganismLive />)
     fireEvent.click(screen.getByRole('button', { name: 'New take' }))
     expect(mockOrganism.reimagine).toHaveBeenCalledTimes(1)
+  })
+
+  it('tapping a mode keeps the picked style and the beat, and still moves tempo and key', () => {
+    render(<OrganismLive />)
+    const style = screen.getByDisplayValue(getTypeBeat('metro-boomin')!.label) as HTMLSelectElement
+    const picked = [...style.options].find((o) => o.value !== style.value)!.value
+    fireEvent.change(style, { target: { value: picked } })
+    const { orchestrator, physicsEngine } = mockOrganism
+    orchestrator.swapSubGenre.mockClear()
+
+    for (const name of [/^Ice/, /^Smoke/, /^Gravel/, /^Glow/, /^Heat/]) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(style.value).toBe(picked)
+    }
+    expect(orchestrator.swapSubGenre).not.toHaveBeenCalled()
+    expect(mockOrganism.reimagine).not.toHaveBeenCalled()
+    expect(orchestrator.setBpm).toHaveBeenLastCalledWith(142)
+    expect(orchestrator.setKeyScale).toHaveBeenCalledTimes(6)
+    expect(physicsEngine.lockMode).toHaveBeenCalledTimes(5)
   })
 })
