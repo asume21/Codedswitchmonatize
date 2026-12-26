@@ -1,6 +1,7 @@
 /** Hear yourself in headphones: the mic, dry, straight to the output. */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { startMicMonitor, stopMicMonitor } from '../../../lib/micMonitor'
+import { micErrorMessage } from '../../../lib/micRecording'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 
 const MONITOR_LEVEL = 0.8
@@ -21,9 +22,9 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
     try {
       await startMicMonitor(MONITOR_LEVEL, organism?.analysisEngine?.getStream() ?? null)
       setOn(true)
-    } catch {
+    } catch (err) {
       stopMicMonitor()
-      onError('Could not open the microphone. Check the browser permissions.')
+      onError(micErrorMessage(err))
     }
   }
 

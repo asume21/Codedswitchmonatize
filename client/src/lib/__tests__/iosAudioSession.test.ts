@@ -27,6 +27,23 @@ describe('iPhone audio session', () => {
     expect(p.session.type).toBe('playback');
   });
 
+  it('still allows the mic after Safari rebuilds navigator.mediaDevices', async () => {
+    // WebKit can garbage-collect that object; the next read is a fresh one that
+    // has lost anything assigned to it. Only the prototype's changes survive.
+    const session = { type: 'auto' };
+    const mic = track();
+    let typeAtOpen = '';
+    class Devices {
+      async getUserMedia() { typeAtOpen = session.type; return { getAudioTracks: () => [mic] }; }
+    }
+    const nav = { audioSession: session, get mediaDevices() { return new Devices(); } } as unknown as Navigator;
+    installAudioSession(nav);
+    await nav.mediaDevices.getUserMedia({ audio: true });
+    expect(typeAtOpen).toBe('play-and-record');
+    mic.stop();
+    expect(session.type).toBe('playback');
+  });
+
   it('goes back to playback when the mic is refused', async () => {
     const p = phone(async () => { throw new Error('denied'); });
     await expect(p.mic()).rejects.toThrow('denied');

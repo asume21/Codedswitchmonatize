@@ -4,6 +4,7 @@
  */
 
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
+import { recorderFormat } from '@/lib/micRecording';
 
 export interface RecordingConfig {
   inputDeviceId?: string;
@@ -215,14 +216,11 @@ export async function startRecording(
   }
 
   recordedChunks = [];
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-    ? 'audio/webm;codecs=opus'
-    : 'audio/webm';
-
-  mediaRecorder = new MediaRecorder(mediaStream, {
-    mimeType,
+  const recorder = new MediaRecorder(mediaStream, {
+    ...recorderFormat(),
     audioBitsPerSecond: 256000,
   });
+  mediaRecorder = recorder;
 
   mediaRecorder.ondataavailable = (e) => {
     if (e.data.size > 0) {
@@ -231,7 +229,7 @@ export async function startRecording(
   };
 
   mediaRecorder.onstop = () => {
-    const blob = new Blob(recordedChunks, { type: mimeType });
+    const blob = new Blob(recordedChunks, { type: recorder.mimeType });
     const audioUrl = URL.createObjectURL(blob);
     const durationMs = Date.now() - recordingStartTime;
 

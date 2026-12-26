@@ -790,7 +790,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
           <LiveMicMonitor
             style={headerToggle}
-            onError={(description) => toast({ title: 'No microphone', description, variant: 'destructive' })}
+            onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
           />
 
           <button

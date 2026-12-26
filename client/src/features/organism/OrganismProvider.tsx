@@ -11,6 +11,7 @@ import type {
   WowMomentState,
 } from './OrganismContext'
 
+import { micErrorMessage, recorderFormat, recordingExtension } from '../../lib/micRecording'
 import { AudioAnalysisEngine }    from '../../organism/analysis/AudioAnalysisEngine'
 import { PhysicsEngine }          from '../../organism/physics/PhysicsEngine'
 import { StateMachine }           from '../../organism/state/StateMachine'
@@ -2321,10 +2322,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       vocalStreamRef.current = micStream
       takeStartStepRef.current = null
-      const vocalRecorder = new MediaRecorder(micStream, {
-        mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus' : 'audio/webm',
-      })
+      const vocalRecorder = new MediaRecorder(micStream, recorderFormat())
       vocalRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) vocalChunksRef.current.push(e.data)
       }
@@ -2333,7 +2331,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       vocalRecorder.start(1000)
     } catch (err) {
       console.warn('[OrganismProvider] Vocal recording failed (mic access):', err)
-      setError(err instanceof Error ? `Mic recording failed: ${err.message}` : 'Mic recording failed')
+      setError(`Your voice is not being recorded. ${micErrorMessage(err)}`)
       orgLog('recording:vocal-error', { error: String(err) }, 'warn')
     }
 
@@ -2347,10 +2345,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       // Connect Tone.js master output to the recording destination
       Tone.getDestination().connect(dest)
 
-      const beatRecorder = new MediaRecorder(dest.stream, {
-        mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus' : 'audio/webm',
-      })
+      const beatRecorder = new MediaRecorder(dest.stream, recorderFormat())
       beatRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) beatChunksRef.current.push(e.data)
       }
@@ -2387,7 +2382,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         vocalRecorderRef.current!.stop()
       })
       if (vocalChunksRef.current.length > 0) {
-        vocalBlob = new Blob(vocalChunksRef.current, { type: 'audio/webm' })
+        vocalBlob = new Blob(vocalChunksRef.current, { type: vocalRecorderRef.current.mimeType || 'audio/webm' })
       }
     }
     // Release mic stream — but ONLY if startRecording opened it. When we
@@ -2408,7 +2403,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         beatRecorderRef.current!.stop()
       })
       if (beatChunksRef.current.length > 0) {
-        beatBlob = new Blob(beatChunksRef.current, { type: 'audio/webm' })
+        beatBlob = new Blob(beatChunksRef.current, { type: beatRecorderRef.current.mimeType || 'audio/webm' })
       }
     }
     // Disconnect recording destination from Tone master
@@ -2598,7 +2593,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       const url = URL.createObjectURL(session.beatBlob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${prefix}-beat.webm`
+      a.download = `${prefix}-beat.${recordingExtension(session.beatBlob)}`
       a.click()
       URL.revokeObjectURL(url)
     }
@@ -2608,7 +2603,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       const url = URL.createObjectURL(session.vocalBlob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${prefix}-vocals.webm`
+      a.download = `${prefix}-vocals.${recordingExtension(session.vocalBlob)}`
       a.click()
       URL.revokeObjectURL(url)
     }

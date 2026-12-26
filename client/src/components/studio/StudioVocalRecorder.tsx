@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { getAudioContext } from '@/lib/audioContext';
+import { recorderFormat } from '@/lib/micRecording';
 import { useBoothTakes } from './boothTakesStore';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
@@ -445,14 +446,12 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   const beginCapture = useCallback(() => {
     if (!streamRef.current) return;
     chunksRef.current = [];
-    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-      ? 'audio/webm;codecs=opus' : 'audio/webm';
-    const mr = new MediaRecorder(streamRef.current, { mimeType: mime, audioBitsPerSecond: 320000 });
+    const mr = new MediaRecorder(streamRef.current, { ...recorderFormat(), audioBitsPerSecond: 320000 });
     mediaRecorderRef.current = mr;
 
     mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     mr.onstop = async () => {
-      const blob = new Blob(chunksRef.current, { type: mime });
+      const blob = new Blob(chunksRef.current, { type: mr.mimeType });
       if (blob.size < 1000) return; // discard empty recordings
       const url = URL.createObjectURL(blob);
       const duration = Date.now() - recStartMsRef.current;

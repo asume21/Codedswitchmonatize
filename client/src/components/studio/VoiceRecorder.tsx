@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { getAudioContext } from '@/lib/audioContext';
+import { recorderFormat } from '@/lib/micRecording';
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -124,12 +125,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
       };
       updateLevel();
 
-      // Prefer webm for broad browser support, fall back to wav
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : "audio/webm";
-
-      const mediaRecorder = new MediaRecorder(stream, { mimeType });
+      const mediaRecorder = new MediaRecorder(stream, recorderFormat());
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
 
@@ -138,7 +134,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mimeType });
+        const blob = new Blob(chunksRef.current, { type: mediaRecorder.mimeType });
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
           const newRecording: VoiceRecording = {

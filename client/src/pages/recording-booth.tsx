@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext'
+import { micErrorMessage, recorderFormat } from '@/lib/micRecording'
 import { registerAudioDebugSource } from '@/lib/audioDebugBridge'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -610,9 +611,9 @@ export default function RecordingBooth() {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true })
       s.getTracks().forEach(t => t.stop())
       setMicPermission('granted')
-    } catch {
+    } catch (err) {
       setMicPermission('denied')
-      toast({ title: 'Mic blocked', variant: 'destructive' })
+      toast({ title: 'Microphone', description: micErrorMessage(err), variant: 'destructive' })
     }
   }, [toast])
 
@@ -627,16 +628,15 @@ export default function RecordingBooth() {
 
     // Vocal recorder
     micChunksRef.current = []
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-      ? 'audio/webm;codecs=opus' : 'audio/webm'
-    const micRec = new MediaRecorder(micStream, { mimeType, audioBitsPerSecond: 256000 })
+    const format = recorderFormat()
+    const micRec = new MediaRecorder(micStream, { ...format, audioBitsPerSecond: 256000 })
     micRecorderRef.current = micRec
     micRec.ondataavailable = e => { if (e.data.size > 0) micChunksRef.current.push(e.data) }
 
     // Beat recorder — only for Quick Beats / My Songs (organism uses its own recorder)
     beatChunksRef.current = []
     const beatRec = (beatSource !== 'organism' && beatRecDestRef.current)
-      ? new MediaRecorder(beatRecDestRef.current.stream, { mimeType, audioBitsPerSecond: 256000 })
+      ? new MediaRecorder(beatRecDestRef.current.stream, { ...format, audioBitsPerSecond: 256000 })
       : null
     beatRecorderRef.current = beatRec
     if (beatRec) {
@@ -650,7 +650,7 @@ export default function RecordingBooth() {
     }
 
     const captureStop = async () => {
-      const vocalBlob = new Blob(micChunksRef.current, { type: mimeType })
+      const vocalBlob = new Blob(micChunksRef.current, { type: micRec.mimeType })
       const vocalUrl  = URL.createObjectURL(vocalBlob)
 
       let beatBlob: Blob | null = null
@@ -663,7 +663,7 @@ export default function RecordingBooth() {
           beatUrl  = URL.createObjectURL(beatBlob)
         }
       } else if (beatChunksRef.current.length > 0) {
-        beatBlob = new Blob(beatChunksRef.current, { type: mimeType })
+        beatBlob = new Blob(beatChunksRef.current, { type: beatRec?.mimeType })
         beatUrl  = URL.createObjectURL(beatBlob)
       }
 

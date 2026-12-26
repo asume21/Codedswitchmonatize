@@ -5,6 +5,10 @@
  * A 'playback' page may not open the microphone, so the type changes while any
  * mic is open and changes back when the last one closes. Other browsers have no
  * `navigator.audioSession`, and nothing happens there.
+ *
+ * The change goes on the MediaDevices prototype. WebKit can garbage-collect the
+ * `navigator.mediaDevices` object and hand back a fresh one, dropping anything
+ * set on it; every mic was then refused, because the type stayed 'playback'.
  */
 type SessionType = 'playback' | 'play-and-record';
 
@@ -18,20 +22,22 @@ export function installAudioSession(nav: Navigator = navigator): void {
 
   const devices = nav.mediaDevices;
   if (!devices?.getUserMedia) return;
-  const open = devices.getUserMedia.bind(devices);
+  const proto = Object.getPrototypeOf(devices) as MediaDevices | null;
+  const target = proto && 'getUserMedia' in proto ? proto : devices;
+  const open = target.getUserMedia;
   let inUse = 0;
   const release = () => {
     inUse--;
     if (inUse === 0) set('playback');
   };
 
-  devices.getUserMedia = async (constraints) => {
-    if (!constraints?.audio) return open(constraints);
+  target.getUserMedia = async function (this: MediaDevices, constraints) {
+    if (!constraints?.audio) return open.call(this, constraints);
     inUse++;
     set('play-and-record');
     let stream: MediaStream;
     try {
-      stream = await open(constraints);
+      stream = await open.call(this, constraints);
     } catch (err) {
       release();
       throw err;
