@@ -17,6 +17,8 @@ export default function WindowLauncher() {
             <Tooltip key={win.id}>
               <TooltipTrigger asChild>
                 <button
+                  aria-label={win.title}
+                  aria-pressed={open && !minimized}
                   onClick={() => {
                     if (minimized) {
                       restoreWindow(win.id);

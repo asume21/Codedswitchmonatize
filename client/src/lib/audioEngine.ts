@@ -251,7 +251,7 @@ export class AudioEngine {
     requestTransportCancel();
 
     events.forEach(event => {
-      Tone.Transport.scheduleOnce((time) => {
+      Tone.getTransport().scheduleOnce((time) => {
         if (event.instrument === 'drums') {
           this.playDrum(event.note as DrumType, event.velocity);
         } else {
@@ -267,7 +267,7 @@ export class AudioEngine {
 
     if (loop) {
       const endTime = Math.max(...events.map(e => e.time)) + 1;
-      Tone.Transport.scheduleRepeat((time) => {
+      Tone.getTransport().scheduleRepeat((time) => {
         this.schedulePattern(events, false);
       }, endTime);
     }

@@ -84,9 +84,9 @@ export function createUserRoutes(storage: IStorage) {
         displayName: z.string().min(1).max(50).optional(),
         bio: z.string().max(500).optional(),
         socialLinks: z.object({
-          twitter: z.string().optional(),
-          instagram: z.string().optional(),
-          youtube: z.string().optional(),
+          twitter: z.string().max(200).optional(),
+          instagram: z.string().max(200).optional(),
+          youtube: z.string().max(200).optional(),
         }).optional(),
       });
 

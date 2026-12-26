@@ -130,10 +130,11 @@ export class TimelineRecorder {
 
   /**
    * Start recording from the selected audio input.
-   * @param startBeat — The transport beat position to anchor the recording.
+   * @param startBeat — The transport beat position to anchor the recording. Pass a
+   * function to read it once the mic is open: opening takes long enough to hear.
    */
-  async startRecording(startBeat: number = 0): Promise<void> {
-    if (this.state.isRecording) return;
+  async startRecording(startBeat: number | (() => number) = 0): Promise<void> {
+    if (this.state.isRecording || this.state.isPreparing) return;
 
     this.setState({ isPreparing: true, error: null });
 
@@ -178,7 +179,7 @@ export class TimelineRecorder {
       this.startMetering();
 
       // Track timing
-      this.recordingStartBeat = startBeat;
+      this.recordingStartBeat = typeof startBeat === 'function' ? startBeat() : startBeat;
       this.recordingStartTime = Date.now();
 
       // Elapsed timer
@@ -195,7 +196,7 @@ export class TimelineRecorder {
         hasPermission: true,
       });
 
-      console.log(`🎙️ Recording started at beat ${startBeat}`);
+      console.log(`🎙️ Recording started at beat ${this.recordingStartBeat}`);
     } catch (err: any) {
       this.setState({
         isPreparing: false,

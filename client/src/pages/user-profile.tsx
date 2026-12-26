@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,10 +9,19 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/queryClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocation } from 'wouter';
+import { socialUrl, type SocialSite } from '@/lib/socialLinks';
 import {
-  User, Settings, Trophy, Star, Music, Share2,
+  User, Settings, Trophy, Music, Share2,
   Twitter, Instagram, Youtube, Award, Zap, CreditCard, Download
 } from 'lucide-react';
+
+const SOCIAL_SITES: { site: SocialSite; label: string; icon: typeof Twitter; className: string }[] = [
+  { site: 'twitter', label: 'Twitter / X', icon: Twitter, className: 'bg-blue-500/20 hover:bg-blue-500/30' },
+  { site: 'instagram', label: 'Instagram', icon: Instagram, className: 'bg-pink-500/20 hover:bg-pink-500/30' },
+  { site: 'youtube', label: 'YouTube', icon: Youtube, className: 'bg-red-500/20 hover:bg-red-500/30' },
+];
+
+type ProfileDraft = Pick<UserProfile, 'displayName' | 'bio' | 'socialLinks'>;
 
 interface UserProfile {
   id: string;
@@ -23,9 +32,6 @@ interface UserProfile {
   avatar: string;
   followers: number;
   following: number;
-  totalShares: number;
-  totalViews: number;
-  rating: number;
   level: number;
   achievements: string[];
   socialLinks: {
@@ -48,6 +54,9 @@ export default function UserProfile() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
   const [isEditing, setIsEditing] = useState(false);
+  // What's being typed. Saved only by Save Changes: saving per keystroke closed
+  // the form after one letter.
+  const [draft, setDraft] = useState<ProfileDraft>({ displayName: '', bio: '', socialLinks: {} });
   
   // Fetch user profile data
   const { data: profileData, isLoading, refetch } = useQuery({
@@ -55,6 +64,13 @@ export default function UserProfile() {
     queryFn: () => apiRequest('GET', '/api/user/profile').then(res => res.json()),
     enabled: auth?.isAuthenticated,
   });
+
+  const { data: projectData } = useQuery<{ projects: { id: string; name: string; updatedAt: string | null }[] }>({
+    queryKey: ['/api/projects'],
+    queryFn: () => apiRequest('GET', '/api/projects').then(res => res.json()),
+    enabled: auth?.isAuthenticated,
+  });
+  const projects = projectData?.projects ?? [];
 
   // Fetch user credits
   const { data: creditData } = useQuery({
@@ -96,9 +112,6 @@ export default function UserProfile() {
     avatar: '',
     followers: 0,
     following: 0,
-    totalShares: 0,
-    totalViews: 0,
-    rating: 0,
     level: 1,
     achievements: [],
     socialLinks: {},
@@ -107,20 +120,18 @@ export default function UserProfile() {
     isActive: false,
   };
 
-  // Merge over defaults instead of replacing them: /api/user/profile omits
-  // social-stat fields (totalViews, totalShares, rating), and a bare
-  // `profileData || defaultProfile` crashed the page on
-  // profile.totalViews.toLocaleString() the moment real data arrived.
+  // Merge over defaults: a field the API leaves out must not crash the page.
   const profile: UserProfile = { ...defaultProfile, ...(profileData ?? {}) };
   const credits = creditData?.balance || 0;
   const isAuthenticated = auth?.isAuthenticated || false;
 
   const handleSave = () => {
-    updateProfileMutation.mutate({
-      displayName: profile.displayName,
-      bio: profile.bio,
-      socialLinks: profile.socialLinks,
-    });
+    updateProfileMutation.mutate({ ...draft, displayName: draft.displayName.trim() });
+  };
+
+  const startEditing = () => {
+    setDraft({ displayName: profile.displayName, bio: profile.bio, socialLinks: { ...profile.socialLinks } });
+    setIsEditing(true);
   };
 
   if (!isAuthenticated) {
@@ -178,7 +189,7 @@ export default function UserProfile() {
                 <div className="flex items-center justify-between mb-2">
                   <h1 className="text-3xl font-bold text-white">{profile.displayName}</h1>
                   <Button
-                    onClick={() => setIsEditing(!isEditing)}
+                    onClick={() => (isEditing ? setIsEditing(false) : startEditing())}
                     variant="outline"
                     className="bg-gray-700 hover:bg-gray-600"
                   >
@@ -198,24 +209,12 @@ export default function UserProfile() {
                     <div className="text-xl font-bold text-white">{profile.following}</div>
                     <div className="text-sm text-gray-400">Following</div>
                   </div>
-                  <div className="text-center">
-                    <div className="text-xl font-bold text-white">{profile.totalShares}</div>
-                    <div className="text-sm text-gray-400">Shares</div>
-                  </div>
-                  <div className="text-center">
-                    <div className="text-xl font-bold text-white">{profile.totalViews.toLocaleString()}</div>
-                    <div className="text-sm text-gray-400">Views</div>
-                  </div>
                 </div>
 
                 <div className="flex items-center space-x-4 mb-4">
                   <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400">
                     <Trophy className="h-3 w-3 mr-1" />
                     Level {profile.level}
-                  </Badge>
-                  <Badge variant="secondary" className="bg-green-500/20 text-green-400">
-                    <Star className="h-3 w-3 mr-1" />
-                    {profile.rating} Rating
                   </Badge>
                   <Badge variant="secondary" className="bg-purple-500/20 text-purple-400">
                     <CreditCard className="h-3 w-3 mr-1" />
@@ -230,24 +229,17 @@ export default function UserProfile() {
                 </div>
 
                 <div className="flex items-center space-x-4">
-                  {profile.socialLinks.twitter && (
-                    <Button size="sm" variant="outline" className="bg-blue-500/20 hover:bg-blue-500/30">
-                      <Twitter className="h-3 w-3 mr-2" />
-                      Twitter
-                    </Button>
-                  )}
-                  {profile.socialLinks.instagram && (
-                    <Button size="sm" variant="outline" className="bg-pink-500/20 hover:bg-pink-500/30">
-                      <Instagram className="h-3 w-3 mr-2" />
-                      Instagram
-                    </Button>
-                  )}
-                  {profile.socialLinks.youtube && (
-                    <Button size="sm" variant="outline" className="bg-red-500/20 hover:bg-red-500/30">
-                      <Youtube className="h-3 w-3 mr-2" />
-                      YouTube
-                    </Button>
-                  )}
+                  {SOCIAL_SITES.map(({ site, label, icon: Icon, className }) => {
+                    const href = socialUrl(site, profile.socialLinks[site]);
+                    return href && (
+                      <Button key={site} size="sm" variant="outline" className={className} asChild>
+                        <a href={href} target="_blank" rel="noopener noreferrer">
+                          <Icon className="h-3 w-3 mr-2" />
+                          {label}
+                        </a>
+                      </Button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -269,8 +261,9 @@ export default function UserProfile() {
                       id="profile-display-name"
                       name="profile-display-name"
                       autoComplete="off"
-                      value={profile.displayName}
-                      onChange={(e) => updateProfileMutation.mutate({...profile, displayName: e.target.value})}
+                      value={draft.displayName}
+                      maxLength={50}
+                      onChange={(e) => setDraft((d) => ({ ...d, displayName: e.target.value }))}
                       placeholder="Enter display name"
                       className="bg-gray-700 border-gray-600 text-white mt-1"
                     />
@@ -293,14 +286,31 @@ export default function UserProfile() {
                     id="profile-bio"
                     name="profile-bio"
                     autoComplete="off"
-                    value={profile.bio}
-                    onChange={(e) => updateProfileMutation.mutate({...profile, bio: e.target.value})}
+                    value={draft.bio}
+                    maxLength={500}
+                    onChange={(e) => setDraft((d) => ({ ...d, bio: e.target.value }))}
                     placeholder="Tell us about yourself..."
                     className="bg-gray-700 border-gray-600 text-white mt-1"
                   />
                 </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {SOCIAL_SITES.map(({ site, label }) => (
+                    <div key={site}>
+                      <label htmlFor={`profile-${site}`} className="text-sm text-gray-400">{label}</label>
+                      <Input
+                        id={`profile-${site}`}
+                        autoComplete="off"
+                        maxLength={200}
+                        value={draft.socialLinks[site] ?? ''}
+                        onChange={(e) => setDraft((d) => ({ ...d, socialLinks: { ...d.socialLinks, [site]: e.target.value } }))}
+                        placeholder="@handle or link"
+                        className="bg-gray-700 border-gray-600 text-white mt-1"
+                      />
+                    </div>
+                  ))}
+                </div>
                 <div className="flex gap-2">
-                  <Button onClick={handleSave} disabled={updateProfileMutation.isPending} className="bg-green-600 hover:bg-green-700">
+                  <Button onClick={handleSave} disabled={updateProfileMutation.isPending || !draft.displayName.trim()} className="bg-green-600 hover:bg-green-700">
                     {updateProfileMutation.isPending ? 'Saving...' : 'Save Changes'}
                   </Button>
                   <Button onClick={() => setIsEditing(false)} variant="outline" className="bg-gray-700 hover:bg-gray-600">
@@ -325,20 +335,20 @@ export default function UserProfile() {
           <CardContent>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="text-center p-4 bg-gradient-to-r from-blue-500/10 to-purple-500/10 rounded-lg border border-blue-500/20">
-                <div className="text-2xl font-bold text-white">{profile.totalShares}</div>
-                <div className="text-sm text-gray-400">Total Shares</div>
+                <div className="text-2xl font-bold text-white">{profile.followers.toLocaleString()}</div>
+                <div className="text-sm text-gray-400">Followers</div>
               </div>
               <div className="text-center p-4 bg-gradient-to-r from-green-500/10 to-emerald-500/10 rounded-lg border border-green-500/20">
-                <div className="text-2xl font-bold text-white">{profile.totalViews.toLocaleString()}</div>
-                <div className="text-sm text-gray-400">Total Views</div>
+                <div className="text-2xl font-bold text-white">{profile.following.toLocaleString()}</div>
+                <div className="text-sm text-gray-400">Following</div>
               </div>
               <div className="text-center p-4 bg-gradient-to-r from-yellow-500/10 to-orange-500/10 rounded-lg border border-yellow-500/20">
                 <div className="text-2xl font-bold text-white">{credits}</div>
                 <div className="text-sm text-gray-400">Credits</div>
               </div>
               <div className="text-center p-4 bg-gradient-to-r from-purple-500/10 to-pink-500/10 rounded-lg border border-purple-500/20">
-                <div className="text-2xl font-bold text-white">{profile.rating}</div>
-                <div className="text-sm text-gray-400">Rating</div>
+                <div className="text-2xl font-bold text-white">{projects.length}</div>
+                <div className="text-sm text-gray-400">Saved Projects</div>
               </div>
             </div>
           </CardContent>
@@ -369,34 +379,23 @@ export default function UserProfile() {
           <CardHeader>
             <CardTitle className="text-white flex items-center">
               <Music className="h-5 w-5 mr-2" />
-              Recent Creations
+              Recent Projects
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
-              {[
-                { type: 'Beat', title: 'Cyberpunk Trap Beat', time: '2 hours ago', plays: 1247 },
-                { type: 'Melody', title: 'Ambient Piano Loop', time: '5 hours ago', plays: 892 },
-                { type: 'Code→Music', title: 'React Component Synth', time: '1 day ago', plays: 2156 },
-                { type: 'Project', title: 'Complete EDM Album', time: '2 days ago', plays: 5432 }
-              ].map((creation, index) => (
-                <div key={index} className="flex items-center justify-between p-4 bg-gray-700/50 rounded">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full flex items-center justify-center text-white font-bold">
-                      {creation.type[0]}
-                    </div>
-                    <div>
-                      <div className="text-white font-medium">{creation.title}</div>
-                      <div className="text-sm text-gray-400">{creation.time}</div>
-                    </div>
+              {projects.length === 0 && (
+                <p className="text-gray-400">Nothing saved yet. Projects you save in MIX show up here.</p>
+              )}
+              {projects.slice(0, 5).map((project) => (
+                <div key={project.id} className="flex items-center justify-between p-4 bg-gray-700/50 rounded">
+                  <div className="min-w-0">
+                    <div className="text-white font-medium truncate">{project.name}</div>
+                    {project.updatedAt && (
+                      <div className="text-sm text-gray-400">Saved {new Date(project.updatedAt).toLocaleDateString()}</div>
+                    )}
                   </div>
-                  <div className="text-right">
-                    <div className="text-green-400 font-medium">{creation.plays.toLocaleString()} plays</div>
-                    <Button size="sm" variant="outline" className="mt-1">
-                      <Share2 className="h-3 w-3 mr-1" />
-                      Share
-                    </Button>
-                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setLocation('/studio/mix')}>Open MIX</Button>
                 </div>
               ))}
             </div>
@@ -415,13 +414,13 @@ export default function UserProfile() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <Button onClick={() => setLocation('/social-hub')} className="bg-blue-600 hover:bg-blue-700">
                 <Share2 className="h-4 w-4 mr-2" />
-                Share Profile
+                Social Hub
               </Button>
               <Button onClick={() => setLocation('/studio')} variant="outline" className="bg-gray-700 hover:bg-gray-600">
                 <Music className="h-4 w-4 mr-2" />
                 Create Beat
               </Button>
-              <Button onClick={() => setIsEditing(true)} variant="outline" className="bg-gray-700 hover:bg-gray-600">
+              <Button onClick={startEditing} variant="outline" className="bg-gray-700 hover:bg-gray-600">
                 <User className="h-4 w-4 mr-2" />
                 Edit Profile
               </Button>

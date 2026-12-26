@@ -21,12 +21,10 @@ export default function TermsPage() {
               <p className="text-xs text-cyan-400/70 font-semibold tracking-wider uppercase mt-1">Last Updated: July 4, 2026</p>
             </div>
           </div>
-          <Link href="/">
-            <a className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/15 text-xs font-black uppercase tracking-wider text-cyan-300 transition-all cursor-pointer">
+          <Link href="/" className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/15 text-xs font-black uppercase tracking-wider text-cyan-300 transition-all cursor-pointer">
               <ArrowLeft className="w-4 h-4" />
               Back to Home
-            </a>
-          </Link>
+            </Link>
         </div>
 
         {/* Content Card */}

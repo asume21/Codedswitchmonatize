@@ -4,6 +4,7 @@ import { Redirect, useLocation } from 'wouter';
 import { Mic, Music, Users, FolderOpen, Command, Brain } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { MIX_EVENTS, holdForMix } from '@/lib/mixEvents';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-media-query';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -108,6 +109,16 @@ export default function StudioShell() {
     },
     [navigate, buildHref, surface]
   );
+
+  useEffect(() => {
+    if (!surface || surface === 'mix') return; // MIX hears these itself
+    const openMix = (event: Event) => {
+      holdForMix(event);
+      navigate(buildHref('mix', null));
+    };
+    MIX_EVENTS.forEach((type) => window.addEventListener(type, openMix));
+    return () => MIX_EVENTS.forEach((type) => window.removeEventListener(type, openMix));
+  }, [surface, navigate, buildHref]);
 
   const closeOverlay = useCallback(() => {
     if (!surface) return;

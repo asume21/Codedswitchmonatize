@@ -2269,6 +2269,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     return Math.max(0, transport.getTicksAtTime(Math.max(0, Tone.immediate() - delay)) / (transport.PPQ / 4))
   }
 
+  const recordingOwnerRef = useRef(userId)
   const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
     if (isRecording) return
     const endPhase = orgPhase('recording:start', 500)
@@ -2278,6 +2279,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       await start()
     }
 
+    recordingOwnerRef.current = userIdRef.current
     recordingStartRef.current = Date.now()
     vocalChunksRef.current = []
     beatChunksRef.current = []
@@ -2412,6 +2414,13 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
     beatRecorderRef.current = null
 
+    // The account changed mid-take: it is not the new person's to keep or hear.
+    if (recordingOwnerRef.current !== userIdRef.current) {
+      setIsRecording(false)
+      endPhase({ discarded: true })
+      return null
+    }
+
     // Capture session DNA + MIDI
     const dna = captureRef.current ? await captureRef.current.capture() : null
     const midiResult = captureRef.current?.exportMidi()
@@ -2494,6 +2503,19 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
     return session
   }, [])
+
+  // Takes belong to one account. This provider outlives a sign-out, so on a
+  // shared browser the next person would otherwise find the last one's voice.
+  const takesOwnerRef = useRef(userId)
+  useEffect(() => {
+    if (takesOwnerRef.current === userId) return
+    takesOwnerRef.current = userId
+    void stopRecording()
+    setLastSavedSession(null)
+    setSavedSessions([])
+    setLastSharedPostUrl(null)
+    setLastSessionDNA(null)
+  }, [userId, stopRecording])
 
   const lockChordProgression = useCallback(() => {
     orchestrRef.current?.lockChordProgression()
@@ -3442,6 +3464,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       const bpm  = useStudioStore.getState().bpm
       const key  = useStudioStore.getState().key
 
+      const sharedBy = userIdRef.current
       const form = new FormData()
       form.append('caption', caption)
       form.append('bpm', String(bpm))
@@ -3454,7 +3477,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       const data = await res.json()
       const url: string = data.postUrl || '/social-hub'
-      setLastSharedPostUrl(url)
+      if (sharedBy === userIdRef.current) setLastSharedPostUrl(url)
       return { postUrl: url }
     } catch {
       return null

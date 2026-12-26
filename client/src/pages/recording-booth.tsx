@@ -7,6 +7,7 @@ import { Slider } from '@/components/ui/slider'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { apiRequest } from '@/lib/queryClient'
+import { uploadAudioBlob } from '@/lib/uploadAudio'
 import { useOrganismSafe, useOrganismActivation } from '@/features/organism/GlobalOrganismWrapper'
 import {
   Mic, MicOff, Radio, Music, Circle, Square, Play, Pause,
@@ -786,9 +787,7 @@ export default function RecordingBooth() {
       const uploadBlob = async (rawBlob: Blob, name: string) => {
         // Convert the raw MediaRecorder blob (webm/ogg) to proper WAV before upload
         const wav = await blobToWav(rawBlob)
-        const upRes = await apiRequest("POST", "/api/objects/upload", { format: "wav", fileName: `${name}.wav` });
-        const { uploadURL } = await upRes.json();
-        await fetch(uploadURL, { method: "PUT", body: wav, headers: { "Content-Type": "audio/wav" } });
+        const uploadURL = await uploadAudioBlob(wav, name);
         const songRes = await apiRequest("POST", "/api/songs/upload", {
           songURL: uploadURL,
           name,

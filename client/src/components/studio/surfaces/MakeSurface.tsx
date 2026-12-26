@@ -199,7 +199,7 @@ export default function MakeSurface() {
         </aside>
       </div>
 
-      <section className="mx-auto max-w-[1800px] px-4 pb-6">
+      <section className="mx-auto max-w-[1800px] px-4 pb-6 md:pb-24">
         <div className="overflow-hidden rounded-md border border-border bg-background shadow-sm">
           <button
             type="button"

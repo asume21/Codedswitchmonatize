@@ -67,7 +67,8 @@ interface Props {
 
 export function GlobalOrganismWrapper({ children }: Props) {
   const [isActivated, setIsActivated] = useState(false)
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, subscription } = useAuth()
+  const signedInUserId = subscription?.userId
 
   const activate = useCallback(() => {
     if (!isActivated) setIsActivated(true)
@@ -75,13 +76,13 @@ export function GlobalOrganismWrapper({ children }: Props) {
 
   const activationValue = { isActivated, activate }
 
-  // userId is stashed by login/signup alongside the JWT — the JWT is opaque to the
-  // client now, so we can't derive userId from it without a decode dependency.
+  // From the auth check, so one account replacing another is seen too; the id
+  // stashed at login is only for a reply that carries none.
   const userId = useMemo(() => {
     if (!isAuthenticated) return 'guest-user'
-    const id = (localStorage.getItem('authUserId') ?? '').trim()
+    const id = (signedInUserId ?? localStorage.getItem('authUserId') ?? '').trim()
     return id || 'guest-user'
-  }, [isAuthenticated])
+  }, [isAuthenticated, signedInUserId])
 
   return (
     <GlobalOrganismActivationContext.Provider value={activationValue}>

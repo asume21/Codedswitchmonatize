@@ -13,6 +13,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
 import { useOrganismSafe } from "@/features/organism/GlobalOrganismWrapper";
+import { useStudioSession } from '@/contexts/StudioSessionContext';
 import { useStudioStore, getUploadedSongAudio, setUploadedSongAudio } from '@/stores/useStudioStore';
 import { AIMessageContext } from "@/contexts/AIMessageContext";
 import { useSongWorkSession, type SongIssue } from "@/contexts/SongWorkSessionContext";
@@ -76,6 +77,13 @@ export default function SongUploader() {
   const currentUploadedSong = useStudioStore((s) => s.currentUploadedSong);
   const setCurrentUploadedSong = useStudioStore((s) => s.setCurrentUploadedSong);
   const setCurrentLyrics = useStudioStore((s) => s.setCurrentLyrics);
+  const { createLyricsVersion } = useStudioSession();
+  // A new version, so lyrics already being written are kept, not overwritten.
+  const openInLyrics = (text: string, songName: string) => {
+    if (!text.trim()) return;
+    createLyricsVersion({ content: text, source: 'transcription', label: songName.slice(0, 60) });
+    setCurrentLyrics(text);
+  };
   const setCurrentCodeMusic = useStudioStore((s) => s.setCurrentCodeMusic);
   const isPlaying = useStudioStore((s) => s.isPlaying);
   const aiContext = useContext(AIMessageContext);
@@ -139,8 +147,7 @@ export default function SongUploader() {
         addMessage(`📝 **Transcribed Lyrics for ${song.name}:**\n\n${text}`, 'transcription');
 
         // Auto-send to Lyrics tab so user can find them immediately
-        setCurrentLyrics(text);
-        window.dispatchEvent(new CustomEvent('lyrics:load', { detail: { lyrics: text, songName: song.name } }));
+        openInLyrics(text, song.name);
 
         return text;
       }
@@ -1744,7 +1751,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                                 className="h-7 text-xs text-cyan-300 hover:text-cyan-200"
                                 onClick={() => {
                                   const text = transcriptions.get(song.id.toString()) || '';
-                                  setCurrentLyrics(text);
+                                  openInLyrics(text, song.name);
                                   toast({ title: "Sent to Lyrics Tab", description: "Transcribed lyrics loaded into Lyric Lab." });
                                 }}
                               >

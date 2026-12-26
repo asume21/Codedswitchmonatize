@@ -191,6 +191,7 @@ export default function DeveloperPage() {
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={revealed ? 'Hide key' : 'Show key'}
                     onClick={() => {
                       if (revealed) {
                         setRevealed(false);
@@ -204,7 +205,7 @@ export default function DeveloperPage() {
                   </Button>
                 )}
                 {hasKey && (
-                  <Button variant="ghost" size="icon" onClick={copyKey}>
+                  <Button variant="ghost" size="icon" onClick={copyKey} aria-label="Copy key">
                     <Copy className="h-4 w-4" />
                   </Button>
                 )}
@@ -270,6 +271,7 @@ export default function DeveloperPage() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Copy config"
                   className="absolute top-2 right-2 h-6 w-6"
                   onClick={() => {
                     navigator.clipboard.writeText(claudeCodeConfig);

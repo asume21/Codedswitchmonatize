@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createToneMock } from '../../../organism/generators/__tests__/__mocks__/toneMock'
 vi.mock('tone', () => createToneMock())
 
-import { act, renderHook } from '@testing-library/react'
+import * as Tone from 'tone'
+import { act, render, renderHook } from '@testing-library/react'
 import React from 'react'
 import { OrganismProvider } from '../OrganismProvider'
 import { useOrganism } from '../OrganismContext'
@@ -86,6 +87,15 @@ vi.mock('../../../organism/generators/GeneratorOrchestrator', () => ({
     setMelodicLoopPlayer = vi.fn()
     setAceStemLayer = vi.fn()
     getBeatName = vi.fn().mockReturnValue('Nas')
+    // Any other engine call is a no-op.
+    constructor() {
+      return new Proxy(this, {
+        get: (t, k) => {
+          if (!(k in t) && typeof k === 'string' && k !== 'then') (t as any)[k] = vi.fn()
+          return (t as any)[k]
+        },
+      })
+    }
   },
 }))
 
@@ -114,6 +124,8 @@ vi.mock('../../../organism/session/CaptureEngine', () => ({
     startSession = vi.fn()
     recordFrame = vi.fn()
     recordTransition = vi.fn()
+    exportMidi = vi.fn().mockReturnValue(null)
+    endRun = vi.fn()
     onCapture = vi.fn().mockReturnValue(noop)
     capture = vi.fn().mockResolvedValue({
       sessionId: 'test', userId: 'user1',
@@ -204,5 +216,40 @@ describe('OrganismProvider', () => {
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-trap-140')
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-boombap-90')
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-drill-144')
+  })
+
+  it("drops the last take, and one still recording, when the account changes", async () => {
+    class FakeRecorder {
+      static isTypeSupported = () => true
+      state = 'inactive'; mimeType = 'audio/webm'
+      onstop?: () => void; ondataavailable?: (e: { data: Blob }) => void
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['voice']) }); this.onstop?.() }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder)
+    const clock = { rawContext: { createMediaStreamDestination: () => ({ stream: {} }) }, currentTime: 0 }
+    vi.spyOn(Tone, 'getContext').mockReturnValue(clock as any)
+    vi.spyOn(Tone, 'getTransport').mockReturnValue({ getTicksAtTime: () => 0, PPQ: 192, state: 'stopped' } as any)
+    const mic = { getTracks: () => [] } as unknown as MediaStream
+    let ctx!: ReturnType<typeof useOrganism>
+    const Probe = () => { ctx = useOrganism(); return null }
+    const tree = (id: string) => <OrganismProvider userId={id}><Probe /></OrganismProvider>
+    const { rerender } = render(tree('user-a'))
+
+    await act(async () => { await ctx.startRecording(mic) })
+    await act(async () => { await ctx.stopRecording() })
+    expect(ctx.lastSavedSession?.vocalBlob).toBeTruthy()
+
+    await act(async () => { rerender(tree('user-b')) })
+    expect(ctx.lastSavedSession).toBeNull()
+    expect(ctx.savedSessions).toEqual([])
+
+    await act(async () => { await ctx.startRecording(mic) })
+    expect(ctx.isRecording).toBe(true)
+    await act(async () => { rerender(tree('guest-user')) })
+    expect(ctx.isRecording).toBe(false)
+    expect(ctx.lastSavedSession).toBeNull()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 })

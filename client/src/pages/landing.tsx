@@ -7,7 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { LogoMark } from "@/components/brand/Logo";
 import {
   Music, Zap, MessageSquare, Code, Shield, Sparkles, ChevronRight,
-  CheckCircle2, Globe, Github, Twitter, Instagram, LogIn, UserPlus,
+  CheckCircle2, Globe, LogIn, UserPlus,
   Activity, Mic, Brain, Flame, Snowflake, Wind, Layers, Radio,
   BarChart2, Repeat, Hash, Volume2, Users, Heart, Wifi, Search,
   BookOpen, Handshake, MessageCircle, Headphones, Star, Cpu,
@@ -655,11 +655,8 @@ export default function Landing() {
                 The AI music studio where your voice, code, and creativity become real music. Make beats. Switch worlds.
               </p>
               <div className="flex gap-4">
-                <Button variant="ghost" size="icon" className="text-white/40 hover:text-cyan-400" asChild><a href="#"><Twitter className="w-5 h-5" /></a></Button>
-                <Button variant="ghost" size="icon" className="text-white/40 hover:text-purple-400" asChild><a href="#"><Instagram className="w-5 h-5" /></a></Button>
-                <Button variant="ghost" size="icon" className="text-white/40 hover:text-white" asChild><a href="#"><Github className="w-5 h-5" /></a></Button>
                 <Button variant="ghost" size="icon" className="text-white/40 hover:text-[#5865F2]" asChild>
-                  <a href="https://discord.gg/AWcVpBVf" target="_blank" rel="noopener noreferrer"><MessageCircle className="w-5 h-5" /></a>
+                  <a aria-label="Join our Discord" href="https://discord.gg/AWcVpBVf" target="_blank" rel="noopener noreferrer"><MessageCircle className="w-5 h-5" /></a>
                 </Button>
               </div>
             </div>
@@ -678,10 +675,9 @@ export default function Landing() {
             <div className="space-y-6">
               <h4 className="text-sm font-black uppercase tracking-[0.2em] text-white">Company</h4>
               <ul className="space-y-4 text-sm text-white/40 font-bold tracking-tight">
-                <li><a href="#" className="hover:text-cyan-400 transition-colors">About Us</a></li>
                 <li><Link href="/privacy" className="hover:text-cyan-400 transition-colors">Privacy Policy</Link></li>
                 <li><Link href="/terms" className="hover:text-cyan-400 transition-colors">Terms of Service</Link></li>
-                <li><a href="#" className="hover:text-cyan-400 transition-colors">Contact Support</a></li>
+                <li><a href="mailto:support@codedswitch.com" className="hover:text-cyan-400 transition-colors">Contact Support</a></li>
               </ul>
             </div>
           </div>

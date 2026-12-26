@@ -1,4 +1,4 @@
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import AstutelyChatbot from "@/components/ai/AstutelyChatbot";
 
@@ -32,6 +32,8 @@ export default function AssistantOverlay({ open, onClose }: AssistantOverlayProp
           "[&>button.absolute]:hidden"
         )}
       >
+        <SheetTitle className="sr-only">Astutely</SheetTitle>
+        <SheetDescription className="sr-only">Chat with Astutely, your in-app producer.</SheetDescription>
         <AstutelyChatbot embedded onClose={onClose} />
       </SheetContent>
     </Sheet>

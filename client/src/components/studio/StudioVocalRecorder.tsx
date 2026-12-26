@@ -684,6 +684,8 @@ export const StudioVocalRecorder: React.FC<Props> = ({
         </span>
         <button
           onClick={() => setShowSettings(s => !s)}
+          aria-label={showSettings ? 'Hide mic settings' : 'Show mic settings'}
+          aria-expanded={showSettings}
           className="text-white/30 hover:text-white/70 flex-shrink-0"
         >
           {showSettings ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -775,6 +777,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
           {/* Record button */}
           <button
             onClick={handleRecord}
+            aria-label={isRecording ? 'Stop recording' : 'Record vocal'}
             className={cn(
               'w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all shadow-lg',
               isRecording

@@ -11,7 +11,7 @@ import { getUploadedSongAudio } from '@/stores/useStudioStore';
 import { useTransport } from '@/contexts/TransportContext';
 import { useAudio } from '@/hooks/use-audio';
 import { cn } from '@/lib/utils';
-import { getTimelineRecorder, type RecorderState, type RecordingResult } from '@/lib/timelineRecorder';
+import { getTimelineRecorder, type RecorderState } from '@/lib/timelineRecorder';
 import { getCurrentProject } from '@/lib/projectManager';
 import { useToast } from '@/hooks/use-toast';
 import { getOutputLevel, setOutputLevel } from '@/lib/outputLevel';
@@ -19,8 +19,6 @@ import { BandFaders } from './BandFaders';
 import { pianoRollScheduler } from '@/lib/pianoRollScheduler';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 import { useIsMobile } from '@/hooks/use-media-query';
-import { sendToProject } from '@/lib/projectInbox';
-import { uploadAudioBlob } from '@/lib/uploadAudio';
 
 interface GlobalTransportBarProps {
   variant?: 'fixed' | 'inline';
@@ -128,47 +126,17 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
   const handleRecord = async () => {
     await ensureAudioInit();
     
-    // If not armed and not recording, check permissions
-    if (!isRecordArmed && !isRecording) {
-      if (!recorderState.hasPermission) {
-        const granted = await recorder.requestPermission();
-        if (!granted) return;
-      }
+    if (isRecording || isRecordArmed) {
+      toggleRecordArm(false); // TransportContext ends and saves the take
+      return;
     }
-
-    toggleRecordArm();
-  };
-
-  // Recordings used to be pushed onto projectManager's currentProject, which
-  // nothing ever sets — so every transport-bar recording was dropped. Now:
-  // upload (blob: URLs die with the tab), then into the project at the bar
-  // where recording started.
-  const addRecordingToTimeline = async (result: RecordingResult) => {
-    const beatsPerBar = Math.max(1, timeSignature.numerator);
-    const startBar = Math.floor(result.startBeat / beatsPerBar);
-    const durationBeats = (result.durationSeconds / 60) * tempo;
-    const name = `Recording @ Bar ${startBar + 1}`;
-    try {
-      const audioUrl = await uploadAudioBlob(result.blob, name);
-      sendToProject({
-        kind: 'audio',
-        trackId: `recording-${Date.now()}`,
-        name,
-        audioUrl,
-        bpm: tempo,
-        bars: Math.max(1, Math.ceil(durationBeats / beatsPerBar)),
-        startBar,
-        color: '#ef4444',
-        source: 'recording',
-      });
-    } catch (err) {
-      console.error('Recording upload failed', err);
-      toast({
-        title: 'Recording not saved',
-        description: String((err as Error)?.message ?? err),
-        variant: 'destructive',
-      });
+    if (!recorderState.hasPermission && !(await recorder.requestPermission())) {
+      toast({ title: 'No microphone', description: recorder.getState().error ?? 'Allow the microphone and try again.', variant: 'destructive' });
+      return;
     }
+    // One press records: rolling straight away beats arming and waiting for Play.
+    toggleRecordArm(true);
+    if (!transportPlaying) startTransport();
   };
 
   // Format bar/beat display respecting time signature
@@ -207,12 +175,6 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
 
   // Stop handler
   const handleStop = async () => {
-    // Stop recording if active
-    if (isRecording) {
-      const result = await recorder.stopRecording();
-      if (result) addRecordingToTimeline(result);
-    }
-
     stopTransport();
     window.dispatchEvent(new CustomEvent('stopAllTools'));
     seek(0);
@@ -288,6 +250,8 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
       {!isInline && (
         <button
           onClick={() => setExpanded(!expanded)}
+          aria-label={expanded ? 'Hide the mixer' : 'Show the mixer'}
+          aria-expanded={expanded}
           className="absolute -top-6 left-1/2 -translate-x-1/2 bg-gray-800 border border-gray-700 border-b-0 rounded-t-lg px-4 py-1 hover:bg-gray-700 transition-colors"
         >
           {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
@@ -304,7 +268,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
 
         {/* Transport Controls */}
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" onClick={handleSkipBack} className="h-8 w-8 p-0">
+          <Button size="sm" variant="ghost" onClick={handleSkipBack} aria-label="Back one bar" title="Back one bar" className="h-8 w-8 p-0">
             <SkipBack className="w-4 h-4" />
           </Button>
           
@@ -320,11 +284,11 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             {transportPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
           </Button>
           
-          <Button size="sm" variant="ghost" onClick={handleStop} className="h-8 w-8 p-0">
+          <Button size="sm" variant="ghost" onClick={handleStop} aria-label="Stop" title="Stop" className="h-8 w-8 p-0">
             <Square className="w-4 h-4" />
           </Button>
           
-          <Button size="sm" variant="ghost" onClick={handleSkipForward} className="h-8 w-8 p-0">
+          <Button size="sm" variant="ghost" onClick={handleSkipForward} aria-label="Forward one bar" title="Forward one bar" className="h-8 w-8 p-0">
             <SkipForward className="w-4 h-4" />
           </Button>
           
@@ -332,6 +296,9 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             size="sm"
             variant="ghost"
             onClick={handleToggleLoop}
+            aria-label="Loop"
+            aria-pressed={isLooping}
+            title="Loop"
             className={cn("h-8 w-8 p-0", isLooping && "text-blue-400")}
           >
             <Repeat className="w-4 h-4" />
@@ -357,6 +324,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
           <Button
             size="sm"
             onClick={handleRecord}
+            aria-label={isRecording || isRecordArmed ? 'Stop recording' : 'Record'}
             className={cn(
               "h-10 w-10 p-0 rounded-full transition-all",
               isRecording
@@ -365,7 +333,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
                 ? "bg-red-500/40 hover:bg-red-500/60 border-2 border-red-500 shadow-[0_0_8px_rgba(239,68,68,0.3)]"
                 : "bg-gray-700 hover:bg-red-600/80"
             )}
-            title={isRecording ? 'Stop Recording' : isRecordArmed ? 'Disarm' : 'Record'}
+            title={isRecording || isRecordArmed ? 'Stop recording' : 'Record your mic into the project'}
           >
             <Circle className={cn("w-5 h-5", (isRecording || isRecordArmed) ? "fill-red-500 text-red-500" : "fill-gray-400 text-gray-400")} />
           </Button>
@@ -398,6 +366,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
           <input
             type="number"
             value={tempo}
+            aria-label="Tempo in BPM"
             onChange={(e) => setTempo(parseInt(e.target.value) || 120)}
             className="w-14 h-8 bg-gray-800 border border-gray-700 rounded text-center text-sm"
             min={40}
@@ -413,6 +382,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             min={1}
             max={16}
             value={timeSignature.numerator}
+            aria-label="Beats per bar"
             onChange={(e) => handleTimeSignatureChange('numerator', e.target.value)}
             className="w-12 h-8 bg-gray-800 border border-gray-700 rounded text-center text-sm"
           />
@@ -422,6 +392,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             min={1}
             max={16}
             value={timeSignature.denominator}
+            aria-label="Beat length"
             onChange={(e) => handleTimeSignatureChange('denominator', e.target.value)}
             className="w-12 h-8 bg-gray-800 border border-gray-700 rounded text-center text-sm"
           />
@@ -429,7 +400,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
 
         {/* Master Volume */}
         <div className="flex items-center gap-2 border-l border-gray-700 pl-4 ml-auto">
-          <Button size="sm" variant="ghost" onClick={handleToggleMute} className="h-8 w-8 p-0">
+          <Button size="sm" variant="ghost" onClick={handleToggleMute} aria-label={isMuted ? 'Unmute' : 'Mute'} className="h-8 w-8 p-0">
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </Button>
           <Slider

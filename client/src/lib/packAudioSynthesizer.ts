@@ -214,7 +214,7 @@ export class PackAudioSynthesizer {
   stop() {
     this.isPlaying = false;
     if (this.stepLoopId !== null) {
-      Tone.Transport.clear(this.stepLoopId);
+      Tone.getTransport().clear(this.stepLoopId);
       this.stepLoopId = null;
     }
     requestTransportStop();
@@ -268,14 +268,14 @@ export class PackAudioSynthesizer {
     const shouldLoop = options.loop ?? false;
 
     if (this.stepLoopId !== null) {
-      Tone.Transport.clear(this.stepLoopId);
+      Tone.getTransport().clear(this.stepLoopId);
       this.stepLoopId = null;
     }
 
     this.isPlaying = true;
     let stepCounter = 0;
 
-    this.stepLoopId = Tone.Transport.scheduleRepeat((time) => {
+    this.stepLoopId = Tone.getTransport().scheduleRepeat((time) => {
       const patternStep = stepCounter % stepsPerBar;
 
       if (drumPattern.kick[patternStep]) {
@@ -310,7 +310,7 @@ export class PackAudioSynthesizer {
     // schedule into the running transport instead of yanking the playhead
     // back to 0 and re-issuing start. The Tone.Loop callback uses `time` for
     // sample-accurate scheduling either way.
-    if (Tone.Transport.state !== 'started') {
+    if (Tone.getTransport().state !== 'started') {
       requestTransportPosition(0);
       await requestTransportStart();
     }

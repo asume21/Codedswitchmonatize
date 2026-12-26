@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Code2, FileCode2, Loader2, Play, X } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
@@ -105,6 +105,8 @@ export default function TranslatorOverlay({ open, onClose }: TranslatorOverlayPr
           "text-emerald-50 font-mono flex flex-col",
         )}
       >
+        <DialogTitle className="sr-only">Code translator</DialogTitle>
+        <DialogDescription className="sr-only">Turn code in one language into another.</DialogDescription>
         <TranslatorHeader
           sourceLanguage={sourceLanguage}
           targetLanguage={targetLanguage}

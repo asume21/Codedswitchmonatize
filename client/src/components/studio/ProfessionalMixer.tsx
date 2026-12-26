@@ -519,11 +519,6 @@ export default function ProfessionalMixer() {
         if (!isMounted) return;
         syncMixerStateFromEngine(true);
 
-        toast({
-          title: "Professional Audio Engine Initialized",
-          description: "World-class mixing console ready for production",
-        });
-
         startMetering();
       } catch (error: any) {
         console.error('Failed to initialize professional audio:', error);

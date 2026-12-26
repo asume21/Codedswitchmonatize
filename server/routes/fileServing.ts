@@ -7,6 +7,9 @@ import fs from "fs";
 import path from "path";
 import { LOCAL_OBJECTS_DIR, publicApiLimiter, sendError, upload, uploadLimiter } from "./common";
 
+/** Exactly what /api/objects/upload hands out. Nothing else may be written. */
+const UPLOAD_KEY = /^songs\/\d+-[0-9a-f]{8}(\.[a-z0-9]{2,5})?$/;
+
 export function createFileServingRoutes() {
   const router = Router();
   // Use process.cwd() for __dirname equivalent in bundled CJS
@@ -169,6 +172,9 @@ export function createFileServingRoutes() {
         if (!sanitizedKey) {
           return sendError(res, 400, "Invalid object key");
         }
+        if (!UPLOAD_KEY.test(sanitizedKey)) {
+          return sendError(res, 403, "Uploads need a key from /api/objects/upload");
+        }
         
         // Use secure path resolution
         const fullPath = sanitizePath(sanitizedKey, LOCAL_OBJECTS_DIR);
@@ -178,7 +184,15 @@ export function createFileServingRoutes() {
         
         const dir = path.dirname(fullPath);
         await fs.promises.mkdir(dir, { recursive: true });
-        await fs.promises.writeFile(fullPath, req.body as Buffer);
+        // 'wx': write once. Audio addresses are public (shared songs), so a second
+        // write would let one person replace another person's song.
+        try {
+          await fs.promises.writeFile(fullPath, req.body as Buffer, { flag: "wx" });
+        } catch (err: any) {
+          if (err?.code === "EEXIST") return sendError(res, 409, "This upload already exists");
+          await fs.promises.unlink(fullPath).catch(() => {}); // no half files
+          throw err;
+        }
         return res.json({ ok: true, path: `/objects/${sanitizedKey}` });
       } catch (err: any) {
         sendError(res, 500, err?.message || "Upload failed");

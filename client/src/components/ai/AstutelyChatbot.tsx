@@ -23,6 +23,8 @@ import { astutelyToNotes, type AstutelyResult } from '@/lib/astutelyEngine';
 import { useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
+import { useStudioSession } from '@/contexts/StudioSessionContext';
+import { songToPlay, wantsBeat, wantsToOpen } from '@/lib/astutelyIntent';
 import { useTransport } from '@/contexts/TransportContext';
 import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -1190,14 +1192,16 @@ Say "play [song name]" to load and play a song!`,
       }
       
       // PLAY UPLOADED SONG COMMAND
-      if (lowerInput.includes('play ') && !lowerInput.includes('play it') && !lowerInput.includes('playback')) {
-        const songQuery = lowerInput.replace(/^play\s+/i, '').trim();
+      const songQuery = songToPlay(currentInput)?.toLowerCase();
+      if (songQuery) {
         const matchedSong = uploadedSongs.find((song: any) => 
           (song.title || song.name || '').toLowerCase().includes(songQuery) ||
           (song.artist || '').toLowerCase().includes(songQuery)
         );
         
-        if (matchedSong) {
+        if (!matchedSong && wantsBeat(currentInput)) {
+          // "play a trap beat": not one of their songs, so it's for the band below.
+        } else if (matchedSong) {
           // Load the song into the studio context
           // Create audio element for the song
           const audio = new Audio();
@@ -1240,7 +1244,7 @@ Say "list songs" to see your uploaded songs.`,
           };
           setMessages(prev => [...prev, assistantMessage]);
         }
-        return;
+        if (matchedSong || !wantsBeat(currentInput)) return;
       }
       
       // STATUS COMMAND
@@ -1250,7 +1254,7 @@ Say "list songs" to see your uploaded songs.`,
       }
       
       // NAVIGATION COMMANDS
-      if (lowerInput.includes('go to') || lowerInput.includes('open') || lowerInput.includes('show me')) {
+      if (wantsToOpen(currentInput)) {
         const toolMap: Record<string, string> = {
           'piano': 'piano-roll',
           'piano roll': 'piano-roll',
@@ -1262,8 +1266,8 @@ Say "list songs" to see your uploaded songs.`,
           'mix': 'mixer',
           'lyrics': 'lyrics',
           'lyric': 'lyrics',
-          'upload': 'upload',
-          'tools': 'tools',
+          'upload': 'song-uploader',
+          'tools': 'audio-tools',
           'audio': 'audio-tools',
         };
         
@@ -1282,12 +1286,7 @@ Say "list songs" to see your uploaded songs.`,
       }
       
       // BEAT GENERATION — pass user's FULL message as prompt so AI uses their instrument requests
-      if (lowerInput.includes('beat') || lowerInput.includes('drum') || lowerInput.includes('808') || 
-          lowerInput.includes('make a') || lowerInput.includes('create a') || lowerInput.includes('generate') ||
-          lowerInput.includes('flute') || lowerInput.includes('violin') || lowerInput.includes('guitar') ||
-          lowerInput.includes('piano') || lowerInput.includes('bass') || lowerInput.includes('synth') ||
-          lowerInput.includes('strings') || lowerInput.includes('trumpet') || lowerInput.includes('sax') ||
-          lowerInput.includes('harp') || lowerInput.includes('cello') || lowerInput.includes('orchestra')) {
+      if (wantsBeat(currentInput)) {
         const intent = pickAstutelyBeatIntent(currentInput, status.bpm);
         applyBeatIntentToOrganism(intent);
 
@@ -1470,6 +1469,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                   variant="ghost"
                   size="sm"
                   onClick={() => setIsMinimized(true)}
+                  aria-label="Minimize Astutely"
                   className="h-8 w-8 p-0 text-cyan-400 hover:bg-cyan-500/20"
                 >
                   <Minus className="w-4 h-4" />
@@ -1478,6 +1478,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                   variant="ghost"
                   size="sm"
                   onClick={onClose}
+                  aria-label="Close Astutely"
                   className="h-8 w-8 p-0 text-cyan-400 hover:bg-red-500/20 hover:text-red-400"
                 >
                   <X className="w-4 h-4" />
@@ -1784,7 +1785,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                         key={track.id}
                         onClick={() => {
                           window.dispatchEvent(new CustomEvent('navigateToTab', { detail: 'mixer' }));
-                          window.dispatchEvent(new CustomEvent('select-track', { detail: { trackId: track.id } }));
+                          window.dispatchEvent(new CustomEvent('studio:focusTrack', { detail: { trackId: track.id, view: 'mixer' } }));
                         }}
                         className="w-full flex items-center gap-2 px-2 py-1 rounded bg-cyan-950/20 border border-cyan-500/10 hover:border-cyan-500/40 hover:bg-cyan-900/30 transition-colors text-left cursor-pointer"
                         title={`Go to ${track.name || `Track ${i + 1}`} in mixer`}
@@ -1988,6 +1989,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                     <Button
                       type="button"
                       onClick={isListening ? handleStopListening : handleStartListening}
+                      aria-label={isListening ? 'Stop listening' : 'Speak your message'}
                       disabled={!speechSupported || isLoading || performanceSafeMode}
                       title={performanceSafeMode ? 'Type while Organism is playing to avoid opening another mic listener' : undefined}
                       className={`h-[50px] w-[50px] border border-cyan-500/30 bg-black/60 text-cyan-400 hover:bg-cyan-500/10 transition-all active:scale-95 ${!speechSupported || performanceSafeMode ? 'opacity-40 cursor-not-allowed' : ''} ${isListening ? 'shadow-[0_0_15px_rgba(34,211,238,0.6)] bg-cyan-500/30 text-white' : ''}`}
@@ -1996,6 +1998,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                     </Button>
                     <Button
                       onClick={handleSend}
+                      aria-label="Send message"
                       disabled={isLoading || !input.trim()}
                       className="h-[50px] w-[50px] bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)] transition-all active:scale-90"
                     >
@@ -2123,6 +2126,8 @@ function AstutelyCreateContent({
   applyBeatIntentToOrganism: (intent: AstutelyBeatIntent) => void;
 }) {
   const { generatePattern, playGeneratedAudio } = useAstutelyCore();
+  const { createLyricsVersion } = useStudioSession();
+  const keyMode = useStudioStore((s) => s.keyMode);
   const getMelodyAbortSignal = useAbortableRequest();
   const getLyricsAbortSignal = useAbortableRequest();
 
@@ -2219,7 +2224,7 @@ function AstutelyCreateContent({
 
   const handleMelodyGenerate = () => runWithProgress('melody', async () => {
     const response = await apiRequest('POST', '/api/melody/generate', {
-      scale: `${currentKey || 'C'} Major`,
+      scale: `${currentKey || 'C'} ${keyMode === 'minor' ? 'Minor' : 'Major'}`,
       style: melodyStyle,
       complexity: 'medium',
       musicalParams: {
@@ -2235,12 +2240,8 @@ function AstutelyCreateContent({
       setAudioProvider('melody-ai');
     }
 
-    // Store melody notes in context so MelodyComposerV2 / piano roll can pick them up
-    if (data?.notes && Array.isArray(data.notes)) {
-      useStudioStore.getState().setPendingMelodyNotes(data.notes);
-    }
-
-    toast({ title: 'Melody Generated!', description: `${melodyStyle} melody composed by AI` });
+    if (!data?.audioUrl) throw new Error('No melody came back. Try again.');
+    toast({ title: 'Melody ready', description: `${melodyStyle} melody: press play to hear it` });
   });
 
   const handleLyricsGenerate = () => runWithProgress('lyrics', async () => {
@@ -2254,6 +2255,7 @@ function AstutelyCreateContent({
     const data = await response.json();
     // Push lyrics into studio context
     if (data.content) {
+      createLyricsVersion({ content: data.content, source: 'ai', label: lyricTheme.trim().slice(0, 60) });
       useStudioStore.getState().setCurrentLyrics(data.content);
     }
     toast({ title: 'Lyrics Generated!', description: `${lyricGenre} lyrics about "${lyricTheme}"` });
@@ -2277,7 +2279,8 @@ function AstutelyCreateContent({
     });
     const notes = astutelyToNotes(result);
     const bassNotes = notes.filter(n => n.trackType === 'bass');
-    if (bassNotes.length > 0) {
+    if (bassNotes.length === 0) throw new Error('No bass notes came back. Try again.');
+    {
       const trackData = {
         id: `ai-bass-${Date.now()}`,
         name: `Astutely Bass (${bassStyle})`,
@@ -2300,6 +2303,7 @@ function AstutelyCreateContent({
     const notes = astutelyToNotes(result);
     transport.setTempo(result.bpm);
 
+    if (notes.length === 0) throw new Error('No notes came back. Try again.');
     const trackTypes = ['drums', 'bass', 'chords', 'melody'] as const;
     for (const type of trackTypes) {
       const typeNotes = notes.filter(n => n.trackType === type);
@@ -2326,7 +2330,8 @@ function AstutelyCreateContent({
     });
     const notes = astutelyToNotes(result);
     const melodyNotes = notes.filter(n => n.trackType === 'melody');
-    if (melodyNotes.length > 0) {
+    if (melodyNotes.length === 0) throw new Error('No melody notes came back. Try again.');
+    {
       const trackData = {
         id: `ai-vocal-${Date.now()}`,
         name: `Vocal Melody (${vocalMood})`,

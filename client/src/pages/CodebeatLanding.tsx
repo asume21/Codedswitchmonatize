@@ -125,9 +125,7 @@ export default function CodebeatLanding() {
       {/* Nav */}
       <header className="flex items-center justify-between px-5 py-4 max-w-6xl mx-auto">
         <div className="font-mono font-bold tracking-tight text-cyan-300">&gt;_ CodedSwitch</div>
-        <Link href="/signup">
-          <a className="text-sm rounded-lg border border-cyan-500/40 px-4 py-1.5 text-cyan-200 hover:bg-cyan-500/10 transition">Sign up free</a>
-        </Link>
+        <Link href="/signup" className="text-sm rounded-lg border border-cyan-500/40 px-4 py-1.5 text-cyan-200 hover:bg-cyan-500/10 transition">Sign up free</Link>
       </header>
 
       {/* Hero */}
@@ -203,11 +201,9 @@ export default function CodebeatLanding() {
               </div>
               <div className="mt-auto pt-5">
                 <div className="flex gap-2">
-                  <Link href="/signup">
-                    <a className="flex-1 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 text-black font-black text-center py-3 hover:brightness-110 transition">
+                  <Link href="/signup" className="flex-1 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 text-black font-black text-center py-3 hover:brightness-110 transition">
                       🎧 Hear it play — sign up free
-                    </a>
-                  </Link>
+                    </Link>
                   <button onClick={share}
                     className="shrink-0 rounded-xl border border-cyan-500/40 px-4 py-3 text-sm font-bold text-cyan-200 hover:bg-cyan-500/10 transition"
                     title="Copy a link that reproduces this exact beat">

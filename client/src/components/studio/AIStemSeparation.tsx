@@ -518,7 +518,7 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
           <Scissors className="w-4 h-4" />
           AI Stem Separation
         </CardTitle>
-        <Badge variant="secondary" className="text-xs">Pro</Badge>
+        <Badge variant="secondary" className="text-xs">Uses credits</Badge>
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">

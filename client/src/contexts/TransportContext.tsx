@@ -3,7 +3,7 @@ import { useStudioStore } from '../stores/useStudioStore';
 import type { LoopRegion as StoreLoopRegion, TimeSignature as StoreTimeSignature } from '../stores/useStudioStore';
 import { getTimelineRecorder } from '@/lib/timelineRecorder';
 import { useToast } from '@/hooks/use-toast';
-import { useTrackStore } from './TrackStoreContext';
+import { saveRecordingToProject } from '@/lib/recordingToProject';
 import { globalAudioKillSwitch } from '@/lib/globalAudioKillSwitch';
 import { pianoRollScheduler } from '@/lib/pianoRollScheduler';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
@@ -78,7 +78,6 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
   const toggleRecordArm = useStudioStore((s) => s.toggleRecordArm);
 
   const { toast } = useToast();
-  const { addTrack } = useTrackStore();
   const recorder = getTimelineRecorder();
 
   // Store actions (stable references from Zustand)
@@ -150,61 +149,55 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
     if (isPlaying) {
       clearRaf(); // cancel any existing chain before starting a new one
       advancePosition();
-      
-      // Start recording if armed — read position fresh from store, not from
-      // a closure-captured value (we no longer subscribe to position here).
-      if (isRecordArmed) {
-        recorder.startRecording(useStudioStore.getState().position).catch(err => {
-          toast({
-            title: "Recording Failed",
-            description: err.message,
-            variant: "destructive"
-          });
-          toggleRecordArm(false);
-        });
-      }
     } else {
       clearRaf();
-      
-      // Stop recording if active
-      if (recorder.getState().isRecording) {
-        recorder.stopRecording().then(result => {
-          if (result) {
-            // Add a new audio track with the recording
-            addTrack({
-              id: `rec_${Date.now()}`,
-              name: `Recording ${new Date().toLocaleTimeString()}`,
-              kind: 'audio',
-              startBar: Math.floor(result.startBeat / 4), // Assuming 4/4 for now, need TS logic
-              lengthBars: Math.ceil((result.durationSeconds * (tempo / 60)) / 4),
-              payload: {
-                type: 'audio',
-                source: 'recording',
-                audioUrl: result.url,
-                volume: 0.8,
-                pan: 0,
-                bpm: tempo,
-                metadata: {
-                  isRecording: true,
-                  duration: result.durationSeconds,
-                  peaks: result.waveformPeaks
-                }
-              }
-            });
-            toast({
-              title: "Recording Saved",
-              description: `Added to project at beat ${result.startBeat.toFixed(1)}`
-            });
-          }
-        });
-      }
     }
     return () => { 
       clearRaf(); 
     };
     // Intentionally do NOT depend on `position` — this effect should only run when
     // play/record state toggles, not on every 60fps position tick.
-  }, [isPlaying, isRecordArmed, advancePosition, clearRaf, recorder, addTrack, tempo, toast, toggleRecordArm]);
+  }, [isPlaying, advancePosition, clearRaf]);
+
+  // ── Recording ── runs exactly while the transport plays AND Record is on, so
+  // Stop, Pause and pressing Record again all end it, and all save it the same way.
+  useEffect(() => {
+    const wanted = () => {
+      const s = useStudioStore.getState();
+      return s.isPlaying && s.isRecordArmed;
+    };
+    if (isPlaying && isRecordArmed) {
+      void recorder.startRecording(() => useStudioStore.getState().position).then(() => {
+        const { isRecording, error } = recorder.getState();
+        if (isRecording && !wanted()) {
+          recorder.cancelRecording(); // stopped before the mic opened
+          toggleRecordArm(false);
+        }
+        else if (!isRecording && error && wanted()) {
+          toast({ title: 'Recording failed', description: error, variant: 'destructive' });
+          toggleRecordArm(false);
+        }
+      });
+      return;
+    }
+    if (!recorder.getState().isRecording) return;
+    toggleRecordArm(false);
+    const { bpm, timeSignature: sig } = useStudioStore.getState();
+    void (async () => {
+      try {
+        const result = await recorder.stopRecording();
+        if (!result) return;
+        const name = await saveRecordingToProject(result, bpm ?? 120, sig.numerator);
+        // MIX announces arrivals itself.
+        if (!window.location.pathname.startsWith('/studio/mix')) {
+          toast({ title: 'Recording saved', description: `"${name}" is waiting for you in MIX` });
+        }
+      } catch (err) {
+        console.error('Recording upload failed', err);
+        toast({ title: 'Recording not saved', description: String((err as Error)?.message ?? err), variant: 'destructive' });
+      }
+    })();
+  }, [isPlaying, isRecordArmed, recorder, toast, toggleRecordArm]);
 
   // ── Song-end auto-stop (arrangement mode) ──
   // When the arrangement scheduler reaches songEndBeat, stop the transport.
