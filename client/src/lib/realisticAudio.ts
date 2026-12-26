@@ -416,7 +416,7 @@ export class RealisticAudioEngine {
           } catch {}
         }
       });
-    }, delayMs);
+    }, delayMs + 500); // a hit is scheduled up to 0.3 s ahead
   }
 
   async initialize() {
@@ -509,7 +509,7 @@ export class RealisticAudioEngine {
 
     if (String(instrument || '').toLowerCase() === 'drums') {
       const drumType = this.mapMidiPitchToDrumType(note, octave);
-      await this.playDrumSound(drumType, velocity, 'default', targetNode);
+      await this.playDrumSound(drumType, velocity, 'default', targetNode, when);
       return;
     }
 
@@ -644,6 +644,22 @@ export class RealisticAudioEngine {
     return { name, cents: (target - best) * 100 };
   }
 
+  /** Which drum a 'drums' track plays for this key. */
+  drumForPitch(note: string, octave: number): string {
+    return this.mapMidiPitchToDrumType(note, octave);
+  }
+
+  /** The recording playNote() would use and how fast it runs; null when it won't load. */
+  async recordingFor(note: string, octave: number, instrument: string): Promise<{ buffer: AudioBuffer; rate: number } | null> {
+    const inst = await this.ensureInstrumentLoaded(instrument).catch(() => null);
+    if (!inst?.buffers) return null;
+    const own = inst.buffers[`${note}${octave}`] ?? inst.buffers[this.noteToMidiNumber(note, octave)];
+    if (own) return { buffer: own, rate: 1 };
+    const near = this.nearestSampledNote(inst, note, octave);
+    const buffer = near && (inst.buffers[near.name] ?? inst.buffers[this.noteToMidiNumber(near.name.replace(/-?\d+$/, ''), Number(/-?\d+$/.exec(near.name)![0]))]);
+    return buffer ? { buffer, rate: 2 ** (near!.cents / 1200) } : null;
+  }
+
   private mapMidiPitchToDrumType(note: string, octave: number): string {
     const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
     const normalized = String(note || '').toUpperCase();
@@ -658,7 +674,13 @@ export class RealisticAudioEngine {
     return 'crash';
   }
 
-  async playDrumSound(drumType: string, velocity: number = 0.7, kit: string = 'default', targetNode?: AudioNode): Promise<void> {
+  async playDrumSound(
+    drumType: string,
+    velocity: number = 0.7,
+    kit: string = 'default',
+    targetNode?: AudioNode,
+    when?: number,  // AudioContext time — undefined = play now
+  ): Promise<void> {
     if (exportDrumToBridge(drumType, velocity)) {
       return;
     }
@@ -666,11 +688,6 @@ export class RealisticAudioEngine {
     if (!this.isInitialized) {
       await this.initialize();
     }
-
-    // Choose a kit profile to give each kit a distinct flavor
-    const kitKey = (kit || 'default').toLowerCase();
-    const mappedKey = this.drumKitAliases[kitKey] || kitKey;
-    const kitProfile = this.drumKitProfiles[mappedKey] || this.drumKitProfiles.default;
 
     if (!this.audioContext) {
       return;
@@ -685,9 +702,40 @@ export class RealisticAudioEngine {
       }
     }
 
-    const currentTime = this.audioContext.currentTime;
-    const destination = targetNode || defaultDestination();
-    
+    const now = this.audioContext.currentTime;
+    if (when !== undefined && when < now - 0.05) return; // its moment has passed
+    this.synthesizeDrum(drumType, velocity, kit, Math.max(now, when ?? now), targetNode || defaultDestination());
+  }
+
+  private renderedDrums = new Map<string, Promise<AudioBuffer>>();
+
+  /** One hit of a synthesized drum as a recording, for an offline render. */
+  renderDrum(drumType: string, velocity: number): Promise<AudioBuffer> {
+    const level = Math.round(velocity * 50) / 50;
+    const key = `${drumType}:${level}`;
+    let render = this.renderedDrums.get(key);
+    if (!render) {
+      const offline = new OfflineAudioContext(2, 48000 * 2, 48000);
+      const live = this.audioContext;
+      // The drum voices build on this.audioContext; they are synchronous, so live hits can't slip in.
+      this.audioContext = offline as unknown as AudioContext;
+      try {
+        this.synthesizeDrum(drumType, level, 'default', 0, offline.destination);
+      } finally {
+        this.audioContext = live;
+      }
+      render = offline.startRendering();
+      this.renderedDrums.set(key, render);
+    }
+    return render;
+  }
+
+  private synthesizeDrum(drumType: string, velocity: number, kit: string, currentTime: number, destination: AudioNode): void {
+    // Choose a kit profile to give each kit a distinct flavor
+    const kitKey = (kit || 'default').toLowerCase();
+    const mappedKey = this.drumKitAliases[kitKey] || kitKey;
+    const kitProfile = this.drumKitProfiles[mappedKey] || this.drumKitProfiles.default;
+
     try {
       // Recreate the professional drum synthesis here
       switch (drumType) {

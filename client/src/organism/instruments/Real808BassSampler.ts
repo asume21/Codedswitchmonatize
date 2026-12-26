@@ -26,7 +26,7 @@ interface RingingNote { source: Tone.ToneBufferSource; choke: Tone.Gain; midi: n
 /** Fade when a new hit cuts the ringing one: short enough to be a cut, long
  *  enough not to click. */
 const CHOKE_SEC = 0.02
-const RELEASE_SEC = 0.9
+export const RELEASE_SEC = 0.9
 
 /**
  * Real 808 bass: one recorded 808, one note at a time, pitched by playback rate
@@ -118,6 +118,12 @@ export class Real808BassSampler {
 
   getState(): Real808BassLoadState {
     return this.state
+  }
+
+  /** The recording and the pitch it was measured at, for an offline render. */
+  recording(): { buffer: AudioBuffer; rootMidi: number; gain: number } | null {
+    const buffer = this.buffer?.get()
+    return buffer ? { buffer, rootMidi: this.rootMidi, gain: Tone.dbToGain(this.volume) } : null
   }
 
   isLoaded(): boolean {

@@ -42,7 +42,7 @@ import { duplicateTrackData } from '@/lib/trackClone';
 import { loadProject, saveProjectToCloud } from '@/lib/projectManager';
 import { useProjectInbox, sendToProject } from '@/lib/projectInbox';
 import { bounceProjectAudio } from '@/lib/bounceProject';
-import { exportAndDownloadTracksMidi } from '@/lib/midiExport';
+import { audioClipsOf } from '@/lib/renderProject';
 const AudioAnalysisPanel = React.lazy(() => import('./AudioAnalysisPanel'));
 const AudioToolsPage = React.lazy(() => import('./AudioToolsPage'));
 import { EQPlugin, CompressorPlugin, DeesserPlugin, ReverbPlugin, LimiterPlugin, NoiseGatePlugin, type ToolType } from './effects';
@@ -64,7 +64,7 @@ import { useTransport } from '@/contexts/TransportContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
-import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
+import { createTrackPayload } from '@/types/studioTracks';
 import { UndoManager } from '@/lib/UndoManager';
 import 'react-resizable/css/styles.css';
 import { replayForMix } from '@/lib/mixEvents';
@@ -1581,19 +1581,9 @@ export default function UnifiedStudioWorkspace() {
       const audioUrl = track.audioUrl || (track.payload as { audioUrl?: string } | undefined)?.audioUrl;
       if (!audioUrl) continue;
       inProject.add(track.id);
-      const startBeat = (track.startBar ?? 0) * 4;
-      const register = (beats: number) => {
-        const clips = track.clips?.filter((c) => c.type === 'audio' && c.audioUrl) ?? [];
-        arrangementScheduler.setClips(
-          track.id,
-          (clips.length ? clips : [createArrangementClip({
-            id: `track-audio-${track.id}`, name: track.name, type: 'audio', audioUrl, startBeat, endBeat: startBeat + beats,
-          })]).map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) })),
-          !!track.muted,
-          !!track.solo,
-        );
-      };
-      register((track.lengthBars ?? 4) * 4);
+      const register = (beats?: number) =>
+        arrangementScheduler.setClips(track.id, audioClipsOf(track, beats), !!track.muted, !!track.solo);
+      register();
       void arrangementScheduler.loadAudioBuffer(audioUrl).then((buffer) => {
         if (current && buffer && track.data?.lengthUnknown) register((buffer.duration * storeBpm) / 60);
       });
@@ -1645,7 +1635,7 @@ export default function UnifiedStudioWorkspace() {
     try {
       const bounce = await bounceProjectAudio(tracks as StudioTrack[], storeBpm || 90);
       if (!bounce) {
-        toast({ title: 'No audio tracks', description: 'Add audio clips to the arrangement first.' });
+        toast({ title: 'Nothing to save yet', description: 'Add notes or audio first, or unmute a track.' });
         return;
       }
       const a = document.createElement('a');
@@ -1653,7 +1643,9 @@ export default function UnifiedStudioWorkspace() {
       a.download = `beat-mix-${Date.now()}.wav`;
       a.click();
       URL.revokeObjectURL(bounce.url);
-      toast({ title: '✓ Beat saved', description: `${bounce.audioTrackCount} tracks mixed to WAV` });
+      toast(bounce.missing.length
+        ? { title: 'Beat saved, with sounds missing', description: `Could not load: ${bounce.missing.join(', ')}`, variant: 'destructive' }
+        : { title: '✓ Beat saved', description: `${bounce.trackCount} tracks mixed to WAV` });
     } catch (err) {
       toast({ title: 'Bounce failed', description: String(err), variant: 'destructive' });
     } finally {
@@ -2667,17 +2659,7 @@ export default function UnifiedStudioWorkspace() {
   };
 
   const handleExport = async () => {
-    // Mixes the audio tracks to WAV. Instrument (note) tracks aren't rendered
-    // offline yet, so they go out as MIDI instead of being silently dropped.
-    const noteTracks = (tracks as StudioTrack[]).filter(t => !t.audioUrl && (t as any).notes?.length);
     await saveBeatMix();
-    if (noteTracks.length > 0) {
-      exportAndDownloadTracksMidi(noteTracks as any, `codedswitch-${Date.now()}.mid`, { bpm: storeBpm || 120 });
-      toast({
-        title: "Instrument tracks exported as MIDI",
-        description: `${noteTracks.length} note track(s) aren't in the WAV yet — they're in the downloaded .mid file.`,
-      });
-    }
   };
 
   // Edit menu actions
@@ -4597,7 +4579,7 @@ export default function UnifiedStudioWorkspace() {
           {/* ARRANGEMENT VIEW — CodedSwitch DAW Timeline */}
           {activeView === 'arrangement' && (
             <div className="flex-1 overflow-hidden pt-14 relative">
-              {(tracks as StudioTrack[]).some(t => t.audioUrl) && (
+              {(tracks as StudioTrack[]).some(t => t.audioUrl || t.notes?.length) && (
                 <div className="absolute top-0 right-3 z-20 flex items-center gap-2">
                   <Button
                     size="sm"

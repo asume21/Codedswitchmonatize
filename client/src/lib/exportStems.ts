@@ -1,16 +1,13 @@
 /**
- * Export stems: one file per track, delivered as a single zip.
- *
- * "Export stems" used to download ONE MIDI file of every track and skip audio
- * entirely (product review M7). Now each audio track is rendered on its own
- * to WAV (same bounce engine as the master), each instrument track goes out
- * as its own MIDI file (no offline instrument render yet — see Target vs.
- * Shipped), and everything lands in one zip so the browser doesn't block a
- * burst of downloads.
+ * Export stems: one WAV per audible track, instruments included, all the same
+ * length and starting at bar 1, plus each instrument's notes as MIDI. One zip,
+ * so the browser doesn't block a burst of downloads.
  */
 import { zipSync } from 'fflate';
-import { bounceMaster } from '@/lib/freezeBounce';
+import type { StudioTrack } from '@/hooks/useTracks';
 import { exportTracksToMidi } from '@/lib/midiExport';
+import { applyGain, gainToPeak, planCurrentProject, renderPlan } from '@/lib/renderProject';
+import { audioBufferToWav } from '@/lib/stemExport';
 
 export interface StemSource {
   name: string;
@@ -37,51 +34,36 @@ export function buildStemsZip(files: Array<{ fileName: string; data: Uint8Array 
   return zipSync(entries);
 }
 
-interface ExportableTrack {
-  id: string;
-  name: string;
-  audioUrl?: string;
-  notes?: unknown[];
-  volume?: number;
-  pan?: number;
-  startBar?: number;
-  lengthBars?: number;
-  muted?: boolean;
-  kind?: string;
+export interface StemsExport {
+  data: Uint8Array;
+  /** Sounds that would not load and are NOT in the stems. */
+  missing: string[];
 }
 
-/** Render every track and return the zip (null if there is nothing to export). */
-export async function exportStemsZip(tracks: ExportableTrack[], bpm: number): Promise<Uint8Array | null> {
-  const secondsPerBar = (60 / bpm) * 4;
-  const sources: Array<{ track: ExportableTrack; ext: 'wav' | 'mid' }> = [];
-  for (const t of tracks) {
-    if (t.audioUrl) sources.push({ track: t, ext: 'wav' });
-    else if ((t.notes?.length ?? 0) > 0) sources.push({ track: t, ext: 'mid' });
-  }
-  if (sources.length === 0) return null;
+/** Render every audible track and return the zip (null if there is nothing to export). */
+export async function exportStemsZip(tracks: StudioTrack[], bpm: number): Promise<StemsExport | null> {
+  const plan = await planCurrentProject(tracks, bpm);
+  if (plan.trackIds.length === 0) return null;
+  const stems = plan.trackIds.map((id) => tracks.find((t) => t.id === id)!);
 
-  const names = stemFileNames(sources.map((s) => ({ name: s.track.name, ext: s.ext })));
+  // One gain for all of them, so playing the stems together gives the mix back.
+  const gain = gainToPeak((await renderPlan(plan)).buffer);
+  const missing = new Set<string>();
+  const names = stemFileNames(stems.map((t) => ({ name: t.name, ext: 'wav' as const })));
   const files: Array<{ fileName: string; data: Uint8Array }> = [];
-  for (let i = 0; i < sources.length; i++) {
-    const { track, ext } = sources[i];
-    if (ext === 'wav') {
-      // Rendered with its own volume/pan and start offset, so stems line up
-      // when dropped back into any DAW at bar 1.
-      const endBars = (track.startBar ?? 0) + (track.lengthBars ?? 8);
-      const { blob } = await bounceMaster(
-        [{
-          trackId: track.id,
-          audioUrl: track.audioUrl!,
-          volume: track.volume ?? 0.8,
-          pan: track.pan ?? 0,
-          startTimeSeconds: (track.startBar ?? 0) * secondsPerBar,
-        }],
-        Math.max(1, endBars * secondsPerBar) + 0.5,
-      );
-      files.push({ fileName: names[i], data: new Uint8Array(await blob.arrayBuffer()) });
-    } else {
-      files.push({ fileName: names[i], data: exportTracksToMidi([track as any], { bpm, projectName: track.name }) });
+  for (let i = 0; i < stems.length; i++) {
+    const track = stems[i];
+    // One at a time: every stem is as long as the song, and phones have little memory.
+    const stem = await renderPlan(plan, track.id);
+    stem.missing.forEach((name) => missing.add(name));
+    applyGain(stem.buffer, gain);
+    files.push({ fileName: names[i], data: new Uint8Array(await audioBufferToWav(stem.buffer).arrayBuffer()) });
+    if (track.notes?.length) {
+      files.push({
+        fileName: names[i].replace(/\.wav$/, '.mid'),
+        data: exportTracksToMidi([track as any], { bpm, projectName: track.name }),
+      });
     }
   }
-  return buildStemsZip(files);
+  return { data: buildStemsZip(files), missing: [...missing] };
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindClientStateToUser, clearStateOnSignOut, onOwnerChangedElsewhere } from '../clientStateOwner';
 import { ACCOUNT_LOCAL_KEYS, ACCOUNT_SESSION_KEYS, PROJECT_INBOX_KEY, STUDIO_STORE_KEY } from '../accountStorage';
 import { useProjectInbox, sendToProject } from '../projectInbox';
@@ -89,6 +89,19 @@ describe("one person's work in a shared browser", () => {
       expect(JSON.stringify(useStudioStore.getState())).not.toContain('ann-secret');
       expect(useProjectInbox.getState().items.map((i: any) => i.trackId)).toEqual(['bob-take', 'next']);
     }
+  });
+
+  it('goes from a tab that was still loading when the account changed', async () => {
+    workAs('ann');
+    vi.resetModules(); // a new tab: its stores fill from Ann's storage before sign-in is known
+    const [owner, inbox] = await Promise.all([import('../clientStateOwner'), import('../projectInbox')]);
+    expect(JSON.stringify(inbox.useProjectInbox.getState().items)).toContain('ann-secret');
+    localStorage.clear();
+    localStorage.setItem('codedswitch-client-state-sorted', '1');
+    localStorage.setItem('codedswitch-client-state-owner', 'bob');
+    owner.bindClientStateToUser('bob');
+    expect(JSON.stringify(inbox.useProjectInbox.getState().items)).not.toContain('ann-secret');
+    expect(everything()).not.toContain('ann-secret');
   });
 
   it("never hands leftovers from the old version to a guest's new account", () => {

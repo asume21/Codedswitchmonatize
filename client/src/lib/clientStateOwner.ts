@@ -84,8 +84,13 @@ function restore(userId: string): void {
   }
 }
 
+function recordedUser(): string | null {
+  const recorded = readClientStateOwner();
+  return recorded === GUEST_CLIENT_STATE_OWNER ? null : recorded;
+}
+
 /** Whose work this TAB holds. The recorded owner is shared by every tab, so it can move on without us. */
-let memoryOwner: string | null = null;
+let memoryOwner: string | null = recordedUser(); // the stores fill themselves from storage as the page loads
 
 /** Another tab already handed the storage over: take what is there now, and write nothing of ours to it. */
 function followStorage(owner: string | null): void {
@@ -107,8 +112,7 @@ function followStorage(owner: string | null): void {
 export function onOwnerChangedElsewhere(callback: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key !== OWNER_KEY) return;
-    const recorded = readClientStateOwner();
-    const owner = recorded === GUEST_CLIENT_STATE_OWNER ? null : recorded;
+    const owner = recordedUser();
     if (owner === memoryOwner) return;
     followStorage(owner);
     callback();

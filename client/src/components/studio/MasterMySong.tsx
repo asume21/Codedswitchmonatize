@@ -23,7 +23,7 @@ export default function MasterMySong() {
   const [stage, setStage] = useState<'idle' | 'bouncing' | 'mastering'>('idle');
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
   const [masteredUrl, setMasteredUrl] = useState<string | null>(null);
-  const [skippedNotes, setSkippedNotes] = useState(0);
+  const [missing, setMissing] = useState<string[]>([]);
 
   const master = async () => {
     setMasteredUrl(null);
@@ -31,10 +31,10 @@ export default function MasterMySong() {
     try {
       const bounce = await bounceProjectAudio(tracks, bpm);
       if (!bounce) {
-        toast({ title: 'Nothing to master yet', description: 'Add audio tracks (takes, loops, samples) to your arrangement first.' });
+        toast({ title: 'Nothing to master yet', description: 'Add notes or audio in MIX first, or unmute a track.' });
         return;
       }
-      setSkippedNotes(bounce.noteTracks.length);
+      setMissing(bounce.missing);
       setOriginalUrl(bounce.url);
       const songUrl = await uploadAudioBlob(bounce.blob, 'mix-for-mastering');
 
@@ -76,15 +76,15 @@ export default function MasterMySong() {
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          Mixes your arrangement's audio tracks and masters it to streaming loudness. Costs credits only when a master is produced.
+          Mixes everything in your MIX project and masters it to streaming loudness. Costs credits only when a master is produced.
         </p>
         <Button onClick={master} disabled={busy} className="w-full gap-2">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {stage === 'bouncing' ? 'Mixing your tracks…' : stage === 'mastering' ? 'Mastering…' : 'Master my song'}
         </Button>
-        {skippedNotes > 0 && (
+        {missing.length > 0 && (
           <p className="text-xs text-amber-400">
-            {skippedNotes} instrument track{skippedNotes > 1 ? 's are' : ' is'} not in this mix yet — only audio tracks are rendered.
+            Not in this mix, because it would not load: {missing.join(', ')}
           </p>
         )}
         {originalUrl && (

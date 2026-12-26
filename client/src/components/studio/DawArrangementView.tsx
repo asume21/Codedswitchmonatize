@@ -261,8 +261,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
   const pxPerBar = BASE_PX_BAR * zoom;
 
   // ── Stems export ──────────────────────────────────────────────────────────
-  // One file per track in a single zip: audio tracks rendered to WAV, note
-  // tracks as MIDI. (This used to download ONE MIDI file of everything.)
+  // One zip: a WAV of every audible track, plus the notes as MIDI.
   const { toast } = useToast();
   const [exportingStems, setExportingStems] = useState(false);
   const exportStems = useCallback(async () => {
@@ -271,15 +270,18 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
     try {
       const zip = await exportStemsZip(tracks as any, tempo);
       if (!zip) {
-        toast({ title: 'Nothing to export', description: 'Add audio or note tracks to the arrangement first.' });
+        toast({ title: 'Nothing to export', description: 'Add notes or audio first, or unmute a track.' });
         return;
       }
-      const url = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: 'application/zip' }));
+      const url = URL.createObjectURL(new Blob([new Uint8Array(zip.data)], { type: 'application/zip' }));
       const a = document.createElement('a');
       a.href = url;
       a.download = `codedswitch-stems-${Date.now()}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (zip.missing.length) {
+        toast({ title: 'Some sounds are missing', description: `Could not load: ${zip.missing.join(', ')}`, variant: 'destructive' });
+      }
     } catch (err) {
       console.error('Stems export failed', err);
       toast({ title: 'Stems export failed', description: String((err as Error)?.message ?? err), variant: 'destructive' });

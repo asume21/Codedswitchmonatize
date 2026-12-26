@@ -3,7 +3,7 @@ import { loadRealInstruments, realInstrumentsReady } from '@/organism/instrument
 import { createMultisampleSampler, type LoadableSampler } from '@/organism/instruments/SamplerUtils'
 import { loadOrganismKits, type OrganismKitRole } from '@/organism/instruments/OrganismKitCache'
 import { velocityToGain, VOICE_TRIM_DB } from '@/organism/generators/SampledDrumKit'
-import { findBass808Sample, Real808BassSampler } from '@/organism/instruments/Real808BassSampler'
+import { findBass808Sample, Real808BassSampler, RELEASE_SEC as RELEASE_808_SEC } from '@/organism/instruments/Real808BassSampler'
 import { ORGANISM_808_VOICE } from '@/organism/session/types'
 import { getAudioContext } from './audioContext'
 import { generalMidiFor, isKitId } from './organismInstruments'
@@ -26,6 +26,10 @@ import { realisticAudio } from './realisticAudio'
  * Every entry point returns false when it cannot play the sound, so the caller
  * falls back to the GM path rather than going silent.
  */
+
+/** How the editor plays a band multisample; the offline render uses the same. */
+const SAMPLER_ENVELOPE = { attack: 0.01, release: 0.6 }
+const SAMPLER_DB = -6
 
 // ── Melodic voices ─────────────────────────────────────────────────────────
 
@@ -52,8 +56,12 @@ function get808(): Promise<Real808BassSampler | null> {
   return bass808
 }
 
+/** General MIDI names look like violin; the band's recordings like SSO_Violins1 or VSCO2_StringSection. */
+const isBandRecording = (id: string) => /^[A-Z][A-Z0-9]*_/.test(id)
+
 async function getSampler(instrumentId: string): Promise<LoadableSampler | null> {
-  if (samplerFailed.has(instrumentId)) return null
+  // Never fetch the catalog for a sound that can't be in it: the first notes would miss their moment.
+  if (!isBandRecording(instrumentId) || samplerFailed.has(instrumentId)) return null
   const cached = samplerCache.get(instrumentId)
   if (cached) return cached
 
@@ -68,7 +76,7 @@ async function getSampler(instrumentId: string): Promise<LoadableSampler | null>
     return null
   }
 
-  const sampler = createMultisampleSampler(notes, { attack: 0.01, release: 0.6 }, -6)
+  const sampler = createMultisampleSampler(notes, SAMPLER_ENVELOPE, SAMPLER_DB)
   sampler.toDestination()
   samplerCache.set(instrumentId, sampler)
   return sampler
@@ -137,6 +145,16 @@ async function ensureKit(): Promise<void> {
   return kitLoad
 }
 
+/** The kit's sample for a drum and how loud it plays. */
+async function kitSample(drumType: string, velocity01: number): Promise<{ buffer: AudioBuffer; gain: number } | null> {
+  const role = DRUM_ROLE[String(drumType).toLowerCase()]
+  if (!role) return null
+  await ensureKit()
+  const buffer = drumBuffers.get(role) ?? (role === 'tom' ? drumBuffers.get('perc') : undefined)
+  // Same velocity curve the Organism uses, so a captured hit keeps its weight.
+  return buffer ? { buffer, gain: velocityToGain(velocity01) * Tone.dbToGain(DRUM_TRIM_DB[role]) } : null
+}
+
 /** Play one drum hit on the Organism's kit. False when unavailable. */
 export async function playEditorDrum(
   drumType: string,
@@ -144,20 +162,16 @@ export async function playEditorDrum(
   targetNode?: AudioNode,
   when?: number,
 ): Promise<boolean> {
-  const role = DRUM_ROLE[String(drumType).toLowerCase()]
-  if (!role) return false
-  await ensureKit()
-  const buffer = drumBuffers.get(role) ?? (role === 'tom' ? drumBuffers.get('perc') : undefined)
-  if (!buffer) return false
+  const hit = await kitSample(drumType, velocity01)
+  if (!hit) return false
 
   const ctx = getAudioContext()
   if (!ctx) return false
   if (tooLate(when)) return true
   const src = ctx.createBufferSource()
-  src.buffer = buffer
+  src.buffer = hit.buffer
   const gain = ctx.createGain()
-  // Same velocity curve the Organism uses, so a captured hit keeps its weight.
-  gain.gain.value = velocityToGain(velocity01) * Tone.dbToGain(DRUM_TRIM_DB[role])
+  gain.gain.value = hit.gain
   src.connect(gain)
   gain.connect(targetNode ?? ctx.destination)
   src.start(when === undefined ? 0 : Math.max(ctx.currentTime, when))
@@ -205,11 +219,74 @@ export async function playTrackNote(
 ): Promise<void> {
   if (isKitId(instrument)) {
     const drum = drumForNote(note.note, note.octave)
-    if (!await playEditorDrum(drum, level01, targetNode, when)) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode)
+    if (!await playEditorDrum(drum, level01, targetNode, when)) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode, when)
     return
   }
   if (await playEditorNote(note.note, note.octave, durationSec, instrument, level01, when)) return
   await realisticAudio.playNote(note.note, note.octave, durationSec, generalMidiFor(instrument), level01, true, targetNode, when)
+}
+
+/** One note as a recording: what playTrackNote() would play, for an offline render. */
+export interface NoteVoice {
+  buffer: AudioBuffer
+  rate: number
+  gain: number
+  fadeIn: number
+  fadeOut: number
+  /** Rings to its end whatever the note's length (drums). */
+  oneShot?: boolean
+  /** A new note cuts the one still ringing (808). */
+  mono?: boolean
+}
+
+/** Tone.Sampler keeps its recordings private; this one is ours. */
+function nearestRecording(sampler: LoadableSampler, midi: number): { buffer: AudioBuffer; rate: number } | null {
+  const buffers = (sampler as unknown as { _buffers: { has(m: number): boolean; get(m: number): Tone.ToneAudioBuffer } })._buffers
+  for (let away = 0; away < 96; away++) {
+    for (const from of [midi + away, midi - away]) {
+      const buffer = buffers.has(from) ? buffers.get(from).get() : undefined
+      if (buffer) return { buffer, rate: 2 ** ((midi - from) / 12) }
+    }
+  }
+  return null
+}
+
+/** Null only when no sound for it could be loaded at all. */
+export async function voiceForNote(
+  note: { note: string; octave: number },
+  instrument: string,
+  level01: number,
+): Promise<NoteVoice | null> {
+  const drums = isKitId(instrument)
+  if (drums || instrument.toLowerCase() === 'drums') {
+    const drum = drums ? drumForNote(note.note, note.octave) : realisticAudio.drumForPitch(note.note, note.octave)
+    const hit = drums ? await kitSample(drum, level01) : null
+    if (hit) return { ...hit, rate: 1, fadeIn: 0, fadeOut: 0, oneShot: true }
+    return { buffer: await realisticAudio.renderDrum(drum, level01), gain: 1, rate: 1, fadeIn: 0, fadeOut: 0, oneShot: true }
+  }
+  const midi = Tone.Frequency(`${note.note}${note.octave}`).toMidi()
+  if (instrument === ORGANISM_808_VOICE) {
+    const rec = (await get808())?.recording()
+    if (rec) {
+      return {
+        buffer: rec.buffer, rate: 2 ** ((midi - rec.rootMidi) / 12), gain: rec.gain * Math.max(0, Math.min(1, level01)),
+        fadeIn: 0.001, fadeOut: RELEASE_808_SEC, mono: true,
+      }
+    }
+  } else {
+    const sampler = await getSampler(instrument)
+    await sampler?.loadedPromise
+    const rec = sampler?.isLoaded ? nearestRecording(sampler, midi) : null
+    if (rec) {
+      return {
+        ...rec, gain: Math.max(0.01, Math.min(1, level01)) * Tone.dbToGain(SAMPLER_DB),
+        fadeIn: SAMPLER_ENVELOPE.attack, fadeOut: SAMPLER_ENVELOPE.release,
+      }
+    }
+  }
+  const rec = await realisticAudio.recordingFor(note.note, note.octave, generalMidiFor(instrument))
+  // soundfont-player's own envelope: 10 ms in, holds at 90 %, 300 ms out.
+  return rec && { ...rec, gain: level01 * 0.9, fadeIn: 0.01, fadeOut: 0.3 }
 }
 
 /** Fetch these instruments' samples now, so the first bar isn't silent. */
@@ -217,8 +294,8 @@ export async function prepareEditorInstruments(ids: string[]): Promise<void> {
   await Promise.all(ids.filter(Boolean).map(async (id) => {
     if (isKitId(id)) return ensureKit()
     if (id === ORGANISM_808_VOICE) return void await get808()
-    // General MIDI names look like violin; the band's recordings like SSO_Violins1.
-    if (/^[A-Z]+_/.test(id)) await getSampler(id)
+    if (isBandRecording(id)) return void await getSampler(id)
+    if (id !== 'drums' && id !== 'audio') await realisticAudio.loadAdditionalInstrument(generalMidiFor(id)).catch(() => {})
   }))
 }
 
