@@ -14,6 +14,7 @@ beforeAll(async () => {
   vi.doMock("../common", async (real) => ({ ...(await real<object>()), LOCAL_OBJECTS_DIR: dir }));
   const { createFileServingRoutes } = await import("../fileServing");
   const app = express();
+  app.use(express.json()); // as in index.prod.ts: a JSON body arrives here already parsed
   app.use(createFileServingRoutes());
   server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/internal/uploads/`;
@@ -33,6 +34,16 @@ describe("PUT /api/internal/uploads", () => {
     expect((await put(key, "theirs")).status).toBe(409);
     expect(fs.readFileSync(path.join(dir, key), "utf8")).toBe("mine");
   });
+  it.each([["{}", "application/json"], ["", "audio/wav"], ["", "application/json"]])(
+    "a body that is not audio (%j, %s) is refused and leaves the existing song alone", async (body, type) => {
+      const key = "songs/1700000000001-abcdef12.wav";
+      const file = path.join(dir, key);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "mine");
+      const res = await fetch(base + encodeURIComponent(key), { method: "PUT", body, headers: { "content-type": type } });
+      expect(res.status).toBe(400);
+      expect(fs.readFileSync(file, "utf8")).toBe("mine");
+    });
   it.each(["masters/song.wav", "songs/evil.html", "voices/outputs/a.wav", "../../x.wav"])("refuses %s", async (key) => {
     expect((await put(key, "x")).status).toBe(403);
   });

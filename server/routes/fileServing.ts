@@ -176,6 +176,11 @@ export function createFileServingRoutes() {
           return sendError(res, 403, "Uploads need a key from /api/objects/upload");
         }
         
+        // A JSON body arrives already parsed (an object), and an empty one as {}.
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          return sendError(res, 400, "Audio body required");
+        }
+        
         // Use secure path resolution
         const fullPath = sanitizePath(sanitizedKey, LOCAL_OBJECTS_DIR);
         if (!fullPath) {
@@ -186,11 +191,20 @@ export function createFileServingRoutes() {
         await fs.promises.mkdir(dir, { recursive: true });
         // 'wx': write once. Audio addresses are public (shared songs), so a second
         // write would let one person replace another person's song.
+        let file: fs.promises.FileHandle;
         try {
-          await fs.promises.writeFile(fullPath, req.body as Buffer, { flag: "wx" });
+          file = await fs.promises.open(fullPath, "wx");
         } catch (err: any) {
           if (err?.code === "EEXIST") return sendError(res, 409, "This upload already exists");
-          await fs.promises.unlink(fullPath).catch(() => {}); // no half files
+          throw err;
+        }
+        // Past here the file is ours, so removing a half-written one is safe.
+        try {
+          await file.writeFile(req.body);
+          await file.close();
+        } catch (err) {
+          await file.close().catch(() => {});
+          await fs.promises.unlink(fullPath).catch(() => {});
           throw err;
         }
         return res.json({ ok: true, path: `/objects/${sanitizedKey}` });
