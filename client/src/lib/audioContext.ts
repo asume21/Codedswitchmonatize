@@ -1,4 +1,5 @@
 import * as Tone from 'tone';
+import { resumeAfterInterruption } from './iosAudioSession';
 // SharedMasterBus is intentionally NOT installed at boot. It's bypassed in the
 // audio path right now (each engine routes to context.destination directly)
 // and constructing its nodes here would add unused audio-graph weight.
@@ -87,6 +88,7 @@ export function getAudioContext(): AudioContext {
     // Add error handling for audio context
     sharedContext.addEventListener('statechange', handleContextStateChange);
 
+    if (typeof document !== 'undefined') resumeAfterInterruption(sharedContext);
     startAudioHealthMonitor(sharedContext);
   }
   return sharedContext;
