@@ -11,6 +11,7 @@
  */
 
 import React, { useRef, useEffect, useCallback } from 'react';
+import { canvasWidthFor } from '@/lib/canvasWidth';
 
 export const AUTO_LANE_H = 52;
 const POINT_R = 5;
@@ -106,11 +107,13 @@ function draw(
   pxPerBar: number,
   playheadBar: number,
   color: string,
+  from: number,
 ) {
-  const w = canvas.width;
+  const w = totalBars * pxPerBar;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ctx.setTransform(1, 0, 0, 1, -from, 0); // the canvas is the part of the lane on screen
 
   ctx.clearRect(0, 0, w, h);
 
@@ -193,27 +196,32 @@ interface AutomationLaneProps {
   playheadBar?: number;
   color?: string;
   onChange: (pts: AutoPoint[]) => void;
+  /** The part on screen, in px from bar 1. A whole lane, zoomed in, is wider than a canvas may be. */
+  view: { from: number; to: number };
 }
 
 export function AutomationLane({
-  points, param, pxPerBar, totalBars, playheadBar = 0, color = '#06b6d4', onChange,
+  points, param, pxPerBar, totalBars, playheadBar = 0, color = '#06b6d4', onChange, view,
 }: AutomationLaneProps) {
   const canvasRef   = useRef<HTMLCanvasElement>(null);
+  const laneRef     = useRef<HTMLDivElement>(null);
   const dragRef     = useRef<{ id: string; startY: number; origValue: number; startX: number; origBar: number } | null>(null);
   const width       = totalBars * pxPerBar;
+  const from        = Math.min(Math.floor(view.from), width);
+  const shown       = canvasWidthFor(Math.min(width, view.to) - from);
 
   // Redraw whenever inputs change
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width  = width;
+    canvas.width  = shown;
     canvas.height = AUTO_LANE_H;
-    draw(canvas, points, totalBars, pxPerBar, playheadBar, color);
-  }, [points, totalBars, pxPerBar, playheadBar, color, width]);
+    draw(canvas, points, totalBars, pxPerBar, playheadBar, color, from);
+  }, [points, totalBars, pxPerBar, playheadBar, color, from, shown]);
 
   // Hit-test: returns point id within POINT_R, or null
   const hitPoint = useCallback((clientX: number, clientY: number): string | null => {
-    const rect = canvasRef.current?.getBoundingClientRect();
+    const rect = laneRef.current?.getBoundingClientRect();
     if (!rect) return null;
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
@@ -227,7 +235,7 @@ export function AutomationLane({
   }, [points, pxPerBar]);
 
   const clientToBarValue = useCallback((clientX: number, clientY: number) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
+    const rect = laneRef.current?.getBoundingClientRect();
     if (!rect) return { bar: 0, value: 0.75 };
     const bar   = Math.max(0, Math.min(totalBars, (clientX - rect.left) / pxPerBar));
     const value = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / AUTO_LANE_H));
@@ -251,7 +259,7 @@ export function AutomationLane({
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (!dragRef.current) return;
     const drag = dragRef.current;
-    const rect = canvasRef.current?.getBoundingClientRect();
+    const rect = laneRef.current?.getBoundingClientRect();
     if (!rect) return;
     const newBar   = Math.max(0, Math.min(totalBars, drag.origBar + (e.clientX - drag.startX) / pxPerBar));
     const newValue = Math.max(0, Math.min(1, drag.origValue - (e.clientY - drag.startY) / AUTO_LANE_H));
@@ -273,10 +281,10 @@ export function AutomationLane({
     ?? param.split('.').pop() ?? param;
 
   return (
-    <div className="relative flex-shrink-0 border-t border-white/[0.04]" style={{ height: AUTO_LANE_H, width }}>
+    <div className="relative flex-shrink-0 border-t border-white/[0.04]" ref={laneRef} style={{ height: AUTO_LANE_H, width }}>
       <canvas
         ref={canvasRef}
-        style={{ display: 'block', cursor: 'crosshair', width, height: AUTO_LANE_H }}
+        style={{ display: 'block', position: 'absolute', left: from, cursor: 'crosshair', width: shown, height: AUTO_LANE_H }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

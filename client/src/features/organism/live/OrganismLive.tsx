@@ -38,6 +38,8 @@ import {
 } from './liveModel'
 import {
   applyLiveSettings,
+  chooseKey,
+  keyForNewBeat,
   useLiveSessionOwner,
   useLiveSetting,
   useLiveWake,
@@ -326,6 +328,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   const handleRootChange = useCallback(
     (nextRoot: number) => {
       setRoot(nextRoot)
+      chooseKey('player')
       setActiveScene(null)
       safeEngine.setKeyScale(nextRoot, scale)
     },
@@ -392,6 +395,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setMode(nextMode)
       setBpm(spec.bpm)
       setRoot(spec.root)
+      chooseKey('once')
       setScale(spec.scale)
       setSwing(spec.swing)
       const nextFx = { ...fx, drive: spec.drive }
@@ -407,6 +411,12 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     },
     [cancelSettling, fx, safeEngine],
   )
+
+  const handleNewTake = useCallback(() => {
+    // Asleep, Wake rolls the key. Loops are recorded in a key, so the band stays in theirs.
+    if (isRunning && !organism?.orchestrator?.playsLoops?.()) safeEngine.setKeyScale(keyForNewBeat(), scale)
+    organism?.reimagine?.()
+  }, [isRunning, organism, safeEngine, scale])
 
   // At 0 a part only goes very quiet; silence is what Mute is for.
   const handleLevelChange = useCallback(
@@ -496,6 +506,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setStyle(next.style)
       setBpm(next.bpm)
       setRoot(next.root)
+      chooseKey('once')
       setScale(next.scale)
       setSwing(next.swing)
       setDensity(next.density)
@@ -1299,7 +1310,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             activeScene={activeScene}
             midiStatus={midiStatus}
             midiOut={midiOut}
-            onNewTake={() => organism?.reimagine?.()}
+            onNewTake={handleNewTake}
             onFromTheTop={() => safeEngine.fromTheTop()}
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}

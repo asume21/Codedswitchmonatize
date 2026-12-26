@@ -18,6 +18,12 @@ describe('importOrganismBeat', () => {
     expect(tracks.map((t) => [t.name, t.type, t.muted])).toEqual([['Drums · Nas 91', 'beat', false], ['Bass · Nas 91', 'midi', true]]);
   });
 
+  it("keeps the band's drum recordings on the drum track only", () => {
+    const kit = { kick: { url: '/assets/drums/tight.wav', rate: 1 } };
+    const { tracks } = importOrganismBeat([], snap('r', { kit }));
+    expect(tracks.map((t) => t.data.kit)).toEqual([kit, undefined]);
+  });
+
   it('never changes a beat you edited; a new one arrives beside it', () => {
     const edited = edit(importOrganismBeat([], snap('r1')).tracks, 'Bass · Nas 91');
     const { tracks, mutedBeats } = importOrganismBeat(edited, snap('r2'));

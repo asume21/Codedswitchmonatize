@@ -916,7 +916,7 @@ export class DrumGenerator extends GeneratorBase {
       : instrument === DrumInstrument.Hat ? 'hat'
       : 'perc'
     const drumDur = drumKind === 'kick' ? 0.09 : drumKind === 'snare' ? 0.07 : drumKind === 'hat' ? 0.035 : 0.06
-    emitNote({ role: 'drum', time: t, dur: drumDur, midi: null, vel: velocity, drum: drumKind, open: drumKind === 'hat' && open, voice: this.currentVoiceId() })
+    emitNote({ role: 'drum', time: t, dur: drumDur, midi: null, vel: velocity, drum: drumKind, open: drumKind === 'hat' && open, voice: this.currentVoiceId(), sound: this.sampledKit?.soundOf(instrument, voiceVelocity, open) })
 
     const sampledVoice = instrument === DrumInstrument.Hat && open ? 'sampleHatOpen' : `sample${instrument}`
     const sampledTime = this.clampTime(sampledVoice, t)

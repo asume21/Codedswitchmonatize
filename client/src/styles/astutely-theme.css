@@ -152,6 +152,11 @@ body::before {
 }
 
 /* Ambient warm light — presence-driven, radiates from nowhere and everywhere */
+/* MIX shares the screen with the surface rail, so it fills what is left of it. */
+[data-surface="mix"] .astutely-app {
+  min-height: 0 !important;
+}
+
 .astutely-app::before {
   content: '';
   position: fixed;

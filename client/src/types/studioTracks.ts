@@ -109,6 +109,10 @@ export interface TrackClip {
   /** Arrangement clips — when present, these define the track's timeline content.
    *  When absent, a single clip is synthesized from startBar/lengthBars (backwards compat). */
   clips?: ArrangementClip[];
+  /** Points drawn on the arrangement's automation lanes, per parameter. */
+  automation?: Record<string, unknown[]>;
+  lowEq?: number;
+  highEq?: number;
 }
 
 export const DEFAULT_TRACK_PAYLOAD: TrackPayload = {

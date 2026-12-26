@@ -40,7 +40,7 @@ vi.mock('../../OrganismContext', () => ({
 
 import { LIVE_TOKENS } from '../liveTokens'
 import { OrganismLive } from '../OrganismLive'
-import { getLiveSettings, resetLiveSession } from '../liveSession'
+import { chooseKey, getLiveSettings, keyForNewBeat, resetLiveSession } from '../liveSession'
 
 function createMockOrganism(overrides: Record<string, unknown> = {}) {
   return {
@@ -317,6 +317,28 @@ describe('OrganismLive surface (Task 4)', () => {
   it('names the button that replaces the beat', () => {
     render(<OrganismLive />)
     fireEvent.click(screen.getByRole('button', { name: 'New take' }))
+    expect(mockOrganism.reimagine).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives each new beat its own key, unless the player chose one', () => {
+    const keys = Array.from({ length: 12 }, () => keyForNewBeat())
+    keys.slice(1).forEach((k, i) => expect(keys.slice(Math.max(0, i - 3), i + 1)).not.toContain(k))
+    chooseKey('once')
+    const held = keyForNewBeat()
+    expect(held).toBe(keys[11])
+    expect(keyForNewBeat()).not.toBe(held)
+    chooseKey('player')
+    const mine = getLiveSettings().root
+    expect([keyForNewBeat(), keyForNewBeat()]).toEqual([mine, mine])
+  })
+
+  it('New take moves the key on the screen and in the band together', () => {
+    mockOrganism = createMockOrganism({ isRunning: true })
+    render(<OrganismLive />)
+    keyForNewBeat(() => 0)
+    mockOrganism.orchestrator.setKeyScale.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'New take' }))
+    expect(mockOrganism.orchestrator.setKeyScale.mock.calls[0][0]).toBe(getLiveSettings().root)
     expect(mockOrganism.reimagine).toHaveBeenCalledTimes(1)
   })
 

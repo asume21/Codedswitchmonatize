@@ -4,13 +4,17 @@
 // choosing a number: write the four bars each candidate would play, score them
 // (loopScore.ts), and start the band on the winner. Notes only, no audio, so
 // it runs before the first sound. The salt is still drawn at random, so every
-// start is a new beat; it is just never the weakest of the bunch.
+// start is a new beat; it is just never the weakest of the bunch. Kicks and
+// chords have only a handful of versions each, so those skip the last few used.
 import { buildFreeplayBassNotes } from './BassImproviser'
 import { buildFreeplayMelodyNotes } from './MelodyImproviser'
 import { scoreLoop, type LoopNote, type LoopSketch } from './loopScore'
 import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberry32, setSessionSalt } from './utils'
 import { settleOnChord } from '../melody/chordFit'
-import { getRapStyle } from '../rap/rapStyles'
+import {
+  chordIndex, chordsFor, chordsForTake, COMP_TURNS, compTurnFor, getRapStyle, getStyleTake, kickIndex, kicksFor, kicksForTake, setStyleTake,
+} from '../rap/rapStyles'
+import { freshOnly, rememberUsed } from '../rap/recentBeats'
 import type { ScheduledNote } from '../types'
 
 /** Enough to skip the weak loops, few enough to stay unnoticeable at Wake. */
@@ -33,11 +37,13 @@ function toLoopNote(n: ScheduledNote, atBar: number): LoopNote {
 
 /** The four bars this salt would play in the verse, or null outside rap styles. */
 export function sketchLoop(subGenre: string, salt: number, userScale?: readonly number[] | null): LoopSketch | null {
-  const style = getRapStyle(subGenre)
-  if (!style) return null
   const before = getSessionSalt()
+  const takeBefore = getStyleTake()
   setSessionSalt(salt)
+  setStyleTake(salt)
   try {
+    const style = getRapStyle(subGenre)
+    if (!style) return null
     const scale = userScale?.length ? [...userScale] : style.scale
     // The same two-bar riff MelodyGenerator holds (see holdsRiff there).
     const riff = buildFreeplayMelodyNotes({
@@ -48,7 +54,7 @@ export function sketchLoop(subGenre: string, salt: number, userScale?: readonly 
     })
     // Harmony as the Conductor picks it: a 7-note scale voices the chords.
     const chordScale = scale.length === 7 ? scale : style.scale
-    const degrees = style.progressions[Math.abs(salt) % style.progressions.length]
+    const [degrees] = style.progressions
     const rootAt = (i: number) => 36 + chordScale[degrees[i % degrees.length] % 7]
     const bass: LoopNote[] = []
     const slides: number[] = []
@@ -76,21 +82,62 @@ export function sketchLoop(subGenre: string, salt: number, userScale?: readonly 
     }
   } finally {
     setSessionSalt(before)
+    setStyleTake(takeBefore)
   }
+}
+
+/** The style as written, before this beat's kicks and chords are picked. */
+function plainStyle(subGenre: string) {
+  const before = getStyleTake()
+  setStyleTake(null)
+  const style = getRapStyle(subGenre)
+  setStyleTake(before)
+  return style
+}
+
+const text = (x: unknown) => JSON.stringify(x)
+
+/** The band is playing this beat now: the next ones stay away from it. */
+export function rememberBeat(subGenre: string): void {
+  const style = plainStyle(subGenre)
+  const seed = getStyleTake()
+  if (!style || seed === null) return
+  rememberUsed(`kicks:${style.label}`, text(kicksForTake(style, seed)))
+  rememberUsed(`chords:${style.label}`, text(chordsForTake(style, seed)))
+  rememberUsed(`comp:${style.label}`, String(compTurnFor(seed)))
 }
 
 /** Move the session onto one of the best of several loops. A pinned seed stays put. */
 export function pickBestLoop(subGenre: string, userScale?: readonly number[] | null, candidates = LOOP_CANDIDATES): number {
   const start = getSessionSalt()
-  if (isSeedPinned() || !getRapStyle(subGenre)) return start
+  const style = plainStyle(subGenre)
+  setStyleTake(start)
+  if (isSeedPinned() || !style) return start
   const rng = mulberry32(start)
-  const scored = Array.from({ length: candidates }, (_, i) => {
-    const salt = i === 0 ? start : Math.floor(rng() * 0x7fffffff)
+  const fresh = <T>(part: string, options: T[]) => {
+    const ok = new Set(freshOnly(`${part}:${style.label}`, options, text))
+    return options.map((o) => ok.has(o))
+  }
+  const kicks = fresh('kicks', kicksFor(style))
+  const chords = fresh('chords', chordsFor(style))
+  const turns = fresh('comp', Array.from({ length: COMP_TURNS }, (_, i) => i))
+  // A salt decides the whole beat, so skip the ones that land on something just played.
+  const nextSalt = () => {
+    for (let tries = 0; tries < 2000; tries++) {
+      const salt = Math.floor(rng() * 0x7fffffff)
+      if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)] && turns[compTurnFor(salt)]) return salt
+    }
+    return start
+  }
+  const scored = Array.from({ length: candidates }, () => {
+    const salt = nextSalt()
     const loop = sketchLoop(subGenre, salt, userScale)!
     return { salt, tune: loop.lead.map((n) => `${n.at}:${n.midi}`).join(), total: scoreLoop(loop).total }
   })
   const best = Math.max(...scored.map((s) => s.total))
   // One entry per tune, so a riff that many salts share is not picked more often.
   const good = [...new Map(scored.filter((s) => s.total >= best - GOOD_ENOUGH).map((s) => [s.tune, s])).values()]
-  return setSessionSalt(good[Math.floor(rng() * good.length)].salt)
+  const { salt } = good[Math.floor(rng() * good.length)]
+  setStyleTake(salt)
+  return setSessionSalt(salt)
 }

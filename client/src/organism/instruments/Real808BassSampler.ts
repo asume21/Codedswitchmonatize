@@ -203,6 +203,10 @@ export class Real808BassSampler {
     note.midi = target
   }
 
+  getPortamento(): number {
+    return this.portamentoSec
+  }
+
   /** Slide time for re-attacked notes that follow a note still being held. */
   setPortamento(portamento: number): void {
     this.portamentoSec = Math.max(0, portamento)

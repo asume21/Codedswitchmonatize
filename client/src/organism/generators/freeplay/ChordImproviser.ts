@@ -6,7 +6,7 @@ import type { FreeplayContext, CompGesture } from './types'
 import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
-import { getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
+import { COMP_TURNS, getCompTurn, getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -108,12 +108,25 @@ const COMP_FIGURES: Record<string, number[][]> = {
   'default':     [[0, 6, 14], [0, 10], [0, 6, 10, 14]],
 }
 
-/** The section's committed comp figure. Deterministic per style+seed, like the
+// Three figures picked by the style's NAME meant every beat in a style had the
+// same chord rhythm (the user, 2026-12-26: "definitely the chords, notes and
+// patterns"). Each beat now moves on by its own turn. Same grid as above.
+const MORE_FIGURES = [[0, 2, 6], [0, 6, 8], [0, 8, 14], [2, 6, 10], [0, 10], [0, 6], [0, 2, 10, 14], [6, 14], [0, 2, 8]]
+const MORE_HALF_TIME_FIGURES = [[0, 6, 12], [0, 4, 10], [0, 12], [0, 2, 6], [0, 4, 14], [2, 10], [0, 6, 14], [0, 2, 12]]
+const HALF_TIME = new Set(['trap', 'drill', 'detroit'])
+
+function figuresFor(subGenre: string): number[][] {
+  const own = COMP_FIGURES[subGenre] ?? COMP_FIGURES['default']
+  const all = [...own, ...(HALF_TIME.has(subGenre) ? MORE_HALF_TIME_FIGURES : MORE_FIGURES)]
+  return [...new Map(all.map((f) => [f.join(), f])).values()].slice(0, COMP_TURNS)
+}
+
+/** The section's committed comp figure. Deterministic per style+seed+beat, like the
  *  drum lock — it must NOT change bar to bar or the ear never locks on. */
 export function pickCompFigure(subGenre: string, seed: number): number[] {
-  const bank = COMP_FIGURES[subGenre] ?? COMP_FIGURES['default']
-  const idx = Math.abs(Math.floor(seed)) % bank.length
-  return bank[idx]
+  const own = (COMP_FIGURES[subGenre] ?? COMP_FIGURES['default']).length
+  const bank = figuresFor(subGenre)
+  return bank[(Math.abs(Math.floor(seed)) % own + getCompTurn()) % bank.length]
 }
 
 // The mid-bar push slot — "and of 2" (slot 6). A syncopated stab there is the
@@ -135,7 +148,7 @@ const clampHookVel = (v: number) => Math.min(0.85, Math.max(0.4, v + 0.12))
 const HOOK_GESTURES: CompGesture[] = ['stabs', 'roll', 'call-response']
 function toHookGesture(gesture: CompGesture, motifSeed: number): CompGesture {
   if (gesture === 'sustain' || gesture === 'phrase-end') {
-    return HOOK_GESTURES[Math.floor(mulberry32(motifSeed + 13)() * HOOK_GESTURES.length)]
+    return HOOK_GESTURES[(Math.floor(mulberry32(motifSeed + 13)() * HOOK_GESTURES.length) + getCompTurn()) % HOOK_GESTURES.length]
   }
   return gesture
 }
@@ -186,9 +199,11 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
 
   if (gesture === 'roll') {
     const events: CompEvent[] = []
+    // Where the second hit rolls in belongs to the beat, like the figures below.
+    const rollIn = [isSnare(8) ? 10 : 8, 6, 10, 14][getCompTurn() % 4]
     for (let bar = 0; bar < bars; bar++) {
       events.push(withShift({ time: swungTime(bar, 0, ctx.swing), dur: '2n', vel: vel(bar === 0 ? 0.56 : 0.5) }))
-      const midSlot = pocketSlot(rapStyle, isSnare(8) ? 10 : 8)
+      const midSlot = pocketSlot(rapStyle, rollIn)
       events.push(withShift({ time: swungTime(bar, midSlot, ctx.swing), dur: '2n', vel: vel(0.46) }))
     }
     return events

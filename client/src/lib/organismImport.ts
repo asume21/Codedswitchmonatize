@@ -82,7 +82,7 @@ export function importOrganismBeat(project: StudioTrack[], snapshot: OrganismSna
       source: 'organism',
       bpm: snapshot.bpm,
       payload: createTrackPayload({ type }),
-      data: mark,
+      data: role === 'drum' && snapshot.kit ? { ...mark, kit: snapshot.kit } : mark,
       sendA: -60,
       sendB: -60,
     } as StudioTrack;

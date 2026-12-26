@@ -35,6 +35,64 @@ export function studioBackupKeys(userId: string): StudioBackupKeys {
   };
 }
 
+function put(storage: Storage, key: string, value: string): boolean {
+  try { storage.setItem(key, value); return true; } catch { return false; }
+}
+
+function readList(storage: Storage, key: string): unknown[] {
+  try {
+    const list: unknown = JSON.parse(storage.getItem(key) ?? '[]');
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+/**
+ * Save the project as it is now. A browser gives a site about 5 MB and a long
+ * beat takes a good part of that, so when it is full the older copies make room:
+ * undo steps first, then earlier versions from the oldest. False = it still does
+ * not fit, and then nothing that was kept is given up.
+ */
+export function saveAutosave(keys: StudioBackupKeys, value: string, storage: Storage = localStorage): boolean {
+  if (put(storage, keys.autosave, value)) return true;
+  const kept = [keys.undoTimeline, keys.checkpoints].map((key) => [key, storage.getItem(key)] as const);
+  storage.removeItem(keys.undoTimeline);
+  if (put(storage, keys.autosave, value)) return true;
+  for (let versions = readList(storage, keys.checkpoints); versions.length > 0;) {
+    versions = versions.slice(0, -1);
+    if (versions.length === 0) storage.removeItem(keys.checkpoints);
+    else put(storage, keys.checkpoints, JSON.stringify(versions));
+    if (put(storage, keys.autosave, value)) return true;
+  }
+  for (const [key, old] of kept) if (old !== null) put(storage, key, old);
+  return false;
+}
+
+/** Lyrics, takes and settings share the same 5 MB. */
+const MAX_CHECKPOINT_CHARS = 2_000_000;
+
+/** Keep as many earlier versions (newest first) as fit; the ones there stay if not even one does. */
+export function saveCheckpoints(keys: StudioBackupKeys, versions: unknown[], storage: Storage = localStorage): void {
+  const sizes = versions.map((v) => JSON.stringify(v).length);
+  let fits = 1;
+  for (let total = sizes[0] ?? 0; fits < versions.length && total + sizes[fits] <= MAX_CHECKPOINT_CHARS; fits++) total += sizes[fits];
+  if (put(storage, keys.checkpoints, JSON.stringify(versions.slice(0, fits)))) return;
+  storage.removeItem(keys.undoTimeline);
+  for (let n = fits; n > 0; n--) {
+    if (put(storage, keys.checkpoints, JSON.stringify(versions.slice(0, n)))) return;
+  }
+}
+
+/** Undo steps are the least of it: past this they would crowd out the project itself. */
+const MAX_UNDO_CHARS = 1_000_000;
+
+export function saveUndoTimeline<T>(keys: StudioBackupKeys, history: T[], future: T[], storage: Storage = localStorage): void {
+  for (let n = Math.max(history.length, future.length); n > 0; n = Math.floor(n / 2)) {
+    const value = JSON.stringify({ history: history.slice(-n), future: future.slice(0, n) });
+    if (value.length <= MAX_UNDO_CHARS && put(storage, keys.undoTimeline, value)) return;
+  }
+  storage.removeItem(keys.undoTimeline);
+}
+
 /** Drop every account's backups on this browser except `keepUserId`'s (null: all). */
 export function removeOtherStudioBackupState(keepUserId: string | null, storage: Storage = localStorage): void {
   const keep = keepUserId === null ? [] : Object.values(studioBackupKeys(keepUserId));

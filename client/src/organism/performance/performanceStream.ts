@@ -7,6 +7,8 @@
  * throwing listener cannot break audio scheduling or sibling subscribers.
  */
 
+import type { DrumSound, NoteSlide } from './noteSound'
+
 export type PerfRole = 'drum' | 'bass' | 'chord' | 'melody' | 'texture'
 
 export interface PerfNote {
@@ -27,6 +29,10 @@ export interface PerfNote {
   pitches?: readonly number[]
   /** The instrument that sounded it, so an editor can play the same one. */
   voice?: string
+  /** The recording a drum hit played. */
+  sound?: DrumSound
+  /** How an 808 note slides in. */
+  slide?: NoteSlide
 }
 
 const MAX_BUFFER_SIZE = 2048

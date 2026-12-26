@@ -38,7 +38,7 @@ import type { AceStemLayer } from '../loops/AceStemLayer'
 import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
 import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey } from './freeplay/utils'
-import { pickBestLoop } from './freeplay/loopPicker'
+import { pickBestLoop, rememberBeat } from './freeplay/loopPicker'
 import { clearMotifs } from './freeplay/motif'
 import { setSampleCell, cellFromOnsetGrid, setSongCellStyle } from './freeplay/songCell'
 import { buildFreeplaySectionDrumHits, drumSectionSeedKey, DRUM_CORE_BARS } from './freeplay/DrumImproviser'
@@ -645,6 +645,7 @@ export class GeneratorOrchestrator {
     // Several loops are written and scored first; the band starts on a good one.
     rerollSessionSalt()
     const freeplaySeed = pickBestLoop(startSubGenre, getConductor().getUserScale())
+    rememberBeat(startSubGenre)
     clearMotifs()
     clearCompCounters()
     // Only the melody still counts phrases — it's the soloist, and it develops
@@ -907,9 +908,16 @@ export class GeneratorOrchestrator {
     return roll
   }
 
+  /** True while any row plays a recorded loop, which fixes the key. */
+  playsLoops(): boolean {
+    return Object.values(this._rowSources).includes('loop')
+  }
+
   reimagine(): number {
     rerollSessionSalt()
-    const seed = pickBestLoop(this.director.getState().subGenre, getConductor().getUserScale())
+    const { subGenre } = this.director.getState()
+    const seed = pickBestLoop(subGenre, getConductor().getUserScale())
+    rememberBeat(subGenre)
     const loopRows = (Object.keys(this._rowSources) as LoopInstrument[])
       .filter((r) => this._rowSources[r] === 'loop')
     // With loops in play the harmonic bed is set by the clips (or locked by
@@ -2635,7 +2643,10 @@ export class GeneratorOrchestrator {
     // The loop is chosen first: its number also decides which chords are played.
     const saltBefore = getSessionSalt()
     setSongCellStyle(subGenre)
-    if (newRules || getSessionSalt() !== saltBefore) pickBestLoop(subGenre, getConductor().getUserScale())
+    if (newRules || getSessionSalt() !== saltBefore) {
+      pickBestLoop(subGenre, getConductor().getUserScale())
+      if (this.running) rememberBeat(subGenre)   // asleep, Wake picks again
+    }
     getConductor().switchStyle(subGenre)
     if (this.stylePinned) {
       setPerformerStyle(subGenre)

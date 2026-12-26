@@ -8,6 +8,7 @@
  * Every feature (Organism, Beat Maker, Piano Roll, Mixer, Astutely)
  * reads from and writes to this store. No more scattered useState copies.
  */
+import type { BeatKit, NoteSlide } from '@/organism/performance/noteSound'
 import { STUDIO_STORE_KEY } from '@/lib/accountStorage'
 import { create } from 'zustand'
 import { subscribeWithSelector, persist } from 'zustand/middleware'
@@ -42,6 +43,8 @@ export interface StudioNote {
   velocity: number       // 0–127
   length: number         // in steps
   drumType?: 'kick' | 'snare' | 'hihat' | 'perc'
+  /** How an 808 note slides in from the one before it. */
+  slide?: NoteSlide
 }
 
 export type GeneratorType = 'drum' | 'bass' | 'melody' | 'texture' | 'chord'
@@ -60,6 +63,8 @@ export interface OrganismSnapshot {
    * sound instead of guessing a GM instrument from the role name.
    */
   instruments?: Partial<Record<GeneratorType, string>>
+  /** The recordings the band's drums played. */
+  kit?: BeatKit
   /** Same id = the same beat sent again. */
   runId?: string
   /** What to call it, e.g. the artist whose style it plays. */
@@ -136,6 +141,9 @@ export interface StudioState {
   stop: () => void
   seek: (position: number) => void
   setLoop: (config: Partial<LoopRegion>) => void
+  /** The shortest the notes repeat over, in 16ths; longer beats stretch it. */
+  gridSteps: number
+  setGridSteps: (steps: number) => void
   clearLoop: () => void
   toggleRecordArm: (armed?: boolean) => void
   isRecordArmed: boolean
@@ -182,6 +190,8 @@ const DEFAULT_LOOP: LoopRegion = {
 }
 
 const MAX_SNAPSHOTS = 20
+/** Kept through a refresh. Beats already in MIX live in its tracks, and all 20 filled the browser's storage. */
+const SAVED_SNAPSHOTS = 3
 
 // ── Store ──────────────────────────────────────────────────────────
 
@@ -202,6 +212,8 @@ export const useStudioStore = create<StudioState>()(
     isRecordArmed: false,
     position: 0,
     loop: { ...DEFAULT_LOOP },
+    gridSteps: 64,
+    setGridSteps: (steps: number) => set({ gridSteps: Math.max(16, Math.min(16 * 512, Math.round(steps / 16) * 16)) }),
     transportMode: 'pattern',
     songEndBeat: 64,      // default: 16 bars in 4/4 = 64 beats
     songEndMode: 'auto',
@@ -419,7 +431,7 @@ export const useStudioStore = create<StudioState>()(
       detectedKey: state.detectedKey,
       detectedKeyMode: state.detectedKeyMode,
       detectedKeyConfidence: state.detectedKeyConfidence,
-      organismSnapshots: state.organismSnapshots,
+      organismSnapshots: state.organismSnapshots.slice(0, SAVED_SNAPSHOTS),
       activeSnapshotId: state.activeSnapshotId,
       cloudProject: state.cloudProject,
     }),

@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, forwardRef, CSSProperties, useS
 import { Note, Track, PianoKey } from './types/pianoRollTypes';
 import type { TimeSignature } from '@/contexts/TransportContext';
 import { cn } from "@/lib/utils";
+import { readSlide } from '@/organism/performance/noteSound';
 
 const KEY_COLUMN_WIDTH = 112; // Matches PianoKeys w-28
 const GRID_SEPARATOR_COLOR = 'rgba(148, 163, 184, 0.35)';
 
 /** Steps drawn beyond each side of the screen, so scrolling stays smooth. */
 const WINDOW_STEPS = 64;
+const MIN_NOTE_STEPS = 1 / 16;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -31,23 +33,16 @@ interface StepGridProps {
   stepWidth: number;
   keyHeight: number;
   zoom: number;
-  onStepClick: (keyIndex: number, step: number) => void;
-  onChordAdd: (step: number) => void;
+  /** Length in steps: one cell of the snap grid. */
+  onStepClick: (keyIndex: number, step: number, length: number) => void;
+  onChordAdd: (step: number, length: number) => void;
   onNoteRemove: (noteId: string) => void;
-  onNoteResize?: (noteId: string, newLength: number) => void;
-  onNoteMove?: (noteId: string, newStep: number, newKeyIndex: number) => void;
-  onNoteCopy?: (noteId: string, newStep: number, newKeyIndex: number) => void;
-  onMultiNoteResize?: (noteIds: string[], deltaLength: number) => void;
-  onNoteSelect?: (noteId: string, addToSelection: boolean) => void;
+  /** Edits sharing a gesture are one undo. */
+  onEditNotes: (change: (notes: Note[]) => Note[], gesture?: string) => void;
+  onSelectNotes: (ids: Set<string>) => void;
   chordMode: boolean;
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
   selectedNoteIds?: Set<string>;
-  onSelectionStart?: (e: React.MouseEvent, keyIndex: number, step: number) => void;
-  onSelectionMove?: (keyIndex: number, step: number) => void;
-  onSelectionEnd?: (e: React.MouseEvent) => void;
-  isSelecting?: boolean;
-  selectionStart?: { x: number; y: number } | null;
-  selectionEnd?: { x: number; y: number } | null;
   onPlayheadClick?: (step: number) => void;
   tracks?: Track[];
   selectedTrackIndex?: number;
@@ -56,7 +51,7 @@ interface StepGridProps {
   snapEnabled?: boolean;
   snapValue?: number;
   showGhostNotes?: boolean;
-  onNotesChange?: (notes: Note[]) => void;
+  onZoom?: (factor: number, clientX: number) => void;
   timeSignature?: TimeSignature;
 }
 
@@ -71,20 +66,11 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
   onStepClick,
   onChordAdd,
   onNoteRemove,
-  onNoteResize,
-  onNoteMove,
-  onNoteCopy,
-  onMultiNoteResize,
-  onNoteSelect,
+  onEditNotes,
+  onSelectNotes,
   chordMode,
   onScroll,
   selectedNoteIds,
-  onSelectionStart,
-  onSelectionMove,
-  onSelectionEnd,
-  isSelecting,
-  selectionStart,
-  selectionEnd,
   onPlayheadClick,
   tracks,
   selectedTrackIndex,
@@ -93,18 +79,14 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
   snapEnabled,
   snapValue,
   showGhostNotes,
-  onNotesChange,
+  onZoom,
   timeSignature,
 }, ref) => {
-  const emitNotesChange = useCallback((producer: (notes: Note[]) => Note[]) => {
-    if (!selectedTrack || !onNotesChange) return;
-    const current = selectedTrack.notes || [];
-    onNotesChange(producer(current));
-  }, [selectedTrack, onNotesChange]);
-
-  // Set true for one tick after a note drag so the trailing onClick doesn't also
-  // fire (which would toggle-delete or re-select the note the user just moved).
+  const cellWidth = stepWidth * zoom;
+  // True for one tick after a drag, so the click that trails it does nothing.
   const justDraggedRef = useRef(false);
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const snap = snapEnabled ? (snapValue || 1) : 0;
 
   const beatsPerBar = useMemo(() => Math.max(1, timeSignature?.numerator ?? 4), [timeSignature?.numerator]);
   const stepsPerBeat = useMemo(() => {
@@ -114,50 +96,134 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
   }, [timeSignature?.denominator]);
   const stepsPerBarTotal = useMemo(() => Math.max(stepsPerBeat * beatsPerBar, stepsPerBeat), [stepsPerBeat, beatsPerBar]);
 
-  const handleCellClick = useCallback((keyIndex: number, step: number) => {
-    const key = pianoKeys[keyIndex];
-    if (!key || !selectedTrack?.notes) return;
+  /** An empty place on the grid: notes take their own clicks. */
+  const handleCellClick = (keyIndex: number, x: number) => {
+    if (justDraggedRef.current || !pianoKeys[keyIndex]) return;
+    if (tool === 'erase' || tool === 'select') return;
+    const length = snap || 1;
+    const step = clamp(Math.floor(x / cellWidth / length) * length, 0, steps - length);
+    if (chordMode) onChordAdd(step, length); else onStepClick(keyIndex, step, length);
+  };
 
-    const note = selectedTrack.notes.find(
-      n => n?.note === key.note && 
-           n?.octave === key.octave && 
-           // A played note sits a little off the grid; its cell is still its own.
-           Math.floor(n.step) === step
-    );
+  /** Follows the pointer until it is let go, at most one update a frame, and never drops the last one. */
+  const followPointer = (move: (e: PointerEvent) => void, end?: (e: PointerEvent) => void) => {
+    let last: PointerEvent | null = null;
+    let frame = 0;
+    const flush = () => { frame = 0; if (last) { move(last); last = null; } };
+    const onMove = (e: PointerEvent) => { last = e; if (!frame) frame = requestAnimationFrame(flush); };
+    const onUp = (e: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      cancelAnimationFrame(frame);
+      flush();
+      end?.(e);
+      setTimeout(() => { justDraggedRef.current = false; }, 0);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
-    switch (tool) {
-      case 'erase':
-        // Erase tool: only remove notes, don't add
-        if (note) {
-          onNoteRemove(note.id);
-        }
-        return;
-      case 'select':
-        // Select tool: only select existing notes, don't add/remove
-        if (note) {
-          onNoteSelect?.(note.id, false);
-        }
-        // Don't do anything if clicking empty cell with select tool
-        return;
-      case 'draw':
-      default:
-        // Draw tool: toggle notes (add if empty, remove if exists)
-        if (note) {
-          onNoteRemove(note.id);
-          return;
-        }
-        // Add new note
-        if (chordMode) {
-          onChordAdd(step);
-        } else {
-          onStepClick(keyIndex, step);
-        }
-        return;
+  const rowOf = useMemo(() => new Map(pianoKeys.map((k, i) => [`${k.note}${k.octave}`, i])), [pianoKeys]);
+
+  /** The notes a press on this one takes hold of. */
+  const grab = (note: Note) => {
+    const ids = selectedNoteIds?.has(note.id) ? selectedNoteIds : new Set([note.id]);
+    return new Map(selectedTrack.notes.filter((n) => ids.has(n.id)).map((n) => [n.id, n]));
+  };
+
+  const startNoteDrag = (e: React.PointerEvent, note: Note) => {
+    if (e.button !== 0 || tool === 'erase') return;
+    e.stopPropagation();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      const next = new Set(selectedNoteIds);
+      if (!next.delete(note.id)) next.add(note.id);
+      onSelectNotes(next);
+      return;
     }
-  }, [selectedTrack, pianoKeys, onStepClick, onChordAdd, onNoteRemove, chordMode, tool, onNoteSelect]);
+    const held = grab(note);
+    const wasSelected = selectedNoteIds?.has(note.id);
+    if (!wasSelected) onSelectNotes(new Set([note.id]));
+    const gesture = `drag-${crypto.randomUUID()}`;
+    const copies = e.altKey ? new Map([...held.keys()].map((id) => [id, crypto.randomUUID() as string])) : null;
+    // Worked out from where the notes began, and held inside the grid together, so a chord keeps its shape.
+    const all = [...held.values()];
+    const rows = all.map((n) => rowOf.get(`${n.note}${n.octave}`) ?? 0);
+    const minStep = -Math.min(...all.map((n) => n.step));
+    const maxStep = Math.max(0, steps - Math.max(...all.map((n) => n.step + (n.length || 1))));
+    const { clientX, clientY } = e;
+    let moved = false;
+    let first = true;
+
+    followPointer((ev) => {
+      if (!moved && Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < 4) return;
+      moved = true;
+      justDraggedRef.current = true;
+      const raw = (ev.clientX - clientX) / cellWidth;
+      const byStep = clamp(snap ? Math.round(raw / snap) * snap : raw, minStep, maxStep);
+      const byRow = clamp(Math.round((ev.clientY - clientY) / keyHeight), -Math.min(...rows), pianoKeys.length - 1 - Math.max(...rows));
+      const place = (n: Note): Note => {
+        const key = pianoKeys[(rowOf.get(`${n.note}${n.octave}`) ?? 0) + byRow];
+        return { ...n, step: n.step + byStep, note: key.note, octave: key.octave };
+      };
+      if (!copies) {
+        onEditNotes((notes) => notes.map((n) => (held.has(n.id) ? place(held.get(n.id)!) : n)), gesture);
+        return;
+      }
+      const placed = all.map((n) => ({ ...place(n), id: copies.get(n.id)! }));
+      const ids = new Set(copies.values());
+      onEditNotes((notes) => [...notes.filter((n) => !ids.has(n.id)), ...placed], gesture);
+      if (first) onSelectNotes(ids);
+      first = false;
+    }, () => { if (!moved && wasSelected) onSelectNotes(new Set([note.id])); });
+  };
+
+  const startNoteResize = (e: React.PointerEvent, note: Note) => {
+    if (e.button !== 0 || tool === 'erase') return;
+    e.stopPropagation();
+    const held = grab(note);
+    const gesture = `resize-${crypto.randomUUID()}`;
+    const { clientX } = e;
+    followPointer((ev) => {
+      justDraggedRef.current = true;
+      const raw = (ev.clientX - clientX) / cellWidth;
+      const by = snap && !ev.altKey ? Math.round(raw / snap) * snap : raw;
+      const least = snap && !ev.altKey ? Math.min(snap, 1) : MIN_NOTE_STEPS;
+      onEditNotes((notes) => notes.map((n) => {
+        const from = held.get(n.id);
+        if (!from) return n;
+        const length = from.length || 1;
+        return { ...n, length: clamp(length + by, Math.min(least, length), Math.max(length, steps - from.step)) };
+      }), gesture);
+    });
+  };
+
+  const startBox = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (tool !== 'select' || e.button !== 0) return;
+    const area = e.currentTarget;
+    const at = (ev: { clientX: number; clientY: number }) => {
+      const rect = area.getBoundingClientRect();
+      return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    };
+    const from = at(e);
+    const kept = e.shiftKey || e.ctrlKey || e.metaKey ? new Set(selectedNoteIds) : new Set<string>();
+    onSelectNotes(kept);
+    followPointer((ev) => {
+      const to = at(ev);
+      const next = { x0: Math.min(from.x, to.x), y0: Math.min(from.y, to.y), x1: Math.max(from.x, to.x), y1: Math.max(from.y, to.y) };
+      setBox(next);
+      const inside = selectedTrack.notes.filter((n) => {
+        const row = rowOf.get(`${n.note}${n.octave}`);
+        return row !== undefined
+          && n.step * cellWidth < next.x1 && (n.step + (n.length || 1)) * cellWidth > next.x0
+          && row * keyHeight < next.y1 && (row + 1) * keyHeight > next.y0;
+      });
+      onSelectNotes(new Set([...kept, ...inside.map((n) => n.id)]));
+    }, () => setBox(null));
+  };
 
   // Only what is on screen is drawn: a whole song is thousands of steps and notes.
-  const cellWidth = stepWidth * zoom;
   const localRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState({ from: 0, to: WINDOW_STEPS });
   const measureVisible = useCallback(() => {
@@ -190,14 +256,16 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     showGhostNotes ? (tracks ?? []).flatMap((t, i) => (i === selectedTrackIndex ? [] : (t?.notes ?? []).filter((n) => n && inView(n)))) : [],
   ), [showGhostNotes, tracks, selectedTrackIndex, inView]);
 
-  const stepAt = (e: React.MouseEvent<HTMLDivElement>) =>
-    clamp(Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / cellWidth), 0, steps - 1);
   // The grid lines are painted, not one element per cell.
   const gridLines = useMemo(() => {
     const line = (every: number, alpha: number) =>
       `repeating-linear-gradient(90deg, rgba(6,182,212,${alpha}) 0 1px, transparent 1px ${every * cellWidth}px)`;
-    return [line(stepsPerBarTotal, 0.6), line(stepsPerBeat, 0.3), line(1, 0.1)].join(', ');
-  }, [cellWidth, stepsPerBarTotal, stepsPerBeat]);
+    return [
+      line(stepsPerBarTotal, 0.6), line(stepsPerBeat, 0.3),
+      ...(cellWidth >= 5 ? [line(1, 0.1)] : []),
+      ...(snap && snap < 1 && snap * cellWidth >= 5 ? [line(snap, 0.06)] : []),
+    ].join(', ');
+  }, [cellWidth, stepsPerBarTotal, stepsPerBeat, snap]);
 
   const renderStepHeaders = useMemo(() => {
     const headers = [];
@@ -211,7 +279,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
         <div
           key={step}
           className={cn(
-            "flex items-center justify-center text-xs font-mono border-r border-gray-600 cursor-pointer",
+            "flex items-center justify-center text-xs font-mono border-r border-gray-600 cursor-pointer whitespace-nowrap",
             isCurrentStep ? 'bg-red-600 text-white' : 'text-gray-400 hover:bg-gray-600',
             isBarStart && !isCurrentStep ? 'bg-cyan-900/40 text-white' : isBeatStart && !isCurrentStep ? 'bg-gray-700/80' : undefined
           )}
@@ -227,7 +295,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
           onClick={() => onPlayheadClick?.(step)}
           title={`Click to move playhead to step ${step + 1}`}
         >
-          {step + 1}
+          {cellWidth >= 24 || (isBarStart && cellWidth * stepsPerBarTotal >= 24) || (isBeatStart && cellWidth * stepsPerBeat >= 24) ? step + 1 : ''}
         </div>
       );
     }
@@ -255,29 +323,20 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     position: 'relative' as const,
   }), [keyHeight]);
 
-  // Simple rAF throttle helper to prevent excessive state churn during drags
-  const useRafThrottle = () => {
-    const ticking = useRef(false);
-    return (fn: () => void) => {
-      if (ticking.current) return;
-      ticking.current = true;
-      requestAnimationFrame(() => {
-        fn();
-        ticking.current = false;
-      });
+  // Ctrl + wheel zooms at the mouse. Not passive, or the whole page zooms.
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if ((!e.ctrlKey && !e.metaKey) || !onZoomRef.current) return;
+      e.preventDefault();
+      onZoomRef.current(Math.exp(-clamp(e.deltaY, -100, 100) * 0.004), e.clientX);
     };
-  };
-
-  const throttleMove = useRafThrottle();
-  const throttleResize = useRafThrottle();
-
-  const getResizeDeltaSteps = (deltaX: number) => {
-    const baseSteps = deltaX / (stepWidth * zoom);
-    const snap = snapEnabled ? (snapValue || 1) : 1;
-    if (!snap || snap <= 0) return Math.trunc(baseSteps);
-    const snapped = Math.round(baseSteps / snap) * snap;
-    return snapped;
-  };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   return (
     <div 
@@ -287,12 +346,16 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     >
       <div className="relative bg-black" style={{...gridBackdropStyle, borderTop: 'none', width: `${steps * stepWidth * zoom}px`}}>
         {/* Step Headers */}
-        <div className="flex sticky top-0 bg-black/90 backdrop-blur-md z-20 border-b border-cyan-500/30" style={{borderTop: 'none'}}>
+        <div className="flex sticky top-0 bg-black z-50 border-b border-cyan-500/30" style={{borderTop: 'none'}}>
           {renderStepHeaders}
         </div>
 
         {/* Grid - draw each row at the EXACT position of each piano key */}
-        <div className="relative" style={{ height: `${pianoKeys.length * keyHeight}px`, backgroundImage: gridLines }}>
+        <div className="relative" style={{ height: `${pianoKeys.length * keyHeight}px`, backgroundImage: gridLines }} onPointerDown={startBox}>
+          {box && (
+            <div data-select-box className="absolute border border-cyan-300 bg-cyan-400/15 pointer-events-none"
+              style={{ left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0, zIndex: 40 }} />
+          )}
           {/* ═══ PLAYHEAD LINE — bright vertical cursor that moves across the grid ═══ */}
           <div
             style={{
@@ -325,10 +388,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
               key={key.key}
               className={cn("cursor-pointer transition-colors hover:bg-cyan-500/5", key.isBlack ? "bg-white/[0.02]" : "bg-transparent")}
               style={thisRowStyle}
-              onClick={(e) => handleCellClick(keyIndex, stepAt(e))}
-              onMouseDown={(e) => {
-                if (tool === 'select' && e.button === 0) onSelectionStart?.(e, keyIndex, stepAt(e));
-              }}
+              onClick={(e) => handleCellClick(keyIndex, e.clientX - e.currentTarget.getBoundingClientRect().left)}
             >
               {/* Horizontal separator line */}
               <div style={{
@@ -362,11 +422,12 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
               {notesByKey.get(`${key.note}${key.octave}`)
                 ?.map((note) => {
                   const isSelected = selectedNoteIds?.has(note.id);
+                  const slide = readSlide((note as { slide?: unknown }).slide);
                   return (
                   <div
                     key={note.id}
                     className={cn(
-                      "absolute group rounded-sm border cursor-grab active:cursor-grabbing transition-all",
+                      "absolute group rounded-sm border cursor-grab active:cursor-grabbing transition-colors",
                       isSelected 
                         ? "bg-white border-white shadow-glow-white z-30" 
                         : "bg-cyan-500/80 border-cyan-400 shadow-glow-cyan z-20"
@@ -376,75 +437,18 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                       width: `${Math.max(4, (note.length || 1) * stepWidth * zoom - 2)}px`,
                       height: `${keyHeight - 6}px`,
                       top: '3px',
+                      touchAction: 'none',
                     }}
-                    title={`${note.note}${note.octave} vel:${note.velocity ?? 100}`}
+                    data-note={note.id}
+                    title={`${note.note}${note.octave} vel:${note.velocity ?? 100}${slide ? ' · slides here' : ''}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (justDraggedRef.current) return;
-                      if (tool === 'erase') { onNoteRemove(note.id); return; }
-                      const multiSelect = e.ctrlKey || e.metaKey || e.shiftKey;
-                      if (multiSelect) {
-                        onNoteSelect?.(note.id, true);
-                      } else if (!isSelected) {
-                        onNoteSelect?.(note.id, false);
-                      }
+                      if (tool === 'erase') onNoteRemove(note.id);
                     }}
-                    onMouseDown={(e) => {
-                      // Drag works with the draw and select tools; erase/slice keep
-                      // their click semantics.
-                      if (tool !== 'select' && tool !== 'draw') return;
-                      const target = e.target as HTMLElement;
-                      if (target.classList.contains('resize-handle')) return;
-
-                      e.stopPropagation();
-                      const startX = e.clientX;
-                      const startY = e.clientY;
-                      const startStep = note.step;
-                      const startKeyIndex = keyIndex;
-                      let hasMoved = false;
-                      const isAltDrag = e.altKey;
-                      // Honour the grid snap setting for horizontal movement.
-                      const snap = snapEnabled ? (snapValue && snapValue > 0 ? snapValue : 1) : 0;
-                      const snapSteps = (raw: number) => (snap > 0 ? Math.round(raw / snap) * snap : raw);
-
-                      const resolveTarget = (moveX: number, moveY: number) => {
-                        const deltaSteps = snapSteps((moveX - startX) / (stepWidth * zoom));
-                        const deltaKeys = Math.round((moveY - startY) / keyHeight);
-                        const newStep = Math.max(0, Math.min(steps - 1, startStep + deltaSteps));
-                        const newKeyIndex = Math.max(0, Math.min(pianoKeys.length - 1, startKeyIndex + deltaKeys));
-                        return { deltaSteps, deltaKeys, newStep, newKeyIndex };
-                      };
-
-                      const handleMouseMove = (moveEvent: MouseEvent) => {
-                        const { deltaSteps, deltaKeys, newStep, newKeyIndex } = resolveTarget(moveEvent.clientX, moveEvent.clientY);
-                        if (Math.abs(deltaSteps) > 0 || Math.abs(deltaKeys) > 0) {
-                          hasMoved = true;
-                          if (!isAltDrag) {
-                            throttleMove(() => onNoteMove?.(note.id, newStep, newKeyIndex));
-                          }
-                        }
-                      };
-
-                      const handleMouseUp = (upEvent: MouseEvent) => {
-                        document.removeEventListener('mousemove', handleMouseMove);
-                        document.removeEventListener('mouseup', handleMouseUp);
-                        if (isAltDrag && hasMoved && onNoteCopy) {
-                          const { newStep, newKeyIndex } = resolveTarget(upEvent.clientX, upEvent.clientY);
-                          onNoteCopy(note.id, newStep, newKeyIndex);
-                        }
-                        if (hasMoved) {
-                          justDraggedRef.current = true;
-                          setTimeout(() => { justDraggedRef.current = false; }, 0);
-                        } else if (onNoteSelect) {
-                          onNoteSelect(note.id, e.ctrlKey || e.metaKey);
-                        }
-                      };
-                      document.addEventListener('mousemove', handleMouseMove);
-                      document.addEventListener('mouseup', handleMouseUp);
-                    }}
+                    onPointerDown={(e) => startNoteDrag(e, note)}
                   >
                     <div className="text-[8px] text-black font-black px-1 truncate pointer-events-none mix-blend-overlay">
-                      {note.note}{note.octave}
+                      {slide && '↗'}{note.note}{note.octave}
                     </div>
 
                     {/* Velocity stalk — height + color encode velocity 0-127 */}
@@ -457,60 +461,11 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                       }}
                     />
                     
-                    {(onNoteResize || onMultiNoteResize) && (
-                      <div
-                        className="resize-handle absolute right-0 top-0 bottom-0 w-2 bg-white/40 hover:bg-white/80 hover:w-3 opacity-60 group-hover:opacity-100 transition-all rounded-r-sm border-r-2 border-white/60"
-                        style={{ cursor: 'ew-resize', zIndex: 50 }}
-                        draggable={false}
-                        onDragStart={(e) => e.preventDefault()}
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          const startX = e.clientX;
-                          const startLength = note.length || 1;
-                          const maxLengthForNote = Math.max(1, steps - (note.step || 0));
-                          
-                          // Set cursor on body during drag
-                          document.body.style.cursor = 'ew-resize';
-                          document.body.style.userSelect = 'none';
-                          
-                          const handleMouseMove = (moveEvent: MouseEvent) => {
-                            moveEvent.preventDefault();
-                            const deltaX = moveEvent.clientX - startX;
-                            const deltaSteps = getResizeDeltaSteps(deltaX);
-
-                            throttleResize(() => {
-                              if (isSelected && selectedNoteIds && selectedNoteIds.size > 1 && onMultiNoteResize) {
-                                onMultiNoteResize(Array.from(selectedNoteIds), deltaSteps);
-                                emitNotesChange(notes => notes.map(n => {
-                                  if (!selectedNoteIds.has(n.id)) return n;
-                                  const baseLength = n.length || 1;
-                                  const limit = Math.max(1, steps - (n.step || 0));
-                                  const nextLength = clamp(baseLength + deltaSteps, 1, limit);
-                                  return { ...n, length: nextLength };
-                                }));
-                                return;
-                              }
-
-                              const rawLength = startLength + deltaSteps;
-                              const newLength = clamp(rawLength, 1, maxLengthForNote);
-                              onNoteResize?.(note.id, newLength);
-                              emitNotesChange(notes => notes.map(n => (
-                                n.id === note.id ? { ...n, length: newLength } : n
-                              )));
-                            });
-                          };
-                          const handleMouseUp = () => {
-                            document.body.style.cursor = '';
-                            document.body.style.userSelect = '';
-                            document.removeEventListener('mousemove', handleMouseMove);
-                            document.removeEventListener('mouseup', handleMouseUp);
-                          };
-                          document.addEventListener('mousemove', handleMouseMove);
-                          document.addEventListener('mouseup', handleMouseUp);
-                        }}
-                      />
-                    )}
+                    <div
+                      className="absolute right-0 top-0 bottom-0 bg-white/40 hover:bg-white/80 opacity-60 group-hover:opacity-100 rounded-r-sm border-r-2 border-white/60"
+                      style={{ cursor: 'ew-resize', zIndex: 50, touchAction: 'none', width: Math.min(8, ((note.length || 1) * cellWidth) / 3) }}
+                      onPointerDown={(e) => startNoteResize(e, note)}
+                    />
                   </div>
                 );
                 })}

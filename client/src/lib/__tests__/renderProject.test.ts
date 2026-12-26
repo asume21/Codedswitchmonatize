@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StudioTrack } from '@/hooks/useTracks';
 import { gainToPeak, planProject } from '../renderProject';
+import { clipsOf, deleteClip, splitClip } from '../trackClips';
 
 const note = (step: number, length = 1, velocity = 100) => ({ id: `n${step}`, note: 'C', octave: 2, step, length, velocity });
 const notes = (id: string, steps: number[], more = {}) =>
@@ -48,5 +49,20 @@ describe('what goes in the exported song', () => {
   it('turns a mix that is too loud down instead of clipping it', () => {
     const loud = { numberOfChannels: 1, getChannelData: () => new Float32Array([0.2, -1.9]) } as unknown as AudioBuffer;
     expect(gainToPeak(loud)).toBeCloseTo(0.5);
+  });
+});
+
+describe('cuts and solo reach the exported song', () => {
+  it('leaves out a piece that was cut away, and keeps the rest in time', () => {
+    const voice = audio('voice', 4);
+    const cut = { ...voice, ...splitClip(voice, clipsOf(voice)[0].id, 6) } as StudioTrack;
+    const kept = { ...cut, ...deleteClip(cut, clipsOf(cut)[0].id) } as StudioTrack;
+    const plan = planProject([kept], 120, 64);
+    expect(plan.clips.map(({ clip }) => [clip.startBeat, clip.endBeat, clip.offsetBeat])).toEqual([[6, 16, 6]]);
+  });
+
+  it('one soloed track silences every other, notes and audio alike', () => {
+    const tracks = [notes('drums', [0]), notes('bass', [0], { solo: true }), audio('voice', 4)];
+    expect(planProject(tracks, 120, 64).trackIds).toEqual(['bass']);
   });
 });

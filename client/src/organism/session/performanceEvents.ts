@@ -40,5 +40,7 @@ export function toGeneratorEvents(note: PerfNote, clock: PerformanceClock): Gene
     lengthSteps: (note.dur * clock.bpm) / 15,
     bpm: clock.bpm,
     instrument: note.voice,
+    ...(note.sound ? { sound: note.sound } : {}),
+    ...(note.slide ? { slide: note.slide } : {}),
   }))
 }

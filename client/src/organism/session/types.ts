@@ -1,3 +1,4 @@
+import type { DrumSound, NoteSlide } from '../performance/noteSound'
 import type { OrganismMode } from '../physics/types'
 
 // ── Event log entry — one per frame ──────────────────────────────────
@@ -47,6 +48,8 @@ export interface GeneratorEvent {
   lengthSteps?: number
   /** Tempo it was played at. */
   bpm?:         number
+  sound?:       DrumSound
+  slide?:       NoteSlide
 }
 
 /** Voice id of the recorded 808 the bass plays through in 808 styles. */

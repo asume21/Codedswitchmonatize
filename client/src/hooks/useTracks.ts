@@ -44,7 +44,14 @@ export interface StudioTrackInput {
   muted?: boolean;
   solo?: boolean;
   payload?: Partial<TrackPayload>;
+  clips?: TrackClip['clips'];
+  automation?: TrackClip['automation'];
+  lowEq?: number;
+  highEq?: number;
 }
+
+/** What lives on the track itself rather than in its payload. */
+const TRACK_KEYS = ['name', 'lengthBars', 'startBar', 'muted', 'solo', 'clips', 'automation', 'lowEq', 'highEq'] as const;
 
 const EXTRA_PAYLOAD_KEYS = [
   'type',
@@ -163,6 +170,10 @@ export function useTracks() {
       muted: track.muted ?? false,
       solo: track.solo ?? false,
       payload,
+      ...(track.clips ? { clips: track.clips } : {}),
+      ...(track.automation ? { automation: track.automation } : {}),
+      ...(track.lowEq ? { lowEq: track.lowEq } : {}),
+      ...(track.highEq ? { highEq: track.highEq } : {}),
     };
 
     addTrack(newTrack);
@@ -184,18 +195,15 @@ export function useTracks() {
   }, [addTrack]);
 
   const updateStudioTrack = useCallback((id: string, updates: Partial<StudioTrack>) => {
-    const existing = tracks.find((track) => track.id === id);
-    const payload = buildPayload(existing, updates, false);
-
-    updateTrack(id, {
-      name: updates.name,
-      lengthBars: updates.lengthBars,
-      startBar: updates.startBar,
-      muted: updates.muted,
-      solo: updates.solo,
-      payload,
+    updateTrack(id, (track) => {
+      const next: Partial<TrackClip> = { payload: buildPayload(track, updates, false) };
+      for (const key of TRACK_KEYS) {
+        // Undoing the first cut puts `clips` back to none, so that one may be cleared.
+        if (key in updates && (updates[key] !== undefined || key === 'clips')) (next as any)[key] = updates[key];
+      }
+      return next;
     });
-  }, [tracks, updateTrack]);
+  }, [updateTrack]);
 
   const addAndSaveTrack = useCallback(async (track: StudioTrackInput): Promise<string> => {
     const id = addStudioTrack(track);

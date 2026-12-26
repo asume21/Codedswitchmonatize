@@ -8,6 +8,7 @@
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import type { PerfRole } from '../../../organism/performance/performanceStream'
+import { freshOnly, rememberUsed } from '../../../organism/generators/rap/recentBeats'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 import {
   DEFAULT_FX,
@@ -61,17 +62,21 @@ interface LiveSession {
   /** Whose settings these are: a shared browser must not hand them on. */
   ownerId: string | null
   settings: LiveSettings
+  /** Who chose the key. 'player': the Key menu, so it stays. 'once': a mode or a
+   *  scene, so the next beat plays in it. null: nobody, every beat gets its own. */
+  keyChoice: 'player' | 'once' | null
 }
 
 export const useLiveSession = create<LiveSession>(() => ({
   ownerId: null,
   settings: defaultLiveSettings(),
+  keyChoice: null,
 }))
 
 export const getLiveSettings = (): LiveSettings => useLiveSession.getState().settings
 
 export function resetLiveSession(ownerId: string | null = null, startMode?: ModeKey): void {
-  useLiveSession.setState({ ownerId, settings: defaultLiveSettings(startMode) })
+  useLiveSession.setState({ ownerId, settings: defaultLiveSettings(startMode), keyChoice: null })
 }
 
 /** Start over when the account changes (the provider rebuilds its engines then too). */
@@ -79,6 +84,29 @@ export function useLiveSessionOwner(userId: string | null, startMode: ModeKey): 
   useEffect(() => {
     if (useLiveSession.getState().ownerId !== userId) resetLiveSession(userId, startMode)
   }, [userId, startMode])
+}
+
+export function chooseKey(by: 'player' | 'once'): void {
+  useLiveSession.setState({ keyChoice: by })
+}
+
+/** C up to A, the span the five modes already use: higher roots push the lead shrill. */
+const BEAT_KEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+
+/** The key for a new beat, put on the screen: a different one from the last few. */
+export function keyForNewBeat(random: () => number = Math.random): number {
+  const { keyChoice, settings } = useLiveSession.getState()
+  let { root } = settings
+  if (keyChoice === null) {
+    const fresh = freshOnly('key', BEAT_KEYS)
+    root = fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]
+  }
+  useLiveSession.setState({
+    settings: { ...settings, root, activeScene: root === settings.root ? settings.activeScene : null },
+    keyChoice: keyChoice === 'player' ? 'player' : null,
+  })
+  rememberUsed('key', String(root))
+  return root
 }
 
 type Update<T> = T | ((prev: T) => T)
@@ -174,6 +202,7 @@ export function useLiveWake(): () => Promise<void> {
     if (!organism || organism.isRunning || organism.isStarting) return
     // Every beat starts without texture; the player brings it in.
     setLiveMute(organism, 'texture', true)
+    keyForNewBeat()
     const settings = getLiveSettings()
     applyLiveSettings(organism, settings)
     await organism.start({ bpm: settings.bpm })

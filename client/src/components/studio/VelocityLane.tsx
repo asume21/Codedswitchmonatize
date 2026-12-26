@@ -9,7 +9,7 @@
  *  • Drag to scrub velocity across multiple notes
  *  • Selected notes highlighted in cyan
  *  • Velocity value tooltip on hover
- *  • All changes go through the onNotesChange callback
+ *  • All changes go through the onEditNotes callback
  */
 
 import React, { useRef, useCallback, useMemo, useState } from 'react';
@@ -34,14 +34,15 @@ interface VelocityLaneProps {
   steps: number;
   stepWidth: number;           // px per step (same as StepGrid)
   selectedNoteIds?: Set<string>;
-  onNotesChange: (notes: VelocityNote[]) => void;
+  /** One drag is one gesture, so one undo. */
+  onEditNotes: (change: (notes: any[]) => any[], gesture?: string) => void;
 }
 
 export function VelocityLane({
-  notes, steps, stepWidth, selectedNoteIds, onNotesChange,
+  notes, steps, stepWidth, selectedNoteIds, onEditNotes,
 }: VelocityLaneProps) {
   const laneRef = useRef<HTMLDivElement>(null);
-  const isDraggingRef = useRef(false);
+  const gestureRef = useRef<string | null>(null);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
 
   const totalWidth = steps * stepWidth;
@@ -59,35 +60,32 @@ export function VelocityLane({
     const rect = laneRef.current?.getBoundingClientRect();
     if (!rect) return [];
     const x = clientX - rect.left;
-    const step = Math.floor(x / stepWidth);
-    return notes
-      .filter(n => step >= n.step && step < n.step + n.length)
-      .map(n => n.id);
-  }, [notes, stepWidth]);
+    const under = notes.filter(n => x >= n.step * stepWidth && x < n.step * stepWidth + Math.max(BAR_GAP + 2, n.length * stepWidth));
+    // A selected note under the pointer changes alone, not the whole chord.
+    const selected = under.filter(n => selectedNoteIds?.has(n.id));
+    return (selected.length ? selected : under).map(n => n.id);
+  }, [notes, stepWidth, selectedNoteIds]);
 
   const applyVelocity = useCallback((clientX: number, clientY: number) => {
     const ids = notesAtX(clientX);
     if (!ids.length) return;
     const vel = yToVelocity(clientY);
-    const updated = notes.map(n =>
-      ids.includes(n.id) ? { ...n, velocity: vel } : n
-    );
-    onNotesChange(updated);
-  }, [notesAtX, yToVelocity, notes, onNotesChange]);
+    onEditNotes(all => all.map(n => (ids.includes(n.id) ? { ...n, velocity: vel } : n)), gestureRef.current ?? undefined);
+  }, [notesAtX, yToVelocity, onEditNotes]);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    isDraggingRef.current = true;
+    gestureRef.current = `velocity-${crypto.randomUUID()}`;
     applyVelocity(e.clientX, e.clientY);
   }, [applyVelocity]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
-    if (!isDraggingRef.current) return;
+    if (!gestureRef.current) return;
     applyVelocity(e.clientX, e.clientY);
   }, [applyVelocity]);
 
   const handlePointerUp = useCallback(() => {
-    isDraggingRef.current = false;
+    gestureRef.current = null;
   }, []);
 
   // Thousands of bars in a full beat, and the playhead re-renders this 10x a second.

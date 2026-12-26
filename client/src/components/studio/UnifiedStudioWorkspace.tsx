@@ -42,7 +42,7 @@ import { duplicateTrackData } from '@/lib/trackClone';
 import { loadProject, saveProjectToCloud } from '@/lib/projectManager';
 import { useProjectInbox, sendToProject } from '@/lib/projectInbox';
 import { bounceProjectAudio } from '@/lib/bounceProject';
-import { audioClipsOf } from '@/lib/renderProject';
+import { audibleTracks, audioClipsOf } from '@/lib/renderProject';
 const AudioAnalysisPanel = React.lazy(() => import('./AudioAnalysisPanel'));
 const AudioToolsPage = React.lazy(() => import('./AudioToolsPage'));
 import { EQPlugin, CompressorPlugin, DeesserPlugin, ReverbPlugin, LimiterPlugin, NoiseGatePlugin, type ToolType } from './effects';
@@ -62,10 +62,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Package } from 'lucide-react';
 import { useTransport } from '@/contexts/TransportContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
+import { saveAutosave, saveCheckpoints, saveUndoTimeline, studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
-import { createTrackPayload } from '@/types/studioTracks';
-import { UndoManager } from '@/lib/UndoManager';
+import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
+import { useNotePlayback } from '@/lib/useNotePlayback';
+import { pasteClip, trackAudioUrl, type TrackEdit } from '@/lib/trackClips';
 import 'react-resizable/css/styles.css';
 import { replayForMix } from '@/lib/mixEvents';
 import { readClientStateOwner } from '@/lib/clientStateOwner';
@@ -533,11 +534,9 @@ export default function UnifiedStudioWorkspace() {
     tracksRef.current = tracks as StudioTrack[];
   }, [tracks]);
 
-  const setTracks = useCallback((next: StudioTrack[] | ((prev: StudioTrack[]) => StudioTrack[])) => {
-    if (!undoManagerRef.current) {
-      undoManagerRef.current = new UndoManager<StudioTrack[]>();
-    }
-
+  /** Changes that share a gesture (one drag, one take) are one undo step. */
+  const lastGestureRef = useRef<string | undefined>(undefined);
+  const setTracks = useCallback((next: StudioTrack[] | ((prev: StudioTrack[]) => StudioTrack[]), gesture?: string) => {
     const currentTracks = tracksRef.current;
     let nextTracks: StudioTrack[];
     if (typeof next === 'function') {
@@ -547,13 +546,13 @@ export default function UnifiedStudioWorkspace() {
     }
     tracksRef.current = nextTracks;
 
-    if (!isRestoringTracksRef.current) {
-      const currentSnapshot = currentTracks.map(t => ({ ...t }));
-      undoManagerRef.current.record(currentSnapshot);
-      setTrackHistory((prev) => [...prev, currentSnapshot].slice(-STUDIO_MAX_UNDO_ENTRIES));
-      setTrackFuture([]);
-    } else {
+    const sameGesture = gesture !== undefined && gesture === lastGestureRef.current;
+    lastGestureRef.current = isRestoringTracksRef.current ? undefined : gesture;
+    if (isRestoringTracksRef.current) {
       isRestoringTracksRef.current = false;
+    } else if (!sameGesture) {
+      setTrackHistory((prev) => [...prev, currentTracks].slice(-STUDIO_MAX_UNDO_ENTRIES));
+      setTrackFuture([]);
     }
 
     const nextIds = new Set(nextTracks.map((t) => t.id));
@@ -588,6 +587,11 @@ export default function UnifiedStudioWorkspace() {
           audioUrl: track.audioUrl,
           volume: track.volume,
           pan: track.pan,
+          // Undoing the first cut puts the clips back to none.
+          clips: track.clips,
+          startBar: track.startBar,
+          lengthBars: track.lengthBars,
+          ...(track.automation ? { automation: track.automation } : {}),
         });
       } else {
         addTrackToStore({
@@ -605,6 +609,10 @@ export default function UnifiedStudioWorkspace() {
           startBar: (track as any).startBar ?? 0,
           bpm: track.bpm,
           data: track.data,
+          clips: track.clips,
+          automation: track.automation,
+          lowEq: track.lowEq,
+          highEq: track.highEq,
           payload,
         });
       }
@@ -917,7 +925,6 @@ export default function UnifiedStudioWorkspace() {
     return () => ro.disconnect();
   }, []);
 
-  const undoManagerRef = useRef<UndoManager<StudioTrack[]> | null>(null);
   const isRestoringTracksRef = useRef(false);
   const [trackHistory, setTrackHistory] = useState<StudioTrack[][]>([]);
   const [trackFuture, setTrackFuture] = useState<StudioTrack[][]>([]);
@@ -1312,10 +1319,7 @@ export default function UnifiedStudioWorkspace() {
   useEffect(() => {
     if (!backupKeys || undoTimelineLoadedKey !== backupKeys.undoTimeline) return;
     try {
-      localStorage.setItem(backupKeys.undoTimeline, JSON.stringify({
-        history: trackHistory.slice(-STUDIO_MAX_UNDO_ENTRIES),
-        future: trackFuture.slice(0, STUDIO_MAX_UNDO_ENTRIES),
-      }));
+      saveUndoTimeline(backupKeys, trackHistory.slice(-STUDIO_MAX_UNDO_ENTRIES), trackFuture.slice(0, STUDIO_MAX_UNDO_ENTRIES));
     } catch {
       // ignore non-blocking undo timeline persistence failures
     }
@@ -1574,18 +1578,26 @@ export default function UnifiedStudioWorkspace() {
   }, [setTracks, setSelectedTrack, toast]);
 
   // Audio tracks (vocals, takes, samples) play with the transport.
+  const audioSecondsRef = useRef(new Map<string, number>());
   useEffect(() => {
     const inProject = new Set<string>();
     let current = true;
+    const audible = new Set(audibleTracks(tracks as StudioTrack[]).map((t) => t.id));
     for (const track of tracks as StudioTrack[]) {
-      const audioUrl = track.audioUrl || (track.payload as { audioUrl?: string } | undefined)?.audioUrl;
+      const audioUrl = trackAudioUrl(track);
       if (!audioUrl) continue;
       inProject.add(track.id);
-      const register = (beats?: number) =>
-        arrangementScheduler.setClips(track.id, audioClipsOf(track, beats), !!track.muted, !!track.solo);
+      const register = () => {
+        const seconds = track.data?.lengthUnknown ? audioSecondsRef.current.get(audioUrl) : undefined;
+        arrangementScheduler.setClips(
+          track.id, audioClipsOf(track, seconds === undefined ? undefined : (seconds * storeBpm) / 60), !audible.has(track.id),
+        );
+      };
       register();
       void arrangementScheduler.loadAudioBuffer(audioUrl).then((buffer) => {
-        if (current && buffer && track.data?.lengthUnknown) register((buffer.duration * storeBpm) / 60);
+        if (!buffer || audioSecondsRef.current.has(audioUrl)) return;
+        audioSecondsRef.current.set(audioUrl, buffer.duration);
+        if (current && track.data?.lengthUnknown) register();
       });
     }
     for (const id of audioTracksRef.current) if (!inProject.has(id)) arrangementScheduler.removeTrack(id);
@@ -1668,49 +1680,43 @@ export default function UnifiedStudioWorkspace() {
     setEffectsDialogOpen(true);
   }, [getTrackEffectsChain, selectedTrack, setTrackEffectsChain, toast]);
 
-  // Global undo/redo keyboard shortcuts (Ctrl+Z / Ctrl+Y)
+  // ── One undo history for MIX: the arrangement, the piano roll and the menu share it ──
+  const stepHistory = useCallback((back: boolean) => {
+    const from = back ? trackHistory : trackFuture;
+    const snapshot = back ? from[from.length - 1] : from[0];
+    if (!snapshot) return;
+    const current = tracksRef.current;
+    if (back) {
+      setTrackHistory((prev) => prev.slice(0, -1));
+      setTrackFuture((prev) => [current, ...prev].slice(0, STUDIO_MAX_UNDO_ENTRIES));
+    } else {
+      setTrackFuture((prev) => prev.slice(1));
+      setTrackHistory((prev) => [...prev, current].slice(-STUDIO_MAX_UNDO_ENTRIES));
+    }
+    isRestoringTracksRef.current = true;
+    // Automation is drawn outside this history, so undo leaves it alone.
+    setTracks(snapshot.map((t) => ({ ...t, automation: current.find((c) => c.id === t.id)?.automation ?? t.automation })));
+  }, [setTracks, trackHistory, trackFuture]);
+  const handleUndo = useCallback(() => stepHistory(true), [stepHistory]);
+  const handleRedo = useCallback(() => stepHistory(false), [stepHistory]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!undoManagerRef.current) return;
-
-      const isCtrlZ = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z';
-      const isCtrlY = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y';
-
-      if (isCtrlZ || isCtrlY) {
-        e.preventDefault();
-        const current = tracks as StudioTrack[];
-        const currentSnapshot = current.map(t => ({ ...t }));
-
-        if (isCtrlZ && trackHistory.length > 0) {
-          const previousSnapshot = trackHistory[trackHistory.length - 1];
-          setTrackHistory(prev => prev.slice(0, -1));
-          setTrackFuture(prev => [currentSnapshot, ...prev].slice(0, STUDIO_MAX_UNDO_ENTRIES));
-          isRestoringTracksRef.current = true;
-          setTracks(previousSnapshot.map(t => ({ ...t })));
-          return;
-        }
-
-        if (isCtrlY && trackFuture.length > 0) {
-          const [redoSnapshot, ...rest] = trackFuture;
-          setTrackFuture(rest);
-          setTrackHistory(prev => [...prev, currentSnapshot].slice(-STUDIO_MAX_UNDO_ENTRIES));
-          isRestoringTracksRef.current = true;
-          setTracks(redoSnapshot.map(t => ({ ...t })));
-          return;
-        }
-
-        const manager = undoManagerRef.current;
-        const next = isCtrlZ ? manager.undo(currentSnapshot) : manager.redo(currentSnapshot);
-        if (next) {
-          isRestoringTracksRef.current = true;
-          setTracks(next);
-        }
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // A text box has its own undo.
+      if ((e.target as HTMLElement | null)?.closest?.('input:not([type="range"]), textarea, [contenteditable="true"]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) handleUndo();
+      else if (key === 'y' || key === 'z') handleRedo();
+      else return;
+      e.preventDefault();
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [tracks, setTracks, trackHistory, trackFuture]);
+  }, [handleUndo, handleRedo]);
+
+  // Notes play whichever view is open, and whichever track is selected.
+  useNotePlayback(tracks as StudioTrack[], transportPlaying);
 
   const ensureDefaultTrack = useCallback(() => {
     // Something is arriving: no empty track on top of it.
@@ -2158,7 +2164,7 @@ export default function UnifiedStudioWorkspace() {
       if (drumType) {
         // The Organism's sampled kit first — the same samples the performance
         // used. realisticAudio's synth drum set is the fallback.
-        if (await playOrganismDrum(drumType, noteLevel01)) return;
+        if (await playOrganismDrum(drumType, noteLevel01, undefined, undefined, currentTrack?.data?.kit)) return;
         await realisticAudio.playDrumSound(drumType, trackVolume);
         return;
       }
@@ -2212,22 +2218,57 @@ export default function UnifiedStudioWorkspace() {
   };
 
   // Memoized callbacks for VerticalPianoRoll — prevents re-render on unrelated state changes
-  const pianoRollPlayNote = useCallback((note: string, octave: number, duration: number, instrument: string, velocity?: number) => {
-    playNote(note, octave, instrument, duration, velocity);
-  }, []);
   const pianoRollPlayNoteOff = useCallback((note: string, octave: number, instrument: string, releaseSeconds?: number) => {
     playNoteOff(note, octave, instrument, releaseSeconds);
   }, []);
   const selectedTrackRef = useRef(selectedTrack);
   selectedTrackRef.current = selectedTrack;
-  const pianoRollNotesChange = useCallback((updatedNotes: any[]) => {
-    const trackId = selectedTrackRef.current;
-    if (trackId) {
-      setTracks((prev: any[]) => prev.map((t: any) =>
-        t.id === trackId ? { ...t, notes: updatedNotes } : t
-      ));
-    }
+  /** Notes by track, plus tracks that are new (MIDI import, vocal tracks). */
+  const editFromPianoRoll = useCallback((notes: Record<string, any[]>, added: any[], gesture?: string) => {
+    const newTracks = added.map((t): StudioTrack => {
+      const type = t.type === 'audio' ? 'audio' : 'midi';
+      return {
+        id: t.id, name: t.name, kind: type === 'audio' ? 'vocal' : 'midi', type, instrument: t.instrument,
+        data: {}, notes: t.notes, volume: 0.8, pan: 0, muted: false, solo: false, lengthBars: 4, startBar: 0,
+        source: 'piano-roll', bpm: storeBpm, payload: createTrackPayload({ type }), sendA: -60, sendB: -60,
+      };
+    });
+    setTracks((prev) => [...prev.map((t) => (notes[t.id] ? { ...t, notes: notes[t.id] } : t)), ...newTracks], gesture);
+  }, [setTracks, storeBpm]);
+
+  const editClips = useCallback((trackId: string, edit: TrackEdit) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, ...edit } : t)));
   }, [setTracks]);
+
+  /** A vocal take, put where it was sung. */
+  const addRecording = useCallback((trackId: string, take: { name: string; url: string; startBeat: number; beats: number }) => {
+    const clip = createArrangementClip({
+      name: take.name, type: 'audio', audioUrl: take.url, startBeat: take.startBeat, endBeat: take.startBeat + take.beats,
+    });
+    setTracks((prev) => prev.map((t) => {
+      if (t.id !== trackId) return t;
+      if (!trackAudioUrl(t)) return { ...t, audioUrl: take.url, clips: [clip] };
+      return { ...t, ...pasteClip(t, { clip, notes: [] }, take.startBeat) };
+    }));
+  }, [setTracks]);
+
+  const renderPianoRoll = (trackId: string | null, embedded = false) => (
+    <VerticalPianoRoll
+      tracks={tracks as any}
+      selectedTrack={trackId || undefined}
+      isPlaying={transportPlaying}
+      currentTime={playheadPosition}
+      onPlayNoteOff={pianoRollPlayNoteOff}
+      onEdit={editFromPianoRoll}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
+      canUndo={trackHistory.length > 0}
+      canRedo={trackFuture.length > 0}
+      onSelectTrack={setSelectedTrack}
+      onAddRecording={addRecording}
+      embedded={embedded}
+    />
+  );
 
   // Memoized track summary for AIArrangementBuilder — avoids new array allocation every render
   const arrangementTrackSummary = useMemo(() =>
@@ -2391,7 +2432,8 @@ export default function UnifiedStudioWorkspace() {
         projectData: buildProjectData(),
         cloudProject,
       };
-      localStorage.setItem(backupKeys.autosave, JSON.stringify(snapshot));
+      if (saveAutosave(backupKeys, JSON.stringify(snapshot))) localStorageWarnedRef.current = false;
+      else warnLocalStorageFull();
     } catch {
       warnLocalStorageFull();
     }
@@ -2413,16 +2455,9 @@ export default function UnifiedStudioWorkspace() {
       };
 
       const next = [checkpoint, ...existing].slice(0, STUDIO_MAX_CHECKPOINTS);
-      try {
-        localStorage.setItem(backupKeys.checkpoints, JSON.stringify(next));
-      } catch {
-        // Storage full: keep fewer checkpoints rather than none.
-        localStorage.setItem(backupKeys.checkpoints, JSON.stringify(next.slice(0, 2)));
-      }
-    } catch {
-      warnLocalStorageFull();
-    }
-  }, [backupKeys, backupOwnerId, buildProjectData, cloudProject, warnLocalStorageFull]);
+      saveCheckpoints(backupKeys, next);
+    } catch { /* the autosave is the one that must fit, and it warns */ }
+  }, [backupKeys, backupOwnerId, buildProjectData, cloudProject]);
 
   // The autosave follows every change, once it settles; a checkpoint every 30 s.
   const saveAutosaveRef = useRef(saveAutosaveSnapshot);
@@ -2485,7 +2520,7 @@ export default function UnifiedStudioWorkspace() {
       if (!last) return;
       const raw = JSON.parse(localStorage.getItem(keys.checkpoints) ?? '[]');
       const { savedAt: createdAt, ...rest } = last;
-      localStorage.setItem(keys.checkpoints, JSON.stringify([{ createdAt, reason: 'replaced', ...rest }, ...(Array.isArray(raw) ? raw : [])].slice(0, STUDIO_MAX_CHECKPOINTS)));
+      saveCheckpoints(keys, [{ createdAt, reason: 'replaced', ...rest }, ...(Array.isArray(raw) ? raw : [])].slice(0, STUDIO_MAX_CHECKPOINTS));
     } catch { /* storage full: the account copy is the safety net */ }
   };
   const finishOpening = (key: string) => {
@@ -2663,40 +2698,6 @@ export default function UnifiedStudioWorkspace() {
   };
 
   // Edit menu actions
-  const handleUndo = () => {
-    if (!undoManagerRef.current) {
-      toast({ title: 'Nothing to undo' });
-      return;
-    }
-
-    const next = undoManagerRef.current.undo((tracks as StudioTrack[]).map((t) => ({ ...t })));
-    if (!next) {
-      toast({ title: 'Nothing to undo' });
-      return;
-    }
-
-    isRestoringTracksRef.current = true;
-    setTracks(next);
-    toast({ title: 'Undo', description: 'Reverted last change' });
-  };
-
-  const handleRedo = () => {
-    if (!undoManagerRef.current) {
-      toast({ title: 'Nothing to redo' });
-      return;
-    }
-
-    const next = undoManagerRef.current.redo((tracks as StudioTrack[]).map((t) => ({ ...t })));
-    if (!next) {
-      toast({ title: 'Nothing to redo' });
-      return;
-    }
-
-    isRestoringTracksRef.current = true;
-    setTracks(next);
-    toast({ title: 'Redo', description: 'Reapplied last change' });
-  };
-
   const handleCut = () => {
     if (!selectedTrack) {
       toast({ title: 'No Selection', description: 'Select a track to cut' });
@@ -3423,20 +3424,7 @@ export default function UnifiedStudioWorkspace() {
         {/* Mobile Content Views */}
         <div className="h-full overflow-auto">
           {activeView === 'piano-roll' && (
-            /* Same props as the desktop mount below. Bare <VerticalPianoRoll />
-               falls back to its own internal track state, so Organism captures
-               merged into `tracks` were invisible here — the toast sent you to
-               a piano roll that could not see the notes it had just announced. */
-            <VerticalPianoRoll
-              {...({ tracks: tracks as any } as any)}
-              selectedTrack={selectedTrack || undefined}
-              isPlaying={transportPlaying}
-              currentTime={playheadPosition}
-              onPlayNote={pianoRollPlayNote}
-              onPlayNoteOff={pianoRollPlayNoteOff}
-              onNotesChange={pianoRollNotesChange}
-              onSelectTrack={setSelectedTrack}
-            />
+            renderPianoRoll(selectedTrack)
           )}
           {activeView === 'beat-lab' && <BeatLab isActive={true} />}
           {activeView === 'lyrics' && <LyricLab />}
@@ -4174,7 +4162,7 @@ export default function UnifiedStudioWorkspace() {
         {/* Window Launcher Dock + Undo/Redo — right side of top bar */}
         <div className="flex items-center gap-2 shrink-0">
           <StudioListenPanel />
-          <UndoRedoControls />
+          <UndoRedoControls onUndo={handleUndo} onRedo={handleRedo} canUndo={trackHistory.length > 0} canRedo={trackFuture.length > 0} />
           <WindowLauncher />
         </div>
       </div>
@@ -4556,9 +4544,7 @@ export default function UnifiedStudioWorkspace() {
         {/* Center: Main Workspace with Tab Views */}
         {/* NOTE: overflow-hidden here is load-bearing — child views (piano-roll, arrangement)
             use internal flex-1 min-h-0 scrolling; parent overflow-auto collapses them to 0h. */}
-        <div className={cn("flex-1 flex flex-col overflow-hidden relative",
-          (activeView === 'piano-roll' || activeView === 'arrangement') && "pb-20"
-        )}>
+        <div className="flex-1 flex flex-col overflow-hidden relative pb-20">
           
           {/* Floating Back to Studio Button - Shows when not in arrangement view */}
           {activeView !== 'arrangement' && (
@@ -4600,6 +4586,13 @@ export default function UnifiedStudioWorkspace() {
                   setActiveView(view ?? 'piano-roll');
                 }}
                 onAddTrack={(name, type) => addTrack(name, type as 'midi' | 'audio' | 'beat' | 'vocal')}
+                onEditTrack={editClips}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                canUndo={trackHistory.length > 0}
+                canRedo={trackFuture.length > 0}
+                snap={snapToGridEnabled}
+                renderEditor={(trackId) => renderPianoRoll(trackId, true)}
               />
             </div>
           )}
@@ -4619,39 +4612,7 @@ export default function UnifiedStudioWorkspace() {
             className="flex-1 min-h-0 overflow-hidden flex flex-col"
             style={{ display: activeView === 'piano-roll' ? 'flex' : 'none' }}
           >
-            {(() => {
-              const selectedTrackData = tracks.find(t => t.id === selectedTrack);
-              const isAudioTrack = selectedTrackData?.type === 'audio';
-              if (isAudioTrack) {
-                return (
-                  <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-                    <div className="bg-gray-800 rounded-lg p-8 max-w-md">
-                      <Music className="w-12 h-12 mx-auto mb-4 text-gray-500" />
-                      <h3 className="text-lg font-semibold mb-2">Audio Track Selected</h3>
-                      <p className="text-gray-400 mb-4">
-                        "{selectedTrackData?.name}" is an audio file. Piano Roll editing is only available for MIDI/instrument tracks.
-                      </p>
-                      <p className="text-sm text-gray-500">
-                        Use the Arrangement view to see the waveform, or select a MIDI track to edit notes.
-                      </p>
-                    </div>
-                  </div>
-                );
-              }
-              return (
-                /* @ts-ignore - VerticalPianoRoll prop types mismatch but runtime compatible */
-                <VerticalPianoRoll
-                  {...({ tracks: tracks as any } as any)}
-                  selectedTrack={selectedTrack || undefined}
-                  isPlaying={transportPlaying}
-                  currentTime={playheadPosition}
-                  onPlayNote={pianoRollPlayNote}
-                  onPlayNoteOff={pianoRollPlayNoteOff}
-                  onNotesChange={pianoRollNotesChange}
-                  onSelectTrack={setSelectedTrack}
-                />
-              );
-            })()}
+            {renderPianoRoll(selectedTrack)}
           </div>
 
           {/* MIXER VIEW */}

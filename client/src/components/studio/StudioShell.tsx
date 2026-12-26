@@ -133,7 +133,11 @@ export default function StudioShell() {
     <div
       data-testid="studio-shell"
       data-surface={surface}
-      className="studio-content min-h-screen flex flex-col bg-background text-foreground"
+      className={cn(
+        'studio-content flex flex-col bg-background text-foreground',
+        // MIX is a fixed screen whose views scroll inside it; the others are pages.
+        surface === 'mix' && !isMobile ? 'h-full overflow-hidden' : 'min-h-screen',
+      )}
     >
       {!isMobile && (
         <DesktopSurfaceRail

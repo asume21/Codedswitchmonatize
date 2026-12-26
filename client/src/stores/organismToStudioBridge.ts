@@ -11,6 +11,7 @@
 import { useStudioStore } from './useStudioStore'
 import { sendToProject } from '../lib/projectInbox'
 import type { GeneratorEvent } from '../organism/session/types'
+import type { BeatKit, DrumSound, DrumVoice } from '../organism/performance/noteSound'
 import type {
   StudioNote,
   GeneratorType,
@@ -30,6 +31,24 @@ function midiToNoteName(midi: number): { note: string; octave: number } {
 }
 
 const DRUM_MIDI_MAP: Record<number, StudioNote['drumType']> = { 36: 'kick', 38: 'snare', 42: 'hihat', 46: 'hihat' }
+
+const DRUM_VOICE: Record<number, DrumVoice> = { 36: 'kick', 38: 'snare', 42: 'hat', 46: 'hatOpen' }
+
+/** The recording each drum played most; a beat holds one, but a kit can load part-way in. */
+function kitOf(notes: PlacedEvent[]): BeatKit | undefined {
+  const heard = new Map<DrumVoice, Map<string, { sound: DrumSound; hits: number }>>()
+  for (const { generator, pitch, sound } of notes) {
+    if (generator !== 'drum' || !sound) continue
+    const voice = DRUM_VOICE[pitch] ?? 'perc'
+    const sounds = heard.get(voice) ?? new Map()
+    heard.set(voice, sounds)
+    const key = JSON.stringify(sound)
+    sounds.set(key, { sound, hits: (sounds.get(key)?.hits ?? 0) + 1 })
+  }
+  if (!heard.size) return undefined
+  return Object.fromEntries([...heard].map(([voice, sounds]) =>
+    [voice, [...sounds.values()].sort((a, b) => b.hits - a.hits)[0].sound]))
+}
 
 // ── Which bars to send ─────────────────────────────────────────────
 
@@ -104,6 +123,7 @@ function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars
     velocity: event.velocity ?? 80,
     length: tidy(Math.max(0.25, Math.min(event.lengthSteps ?? 1, bars * STEPS_PER_BAR - step))),
     ...(event.generator === 'drum' ? { drumType: DRUM_MIDI_MAP[event.pitch] ?? 'perc' } : {}),
+    ...(event.slide ? { slide: event.slide } : {}),
   }
 }
 
@@ -139,6 +159,7 @@ export function bridgeOrganismToStore(
     instruments[role as GeneratorType] = [...counts].sort((a, b) => b[1] - a[1])[0][0]
   }
 
+  const kit = kitOf(notes)
   const snapshot: OrganismSnapshot = {
     id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     timestamp: Date.now(),
@@ -148,6 +169,7 @@ export function bridgeOrganismToStore(
     source: 'organism',
     tracks,
     instruments,
+    ...(kit ? { kit } : {}),
     bars,
     originStep: startStep,
     ...beat,

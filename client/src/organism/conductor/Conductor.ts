@@ -375,7 +375,11 @@ export class Conductor {
     const scale = this.userScale?.length === 7 ? this.userScale : style.scale
     const L = scale.length
     const progs = style.progressions
-    const degrees = progs[Math.abs(getSessionSalt()) % progs.length] ?? progs[0]
+    const picked = progs[Math.abs(getSessionSalt()) % progs.length] ?? progs[0]
+    // The style's loops suit its own scale. In another one a step can turn
+    // diminished, which never settles, so that chord goes home instead.
+    const at = (step: number) => Math.floor(step / L) * 12 + scale[step % L]
+    const degrees = picked.map((deg) => (at(deg + 4) - at(deg) === 6 ? 0 : deg))
     const keyPC = this.getKeyPitchClass()
     const events: ChordEvent[] = degrees.map((deg) => {
       const semiAt = (step: number) => {

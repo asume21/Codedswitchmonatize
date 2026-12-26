@@ -5,10 +5,7 @@ import { useAudio } from '@/hooks/use-audio';
 interface PianoKeysProps {
   pianoKeys: PianoKey[];
   selectedTrack?: Track;
-  onKeyClick: (keyIndex: number, step?: number) => void;
   keyHeight: number;
-  currentStep: number;
-  isPlaying: boolean;
   chordMode: boolean;
   activeKeys: Set<number>;
   onActiveKeysChange: (keys: Set<number>) => void;
@@ -22,10 +19,7 @@ interface PianoKeysProps {
 const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
   pianoKeys = [],
   selectedTrack,
-  onKeyClick,
   keyHeight,
-  currentStep,
-  isPlaying,
   chordMode,
   activeKeys = new Set<number>(),
   onActiveKeysChange,
@@ -63,14 +57,12 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
 
     if (arpEnabled || chordMode) {
       const newSet = new Set(activeKeys);
-      if (!newSet.has(keyIndex)) {
-        newSet.add(keyIndex);
-        onActiveKeysChange(newSet);
-      }
-    } else {
-      onKeyClick(keyIndex);
+      // Building a chord: a second click takes the key out again.
+      if (chordMode && !arpEnabled && newSet.has(keyIndex)) newSet.delete(keyIndex);
+      else newSet.add(keyIndex);
+      onActiveKeysChange(newSet);
     }
-  }, [activeKeys, arpEnabled, chordMode, onActiveKeysChange, onKeyClick, pianoKeys, playNote, onPlayNote, selectedTrack?.instrument]);
+  }, [activeKeys, arpEnabled, chordMode, onActiveKeysChange, pianoKeys, playNote, onPlayNote, selectedTrack?.instrument]);
 
   const handleKeyUp = useCallback((keyIndex: number) => {
     const key = pianoKeys[keyIndex];
@@ -212,7 +204,7 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
       style={{ borderTop: 'none' }}
     >
       {/* Spacer to match step header height */}
-      <div className="sticky top-0 z-10 bg-black/80 backdrop-blur-sm border-b border-cyan-500/20" style={{ height: '30px' }} />
+      <div className="sticky top-0 z-20 bg-black backdrop-blur-sm border-b border-cyan-500/20" style={{ height: '30px' }} />
       
       <div className="relative" style={{ height: `${pianoKeys.length * keyHeight}px` }}>
         {renderedKeys}
@@ -221,17 +213,4 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
   );
 });
 
-// Memoize component to prevent unnecessary re-renders
-export const PianoKeys = memo(PianoKeysComponent, (prevProps, nextProps) => {
-  return (
-    prevProps.keyHeight === nextProps.keyHeight &&
-    prevProps.currentStep === nextProps.currentStep &&
-    prevProps.isPlaying === nextProps.isPlaying &&
-    prevProps.chordMode === nextProps.chordMode &&
-    prevProps.arpEnabled === nextProps.arpEnabled &&
-    prevProps.activeKeys === nextProps.activeKeys &&
-    prevProps.pianoKeys === nextProps.pianoKeys &&
-    prevProps.selectedTrack?.instrument === nextProps.selectedTrack?.instrument
-  );
-});
-
+export const PianoKeys = memo(PianoKeysComponent);

@@ -12,6 +12,7 @@ import {
 } from '../instruments/sampleProfileCache'
 import { detectFundamentalHz, tuneShiftSemitones } from '../instruments/pitchDetect'
 import { warnSoundFailed } from '@/lib/soundWarnings'
+import type { DrumSound } from '../performance/noteSound'
 
 type SampleVoice = 'kick' | 'snare' | 'hatClosed' | 'hatOpen' | 'perc'
 
@@ -160,7 +161,7 @@ export const VOICE_TRIM_DB: Record<SampleVoice, number> = {
   perc: -10,
 }
 
-const VOICE_DURATION: Record<SampleVoice, Tone.Unit.Time> = {
+export const VOICE_DURATION: Record<SampleVoice, number> = {
   // Let the natural one-shot tails speak; only closed hats stay deliberately tight.
   kick: 1.1,
   snare: 0.7,
@@ -168,6 +169,11 @@ const VOICE_DURATION: Record<SampleVoice, Tone.Unit.Time> = {
   hatOpen: 0.85,
   perc: 0.3,
 }
+
+/** A hit cut short fades over this, or it clicks. */
+export const DRUM_FADE_SEC = 0.006
+/** How loud the clap under a snare is, next to the snare. */
+export const CLAP_LAYER_GAIN = 0.55
 
 const VOICE_POOL_SIZE: Record<SampleVoice, number> = {
   kick: 3,
@@ -332,7 +338,7 @@ export class SampledDrumKit {
 
         const player = new Tone.Player({
           url: sampleUrl(filename),
-          fadeOut: 0.006,
+          fadeOut: DRUM_FADE_SEC,
           onerror: (error) => {
             this.slotErrored.add(slotKey)
             warnSoundFailed(`${voice} drum`)
@@ -436,6 +442,23 @@ export class SampledDrumKit {
     return false
   }
 
+  /** The recording trigger() plays for this hit, so MIX can play the same one. */
+  soundOf(instrument: DrumInstrument, voiceVelocity: number, open: boolean): DrumSound | undefined {
+    const voice = this.resolveVoice(instrument, open)
+    const voiceSlots = this.slots.get(voice) ?? []
+    const url = this.chosenUrl(voice, voiceSlots)
+    if (!url) return undefined
+    const tuned = voice === 'kick' ? this.kickTuneRates.get(url) : undefined
+    const clap = voice === 'snare' && voiceVelocity >= 0.75 && !/clap/i.test(url)
+      ? voiceSlots.find((slot, i) => /clap/i.test(slot.url) && slot.player.loaded && !this.slotErrored.has(`snare:${i}`))
+      : undefined
+    return {
+      url: sampleUrl(url),
+      rate: tuned && tuned.pc === this.keyRootPc ? tuned.rate : 1,
+      ...(clap ? { clapUrl: sampleUrl(clap.url) } : {}),
+    }
+  }
+
   /** Which kit is loaded ('private:<id>' or the bundled default). Stamped onto
    *  captured drum events so the editor can play the SAME kit back. */
   getKitSource(): string {
@@ -501,7 +524,7 @@ export class SampledDrumKit {
       if (!/clap/i.test(slot.url) || this.slotErrored.has(`snare:${i}`) || !slot.player.loaded) continue
       try {
         slot.gain.gain.cancelScheduledValues(time)
-        slot.gain.gain.setValueAtTime(snareGain * 0.55, time)
+        slot.gain.gain.setValueAtTime(snareGain * CLAP_LAYER_GAIN, time)
         slot.player.start(time, 0, VOICE_DURATION.snare)
       } catch { /* decorative layer must never cancel its primary snare */ }
       return

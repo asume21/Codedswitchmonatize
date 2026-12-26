@@ -14,12 +14,17 @@
  */
 
 import React, {
-  useState, useEffect, useRef, useCallback, useMemo,
+  memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo,
 } from 'react';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { useTransport } from '@/contexts/TransportContext';
 import { useStudioStore } from '@/stores/useStudioStore';
-import { getAudioContext } from '@/lib/audioContext';
+import { canvasWidthFor } from '@/lib/canvasWidth';
+import { arrangementScheduler } from '@/lib/arrangementScheduler';
+import {
+  addEmptyClip, clipsOf, deleteClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl,
+  MIN_CLIP_BEATS, type Piece, type TrackEdit,
+} from '@/lib/trackClips';
 import {
   Plus, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Mic2, Piano,
   Layers, Music2, Drum, Trash2, Settings2, GripVertical, Sliders, Repeat, Download,
@@ -27,17 +32,12 @@ import {
 } from 'lucide-react';
 import { SectionMarkers } from './SectionMarkers';
 import { AutomationLane, valueAt, AUTO_LANE_H, EFFECT_AUTO_PARAMS, resolveAutomationParam, type AutoPoint, type AutoParam } from './AutomationLane';
-import { VerticalPianoRoll } from './VerticalPianoRoll';
 import { exportStemsZip } from '@/lib/exportStems';
 import { useToast } from '@/hooks/use-toast';
 import { professionalAudio } from '@/lib/professionalAudio';
 import { cn } from '@/lib/utils';
-import { splitClip as splitAudioClip, duplicateClip as duplicateAudioClip } from '@/lib/clipEditor';
-import { copyClips, pasteClips, hasClipboardContent } from '@/lib/clipClipboard';
-import { useTrackStore } from '@/contexts/TrackStoreContext';
-import { barToBeat, beatToBar, createArrangementClip, type ArrangementClip } from '@/types/studioTracks';
-import { executeCommand, clipCommand, trackCommand } from '@/lib/undoSystem';
-import { UndoRedoToolbar } from './UndoRedoToolbar';
+import type { ArrangementClip } from '@/types/studioTracks';
+import UndoRedoControls from './UndoRedoControls';
 import { Scissors, Copy, ClipboardPaste, Trash, CopyPlus } from 'lucide-react';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 
@@ -47,8 +47,16 @@ const ROW_H       = 78;      // collapsed track height
 const FX_H        = 84;      // extra height when FX strip is open
 const RULER_H     = 32;
 const BASE_PX_BAR = 112;
-const MIN_ZOOM    = 0.25;
-const MAX_ZOOM    = 6;
+const BEATS_PER_BAR = 4;
+/** Far enough out for a whole song, far enough in to cut inside a word (about 3 px per millisecond). */
+const MIN_ZOOM    = 0.05;
+const MAX_ZOOM    = 64;
+const ZOOM_STEP   = 1.4;
+/** Drawn past each side of the screen, so scrolling only redraws now and then. */
+const VIEW_MARGIN = 1200;
+
+/** The copied clip. One clipboard for the whole app, so it survives leaving MIX. */
+let copiedPiece: Piece | null = null;
 
 // ── Colour palette ────────────────────────────────────────────────────────────
 const PALETTE = [
@@ -83,107 +91,89 @@ function KindIcon({ kind }: { kind: string }) {
   return <Layers className="w-3 h-3" />;
 }
 
-// ── Mini MIDI note canvas ─────────────────────────────────────────────────────
-function MiniNoteCanvas({
-  notes, width, height, color,
-}: { notes: any[]; width: number; height: number; color: string }) {
+/** The stretch of the timeline worth drawing, in px from bar 1. */
+interface View { from: number; to: number }
+
+// ── Mini MIDI notes ───────────────────────────────────────────────────────────
+// Shapes, not a canvas: a long beat zoomed in is wider than any canvas may be.
+const MiniNotes = memo(function MiniNotes({
+  piece, view, pxPerBeat, height, color,
+}: { piece: Piece; view: View; pxPerBeat: number; height: number; color: string }) {
+  const { clip, notes } = piece;
+  const octs = notes.map((n) => (n.octave as number) ?? 4);
+  const minO = Math.min(...octs);
+  const maxO = Math.max(...octs);
+  const pxPerStep = pxPerBeat / 4;
+  const left = clip.startBeat * pxPerBeat;
+
+  return (
+    <svg data-clip-notes width={(clip.endBeat - clip.startBeat) * pxPerBeat} height={height} style={{ display: 'block' }} fill={color} fillOpacity={0.88}>
+      {notes.map((n, i) => {
+        const x = (n.step ?? 0) * pxPerStep;
+        const width = Math.max(2, (n.length ?? 1) * pxPerStep - 1);
+        if (left + x > view.to || left + x + width < view.from) return null;
+        const yF = maxO === minO ? 0.5 : 1 - (((n.octave as number) ?? 4) - minO) / (maxO - minO + 1);
+        return <rect key={n.id ?? i} x={x} y={yF * (height - 5) + 2} width={width} height={3} />;
+      })}
+    </svg>
+  );
+});
+
+// ── Clip waveform (audio tracks) ──────────────────────────────────────────────
+// Drawn in real time: what is under the mouse is what a cut there will hit.
+function ClipWaveform({
+  clip, view, pxPerBeat, beatSec, height, color,
+}: { clip: ArrangementClip; view: View; pxPerBeat: number; beatSec: number; height: number; color: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [audio, setAudio] = useState<AudioBuffer | null>(null);
+  const { audioUrl, startBeat, endBeat, offsetBeat } = clip;
+
+  useEffect(() => {
+    if (!audioUrl) return;
+    let current = true;
+    void arrangementScheduler.loadAudioBuffer(audioUrl).then((buffer) => { if (current) setAudio(buffer); });
+    return () => { current = false; };
+  }, [audioUrl]);
+
+  const clipLeft = startBeat * pxPerBeat;
+  const from = Math.max(0, Math.floor(view.from - clipLeft));
+  const width = Math.ceil(Math.min((endBeat - startBeat) * pxPerBeat, view.to - clipLeft)) - from;
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas || !notes.length || width < 2 || height < 2) return;
-    canvas.width  = width;
+    if (!canvas || !audio || width < 1 || height < 2) return;
+    const columns = canvasWidthFor(width);
+    canvas.width  = columns;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, width, height);
 
-    const steps = notes.map(n => n.step  ?? 0);
-    const ends  = notes.map(n => (n.step ?? 0) + (n.length ?? 1));
-    const octs  = notes.map(n => n.octave ?? 4);
-    const minS  = Math.min(...steps);
-    const maxE  = Math.max(...ends);
-    const minO  = Math.min(...octs);
-    const maxO  = Math.max(...octs);
-    const spanS = Math.max(1, maxE - minS);
-    const spanO = Math.max(1, maxO - minO + 1);
-
-    ctx.fillStyle = color;
-    for (const n of notes) {
-      const x = ((n.step - minS) / spanS) * width;
-      const w = Math.max(2, ((n.length ?? 1) / spanS) * width - 1);
-      const yF = maxO === minO ? 0.5 : 1 - (n.octave - minO) / spanO;
-      const y  = yF * (height - 5) + 2;
-      ctx.globalAlpha = 0.88;
-      ctx.fillRect(x, y, w, 3);
+    const samples = audio.getChannelData(0);
+    const perPx = (beatSec / pxPerBeat) * audio.sampleRate;
+    const start = offsetBeat * beatSec * audio.sampleRate + from * perPx;
+    const step  = perPx * (width / columns);
+    const mid   = height / 2;
+    ctx.strokeStyle  = color;
+    ctx.globalAlpha  = 0.65;
+    ctx.lineWidth    = 1;
+    ctx.beginPath();
+    for (let x = 0; x < columns; x++) {
+      const first = Math.floor(start + x * step);
+      if (first >= samples.length) break;
+      let mn = 0, mx = 0;
+      for (let i = first; i <= start + (x + 1) * step; i++) {
+        const v = samples[i] ?? 0;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+      ctx.moveTo(x + 0.5, mid - mx * mid);
+      ctx.lineTo(x + 0.5, mid - mn * mid + 0.5);
     }
-  }, [notes, width, height, color]);
+    ctx.stroke();
+  }, [audio, from, width, height, color, pxPerBeat, beatSec, offsetBeat]);
 
-  return <canvas ref={ref} style={{ width, height, display: 'block' }} />;
-}
-
-// ── Clip waveform canvas (for audio tracks) ───────────────────────────────────
-function ClipWaveformCanvas({
-  audioUrl, width, height, color,
-}: { audioUrl: string; width: number; height: number; color: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (!audioUrl || width < 2 || height < 2) return;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const res  = await fetch(audioUrl);
-        const buf  = await res.arrayBuffer();
-        const actx = getAudioContext();
-        const decoded = await actx.decodeAudioData(buf);
-        if (cancelled) return;
-        const canvas = ref.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        canvas.width  = width;
-        canvas.height = height;
-        ctx.clearRect(0, 0, width, height);
-
-        const data  = decoded.getChannelData(0);
-        const step  = Math.max(1, Math.floor(data.length / width));
-        const mid   = height / 2;
-
-        ctx.strokeStyle  = color;
-        ctx.globalAlpha  = 0.65;
-        ctx.lineWidth    = 1;
-        ctx.beginPath();
-        for (let x = 0; x < width; x++) {
-          const off = x * step;
-          let mn = 0, mx = 0;
-          for (let i = 0; i < step; i++) {
-            const s = data[off + i] ?? 0;
-            if (s < mn) mn = s;
-            if (s > mx) mx = s;
-          }
-          ctx.moveTo(x + 0.5, mid + mn * mid);
-          ctx.lineTo(x + 0.5, mid + mx * mid);
-        }
-        ctx.stroke();
-      } catch { /* no audio or CORS */ }
-    })();
-
-    return () => { cancelled = true; };
-  }, [audioUrl, width, height, color]);
-
-  return <canvas ref={ref} style={{ width, height, display: 'block' }} />;
-}
-
-// ── Clip (multiple clips per track) ──────────────────────────────────────────
-export interface DAWClip {
-  id: string;
-  startBar: number;
-  lengthBars: number;
-  notes: any[];
-  audioUrl?: string;
+  if (width < 1) return null;
+  return <canvas ref={ref} data-clip-wave style={{ position: 'absolute', left: from, top: 0, width, height, display: 'block' }} />;
 }
 
 // ── Drag state (kept in a ref to avoid re-renders during drag) ────────────────
@@ -192,20 +182,31 @@ interface DragState {
   trackId: string;
   clipId: string;
   startClientX: number;
-  originalValue: number;   // startBar (move) or lengthBars (resize)
+  originalBeat: number;   // start (move) or end (resize)
 }
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 export interface DawArrangementViewProps {
   onOpenEditor?: (trackId: string, view: 'piano-roll' | 'beat-lab' | 'lyrics') => void;
   onAddTrack?: (name: string, type: string) => void;
+  /** Goes through MIX's one undo history. */
+  onEditTrack: (trackId: string, edit: TrackEdit) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  snap: boolean;
+  /** The piano roll, on this track, for the bottom pane. */
+  renderEditor: (trackId: string) => React.ReactNode;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
-export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementViewProps) {
+export function DawArrangementView({
+  onOpenEditor, onAddTrack, onEditTrack, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
+}: DawArrangementViewProps) {
   useRenderCounter('DawArrangementView');
   const { tracks, updateTrack, removeTrack } = useTracks();
-  const { tempo, isPlaying, setLoop, clearLoop } = useTransport();
+  const { tempo, isPlaying, setLoop, clearLoop, seek } = useTransport();
   // Playhead: subscribed directly from the store so only this component
   // re-renders at 60fps during playback (not the entire studio tree).
   const position = useStudioStore(s => s.position);
@@ -224,7 +225,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
   const [editName,    setEditName]    = useState('');
   // ── Multi-clip selection + context menu ──
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; trackId: string; clipId: string } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; beat: number } | null>(null);
   // ── Inline editor (Ableton-style bottom split pane) ────────────────────────
   const [editorTrackId, setEditorTrackId]   = useState<string | null>(null);
   const [splitPercent,  setSplitPercent]     = useState(35);  // % of height for arrangement (smaller = more room for piano roll)
@@ -251,14 +252,71 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
   // Loop region drag on ruler
   const loopDragRef = useRef<{ startClientX: number; startBar: number } | null>(null);
 
-  // Local drag overrides (startBar / lengthBars while dragging, not yet committed)
-  const [localPos, setLocalPos] = useState<Record<string, { startBar?: number; lengthBars?: number }>>({});
+  // Where a clip is while it is being dragged, not yet committed
+  const [localPos, setLocalPos] = useState<Record<string, { startBeat: number; endBeat: number }>>({});
   const dragRef = useRef<DragState | null>(null);
   const colorInputRef = useRef<HTMLInputElement>(null);
   const colorTargetId = useRef<string | null>(null);
 
   const outerRef = useRef<HTMLDivElement>(null);
   const pxPerBar = BASE_PX_BAR * zoom;
+  const pxPerBeat = pxPerBar / BEATS_PER_BAR;
+  const gridBeats = snapBeatsFor(pxPerBeat);
+  /** Alt goes anywhere, as does turning Snap off. */
+  const snapBeat = useCallback((beat: number, free = false) =>
+    Math.max(0, snap && !free ? Math.round(beat / gridBeats) * gridBeats : beat), [snap, gridBeats]);
+
+  // ── What is on screen, and zooming around a point that stays put ───────────
+  const [view, setView] = useState<View>({ from: 0, to: 3000 });
+  const measureView = useCallback(() => {
+    const el = outerRef.current;
+    if (!el) return;
+    const left = el.scrollLeft;
+    const right = left + el.clientWidth;
+    setView((prev) => (prev.from <= Math.max(0, left - 100) && prev.to >= right + 100 && prev.to - prev.from <= right - left + VIEW_MARGIN * 2.5
+      ? prev
+      : { from: Math.max(0, left - VIEW_MARGIN), to: right + VIEW_MARGIN }));
+  }, []);
+  const anchorRef = useRef<{ beat: number; x: number } | null>(null);
+  const zoomTo = useCallback((next: number, clientX?: number) => {
+    const el = outerRef.current;
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
+    if (el) {
+      const playheadX = (useStudioStore.getState().position * pxPerBeat) - el.scrollLeft;
+      const width = el.clientWidth - HEADER_W;
+      const x = clientX !== undefined ? Math.max(0, clientX - el.getBoundingClientRect().left - HEADER_W)
+        : playheadX >= 0 && playheadX <= width ? playheadX : width / 2;
+      anchorRef.current = { beat: (el.scrollLeft + x) / pxPerBeat, x };
+    }
+    setZoom(clamped);
+  }, [pxPerBeat]);
+  useLayoutEffect(() => {
+    const el = outerRef.current;
+    const anchor = anchorRef.current;
+    if (el && anchor) el.scrollLeft = anchor.beat * pxPerBeat - anchor.x;
+    anchorRef.current = null;
+    if (el) setView({ from: Math.max(0, el.scrollLeft - VIEW_MARGIN), to: el.scrollLeft + el.clientWidth + VIEW_MARGIN });
+  }, [pxPerBeat]);
+  useEffect(() => {
+    window.addEventListener('resize', measureView);
+    return () => window.removeEventListener('resize', measureView);
+  }, [measureView]);
+  // Ctrl + wheel (a trackpad pinch sends the same). Not passive, or the whole page zooms.
+  const zoomToRef = useRef(zoomTo);
+  zoomToRef.current = zoomTo;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomToRef.current(zoomRef.current * Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.004), e.clientX);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // ── Stems export ──────────────────────────────────────────────────────────
   // One zip: a WAV of every audible track, plus the notes as MIDI.
@@ -303,19 +361,29 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
     }
   }, [isPlaying, playheadBar, pxPerBar]);
 
-  const totalBars = useMemo(() => {
-    if (!tracks.length) return 32;
-    let max = 0;
+  // Imported audio does not always know its own length; the file does.
+  const [audioSeconds, setAudioSeconds] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let current = true;
     for (const t of tracks) {
-      const clips = (t as any).clips as DAWClip[] | undefined;
-      if (clips?.length) {
-        for (const c of clips) max = Math.max(max, c.startBar + c.lengthBars);
-      } else {
-        max = Math.max(max, ((t as any).startBar ?? 0) + ((t as any).lengthBars ?? 8));
-      }
+      const url = trackAudioUrl(t);
+      if (!url || !t.data?.lengthUnknown) continue;
+      void arrangementScheduler.loadAudioBuffer(url).then((buffer) => {
+        if (current && buffer) setAudioSeconds((prev) => (prev[url] ? prev : { ...prev, [url]: buffer.duration }));
+      });
     }
-    return Math.max(32, max + 16);
+    return () => { current = false; };
   }, [tracks]);
+  const audioBeatsOf = useCallback((t: StudioTrack): number | undefined => {
+    const seconds = t.data?.lengthUnknown ? audioSeconds[trackAudioUrl(t) ?? ''] : undefined;
+    return seconds === undefined ? undefined : (seconds * tempo) / 60;
+  }, [audioSeconds, tempo]);
+
+  const totalBars = useMemo(() => {
+    let end = 0;
+    for (const t of tracks) for (const c of clipsOf(t, audioBeatsOf(t))) end = Math.max(end, c.endBeat);
+    return Math.max(32, Math.ceil(end / BEATS_PER_BAR) + 16);
+  }, [tracks, audioBeatsOf]);
 
   const totalW = totalBars * pxPerBar;
 
@@ -327,87 +395,58 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
     return h;
   }, [expandedFx, showAutoIds]);
 
-  // Get clips array for a track (falls back to single-clip compat)
-  const getClips = useCallback((track: StudioTrack): DAWClip[] => {
-    const stored = (track as any).clips as DAWClip[] | undefined;
-    if (stored?.length) return stored;
-    return [{
-      id: `${track.id}-main`,
-      startBar:   (track as any).startBar   ?? 0,
-      lengthBars: (track as any).lengthBars ?? 8,
-      notes:      (track as any).notes      ?? [],
-      audioUrl:   (track as any).audioUrl,
-    }];
-  }, []);
-
-  // Effective clip position during drag (localPos keyed by clipId)
-  const clipStart = (clip: DAWClip) => localPos[clip.id]?.startBar   ?? clip.startBar;
-  const clipLen   = (clip: DAWClip) => localPos[clip.id]?.lengthBars ?? clip.lengthBars;
+  const piecesByTrack = useMemo(
+    () => new Map(tracks.map((t) => [t.id, piecesOf(t, audioBeatsOf(t))])),
+    [tracks, audioBeatsOf],
+  );
+  const findClip = useCallback((clipId: string) => {
+    for (const track of tracks) {
+      const piece = piecesByTrack.get(track.id)?.find((p) => p.clip.id === clipId);
+      if (piece) return { track, piece };
+    }
+    return null;
+  }, [tracks, piecesByTrack]);
+  const placeOf = (clip: ArrangementClip) => localPos[clip.id] ?? clip;
 
   // ── Drag handlers ────────────────────────────────────────────────────────────
-  const startDrag = useCallback((
-    e: React.PointerEvent,
-    type: DragState['type'],
-    track: StudioTrack,
-    clip: DAWClip,
-  ) => {
+  const startDrag = (e: React.PointerEvent, type: DragState['type'], track: StudioTrack, clip: ArrangementClip) => {
+    if (e.button !== 0) return; // the right button opens the menu
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const originalValue = type === 'move' ? clipStart(clip) : clipLen(clip);
-    dragRef.current = { type, trackId: track.id, clipId: clip.id, startClientX: e.clientX, originalValue };
-  }, [clipStart, clipLen]);
+    dragRef.current = {
+      type, trackId: track.id, clipId: clip.id, startClientX: e.clientX,
+      originalBeat: type === 'move' ? clip.startBeat : clip.endBeat,
+    };
+  };
 
-  const onDragMove = useCallback((e: React.PointerEvent, clip: DAWClip) => {
+  const onDragMove = (e: React.PointerEvent, clip: ArrangementClip) => {
     const drag = dragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
-    const deltaBars = (e.clientX - drag.startClientX) / pxPerBar;
-    if (drag.type === 'move') {
-      const newStart = Math.max(0, Math.round(drag.originalValue + deltaBars));
-      setLocalPos(p => ({ ...p, [clip.id]: { ...p[clip.id], startBar: newStart } }));
-    } else {
-      const newLen = Math.max(1, Math.round(drag.originalValue + deltaBars));
-      setLocalPos(p => ({ ...p, [clip.id]: { ...p[clip.id], lengthBars: newLen } }));
-    }
-  }, [pxPerBar]);
+    if (Math.abs(e.clientX - drag.startClientX) < 3 && !localPos[clip.id]) return; // a click, not a drag
+    const beat = snapBeat(drag.originalBeat + (e.clientX - drag.startClientX) / pxPerBeat, e.altKey);
+    setLocalPos({
+      [clip.id]: drag.type === 'move'
+        ? { startBeat: beat, endBeat: beat + clip.endBeat - clip.startBeat }
+        : { startBeat: clip.startBeat, endBeat: Math.max(clip.startBeat + Math.max(MIN_CLIP_BEATS, snap && !e.altKey ? gridBeats : 0), beat) },
+    });
+  };
 
-  const onDragEnd = useCallback((e: React.PointerEvent, track: StudioTrack, clip: DAWClip) => {
+  const applyEdit = useCallback((track: StudioTrack, edit: TrackEdit | null) => {
+    if (edit) onEditTrack(track.id, edit);
+    return edit !== null;
+  }, [onEditTrack]);
+
+  const onDragEnd = (track: StudioTrack, clip: ArrangementClip) => {
     const drag = dragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
     dragRef.current = null;
-    const override = localPos[clip.id] ?? {};
-
-    // Skip if nothing actually changed
-    const newStart = override.startBar ?? clip.startBar;
-    const newLen = override.lengthBars ?? clip.lengthBars;
-    if (newStart === clip.startBar && newLen === clip.lengthBars) {
-      setLocalPos(p => { const n = { ...p }; delete n[clip.id]; return n; });
-      return;
-    }
-
-    const oldClips = getClips(track);
-    const updatedClips = oldClips.map(c => c.id === clip.id
-      ? { ...c, startBar: newStart, lengthBars: newLen }
-      : c
-    );
-
-    const action = drag.type === 'move' ? 'move' as const : 'trim' as const;
-
-    if ((track as any).clips) {
-      executeCommand(clipCommand(
-        action, clip.id, oldClips, updatedClips,
-        (_id, state) => updateTrack(track.id, { clips: state } as any),
-      ));
-    } else {
-      // Legacy single-clip
-      const oldState = { startBar: clip.startBar, lengthBars: clip.lengthBars };
-      const newState = { startBar: newStart, lengthBars: newLen };
-      executeCommand(clipCommand(
-        action, clip.id, oldState, newState,
-        (_id, state) => updateTrack(track.id, state as any),
-      ));
-    }
-    setLocalPos(p => { const n = { ...p }; delete n[clip.id]; return n; });
-  }, [localPos, updateTrack, getClips]);
+    const place = localPos[clip.id];
+    setLocalPos({});
+    if (!place || (place.startBeat === clip.startBeat && place.endBeat === clip.endBeat)) return;
+    applyEdit(track, drag.type === 'move'
+      ? moveClip(track, clip.id, place.startBeat, audioBeatsOf(track))
+      : resizeClip(track, clip.id, place.endBeat, audioBeatsOf(track)));
+  };
 
   // ── Automation helpers ────────────────────────────────────────────────────────
   const getAutoPoints = useCallback((track: StudioTrack, param: AutoParam): AutoPoint[] => {
@@ -430,143 +469,60 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
     setEditingId(null);
   }, [editName, updateTrack]);
 
-  // ── Clip operations (copy, paste, split, duplicate, delete) ──────────────────
-  const { addClip, removeClip: removeClipFromStore } = useTrackStore();
-  const timeSignature = useStudioStore(s => s.timeSignature);
-  const beatsPerBar = timeSignature.numerator;
-
-  const handleCopyClip = useCallback((trackId: string, clip: DAWClip) => {
-    const arrClip = createArrangementClip({
-      name: clip.id,
-      type: clip.audioUrl ? 'audio' : 'midi',
-      startBeat: barToBeat(clip.startBar, beatsPerBar),
-      endBeat: barToBeat(clip.startBar + clip.lengthBars, beatsPerBar),
-      audioUrl: clip.audioUrl,
-      notes: clip.notes,
-    });
-    copyClips([arrClip], arrClip.startBeat, trackId);
-    setSelectedClipIds(new Set([clip.id]));
-  }, [beatsPerBar]);
-
-  const handlePasteClip = useCallback((trackId: string, atBar: number) => {
-    const result = pasteClips(barToBeat(atBar, beatsPerBar), trackId);
-    if (!result) return;
-    // Find the target track and add clips
-    const track = tracks.find(t => t.id === result.trackId);
-    if (!track) return;
-    const existingClips = getClips(track);
-    for (const arrClip of result.clips) {
-      const newClip: DAWClip = {
-        id: arrClip.id,
-        startBar: Math.round(beatToBar(arrClip.startBeat, beatsPerBar)),
-        lengthBars: Math.round(beatToBar(arrClip.endBeat - arrClip.startBeat, beatsPerBar)),
-        notes: arrClip.notes ?? [],
-        audioUrl: arrClip.audioUrl,
-      };
-      existingClips.push(newClip);
+  // ── Clip operations ──────────────────────────────────────────────────────────
+  const handlePaste = useCallback((track: StudioTrack, beat: number) => {
+    if (!copiedPiece) return;
+    if (!applyEdit(track, pasteClip(track, copiedPiece, beat, audioBeatsOf(track)))) {
+      toast({ title: 'That clip does not fit on this track', description: 'Audio goes on audio tracks, notes on instrument tracks.' });
     }
-    updateTrack(result.trackId, { clips: existingClips } as any);
-  }, [beatsPerBar, tracks, getClips, updateTrack]);
+  }, [applyEdit, audioBeatsOf, toast]);
 
-  const handleDuplicateClip = useCallback((track: StudioTrack, clip: DAWClip) => {
-    const clips = getClips(track);
-    const newClip: DAWClip = {
-      id: `clip-${Date.now()}`,
-      startBar: clip.startBar + clip.lengthBars,
-      lengthBars: clip.lengthBars,
-      notes: [...clip.notes],
-      audioUrl: clip.audioUrl,
-    };
-    const newClips = [...clips, newClip];
-    const oldClips = [...clips];
-    executeCommand(clipCommand(
-      'add', newClip.id, null, newClip,
-      () => {},
-      (id) => updateTrack(track.id, { clips: oldClips } as any),
-      () => updateTrack(track.id, { clips: newClips } as any),
-    ));
-    setSelectedClipIds(new Set([newClip.id]));
-  }, [getClips, updateTrack]);
+  const handleDuplicate = useCallback((track: StudioTrack, piece: Piece) => {
+    applyEdit(track, pasteClip(track, piece, piece.clip.endBeat, audioBeatsOf(track)));
+  }, [applyEdit, audioBeatsOf]);
 
-  const handleSplitClip = useCallback((track: StudioTrack, clip: DAWClip) => {
-    const splitBar = Math.round(position / beatsPerBar);
-    if (splitBar <= clip.startBar || splitBar >= clip.startBar + clip.lengthBars) return;
-    const oldClips = getClips(track);
-    const leftLen = splitBar - clip.startBar;
-    const rightLen = clip.lengthBars - leftLen;
-    const leftClip: DAWClip = { ...clip, lengthBars: leftLen };
-    const rightClip: DAWClip = {
-      id: `clip-${Date.now()}`,
-      startBar: splitBar,
-      lengthBars: rightLen,
-      notes: clip.notes.filter((n: any) => (n.step ?? 0) >= leftLen * beatsPerBar * 4),
-      audioUrl: clip.audioUrl,
-    };
-    const updatedClips = oldClips.map(c => c.id === clip.id ? leftClip : c);
-    updatedClips.push(rightClip);
-    executeCommand(clipCommand(
-      'trim', clip.id, oldClips, updatedClips,
-      (_id, newState) => updateTrack(track.id, { clips: newState } as any),
-    ));
-  }, [getClips, updateTrack, position, beatsPerBar]);
+  const handleSplit = useCallback((track: StudioTrack, clipId: string, beat: number) => {
+    if (!applyEdit(track, splitClip(track, clipId, beat, audioBeatsOf(track)))) {
+      toast({ title: 'Nothing to cut there', description: 'Click the ruler to put the playhead inside the clip, or right-click the clip and choose Cut here.' });
+    }
+  }, [applyEdit, audioBeatsOf, toast]);
 
-  const handleDeleteClip = useCallback((track: StudioTrack, clipId: string) => {
-    const oldClips = getClips(track);
-    const deletedClip = oldClips.find(c => c.id === clipId);
-    const newClips = oldClips.filter(c => c.id !== clipId);
-    executeCommand(clipCommand(
-      'remove', clipId, deletedClip, null,
-      () => {},
-      () => updateTrack(track.id, { clips: newClips } as any),
-      () => updateTrack(track.id, { clips: oldClips } as any),
-    ));
-    setSelectedClipIds(prev => {
-      const next = new Set(prev);
-      next.delete(clipId);
-      return next;
-    });
-  }, [getClips, updateTrack]);
+  const handleDelete = useCallback((clipId: string) => {
+    const found = findClip(clipId);
+    if (found) applyEdit(found.track, deleteClip(found.track, clipId, audioBeatsOf(found.track)));
+    setSelectedClipIds((prev) => { const next = new Set(prev); next.delete(clipId); return next; });
+  }, [findClip, applyEdit, audioBeatsOf]);
 
-  // ── Keyboard shortcuts ──────────────────────────────────────────────────────
+  // Shortcuts belong to whatever was clicked last: the piano roll below has its own.
+  const activeRef = useRef(true);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => { activeRef.current = !!outerRef.current?.contains(e.target as Node); };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, []);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (editingId) return; // don't intercept when renaming
-      const sel = selectedClipIds;
-      if (sel.size === 0) return;
-
-      // Find the first selected clip's track
-      const selectedClipId = sel.values().next().value;
-      if (!selectedClipId) return;
-      let targetTrack: StudioTrack | undefined;
-      let targetClip: DAWClip | undefined;
-      for (const t of tracks) {
-        const clips = getClips(t);
-        const c = clips.find(cl => cl.id === selectedClipId);
-        if (c) { targetTrack = t; targetClip = c; break; }
-      }
-      if (!targetTrack || !targetClip) return;
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        handleDeleteClip(targetTrack, selectedClipId);
-      } else if (e.key === 'd' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        handleDuplicateClip(targetTrack, targetClip);
-      } else if (e.key === 'c' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        handleCopyClip(targetTrack.id, targetClip);
-      } else if (e.key === 'v' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        const pasteBar = Math.round(position / beatsPerBar);
-        handlePasteClip(targetTrack.id, pasteBar);
-      } else if (e.key === 's' && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        handleSplitClip(targetTrack, targetClip);
-      }
+      if (!activeRef.current || e.altKey) return;
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      const id: string | undefined = selectedClipIds.values().next().value;
+      const found = id ? findClip(id) : null;
+      if (!found) return;
+      const { track, piece } = found;
+      const key = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      const playhead = useStudioStore.getState().position;
+      if (key === 'delete' || key === 'backspace') selectedClipIds.forEach(handleDelete);
+      else if (ctrl && key === 'd') handleDuplicate(track, piece);
+      else if (ctrl && key === 'c') copiedPiece = piece;
+      else if (ctrl && key === 'v') handlePaste(track, snapBeat(playhead));
+      else if (!ctrl && key === 's') handleSplit(track, piece.clip.id, playhead);
+      else return;
+      e.preventDefault();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedClipIds, tracks, getClips, editingId, position, beatsPerBar, handleDeleteClip, handleDuplicateClip, handleCopyClip, handlePasteClip, handleSplitClip]);
+  }, [selectedClipIds, findClip, snapBeat, handleDelete, handleDuplicate, handlePaste, handleSplit]);
 
   // Close context menu on click outside
   useEffect(() => {
@@ -624,31 +580,38 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
     }
   }, [isPlaying, playheadBar, tracks]);
 
-  // ── Ruler memo ───────────────────────────────────────────────────────────────
-  const rulerMarks = useMemo(() =>
-    Array.from({ length: totalBars }, (_, bar) => {
-      const isMajor = bar % 4 === 0;
-      return (
-        <React.Fragment key={bar}>
-          <div
-            className="absolute top-0 bottom-0 w-px pointer-events-none"
-            style={{ left: bar * pxPerBar, backgroundColor: isMajor ? 'rgba(6,182,212,0.14)' : 'rgba(255,255,255,0.04)' }}
-          />
-          <div className="absolute top-0 bottom-0 flex items-end pb-1 select-none pointer-events-none"
-            style={{ left: bar * pxPerBar, width: pxPerBar }}
-          >
-            <span className={cn('ml-1 text-[10px] font-mono', isMajor ? 'text-cyan-400/70 font-semibold' : 'text-gray-800')}>
-              {bar + 1}
-            </span>
-          </div>
-          {pxPerBar > 50 && [1, 2, 3].map(b => (
-            <div key={b} className="absolute bottom-0 w-px pointer-events-none"
-              style={{ left: bar * pxPerBar + b * (pxPerBar / 4), height: b === 2 ? 7 : 4, backgroundColor: 'rgba(255,255,255,0.08)' }}
-            />
-          ))}
-        </React.Fragment>
+  // ── Ruler: only what is on screen, with finer lines the closer you are ───────
+  const rulerMarks = useMemo(() => {
+    const marks: React.ReactNode[] = [];
+    const every = Math.max(1, 2 ** Math.ceil(Math.log2(36 / pxPerBar))); // room for the numbers
+    const lines = gridBeats < BEATS_PER_BAR ? gridBeats : BEATS_PER_BAR * every;
+    const last = Math.min(totalBars * BEATS_PER_BAR, view.to / pxPerBeat);
+    for (let i = Math.floor(view.from / pxPerBeat / lines); i * lines < last; i++) {
+      const beat = i * lines;
+      const bar = beat % BEATS_PER_BAR === 0;
+      const wholeBeat = beat % 1 === 0;
+      marks.push(
+        <div key={i} className="absolute bottom-0 w-px pointer-events-none"
+          style={{ left: beat * pxPerBeat, height: bar ? '100%' : wholeBeat ? 10 : beat % 0.25 === 0 ? 6 : 3, backgroundColor: bar ? 'rgba(6,182,212,0.3)' : 'rgba(255,255,255,0.22)' }}
+        />,
       );
-    }), [totalBars, pxPerBar]);
+      if (bar || (wholeBeat && pxPerBeat > 60) || (beat % 0.25 === 0 && pxPerBeat > 300)) {
+        const inBar = beat % BEATS_PER_BAR;
+        marks.push(
+          <span key={`n${i}`} className={cn('absolute bottom-1 ml-1 text-[10px] font-mono select-none pointer-events-none', bar ? 'text-cyan-400/80 font-semibold' : 'text-gray-500')}
+            style={{ left: beat * pxPerBeat }}
+          >
+            {Math.floor(beat / BEATS_PER_BAR) + 1}{!bar && `.${Math.floor(inBar) + 1}`}{!wholeBeat && `.${(inBar % 1) * 4 + 1}`}
+          </span>,
+        );
+      }
+    }
+    return marks;
+  }, [totalBars, pxPerBar, pxPerBeat, gridBeats, view]);
+  const laneGrid = useMemo(() => {
+    const line = (every: number, alpha: number) => `repeating-linear-gradient(90deg, rgba(6,182,212,${alpha}) 0 1px, transparent 1px ${every}px)`;
+    return [line(pxPerBar * 4, 0.12), ...(pxPerBar >= 20 ? [line(pxPerBar, 0.06)] : []), ...(gridBeats < BEATS_PER_BAR ? [line(gridBeats * pxPerBeat, 0.04)] : [])].join(', ');
+  }, [pxPerBar, pxPerBeat, gridBeats]);
 
   const playheadLeft = HEADER_W + playheadBar * pxPerBar;
 
@@ -663,14 +626,15 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
         <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-cyan-500/40">Arrangement</span>
 
         <div className="flex items-center gap-1">
-          <button onClick={() => setZoom(z => Math.max(MIN_ZOOM, +(z - 0.25).toFixed(2)))}
+          <button onClick={() => zoomTo(zoom / ZOOM_STEP)}
             className="p-1 rounded hover:bg-white/10 text-gray-600 hover:text-white transition-colors" title="Zoom out">
             <ZoomOut className="w-3 h-3" />
           </button>
-          <input type="range" aria-label="Zoom" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
-            onChange={e => setZoom(Number(e.target.value))}
-            className="w-20 h-1 accent-cyan-400 cursor-pointer" />
-          <button onClick={() => setZoom(z => Math.min(MAX_ZOOM, +(z + 0.25).toFixed(2)))}
+          <input type="range" aria-label="Zoom" min={Math.log2(MIN_ZOOM)} max={Math.log2(MAX_ZOOM)} step="any" value={Math.log2(zoom)}
+            title="Zoom (Ctrl + mouse wheel zooms where you point)"
+            onChange={e => zoomTo(2 ** Number(e.target.value))}
+            className="w-28 h-1 accent-cyan-400 cursor-pointer" />
+          <button onClick={() => zoomTo(zoom * ZOOM_STEP)}
             className="p-1 rounded hover:bg-white/10 text-gray-600 hover:text-white transition-colors" title="Zoom in">
             <ZoomIn className="w-3 h-3" />
           </button>
@@ -678,7 +642,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
 
         <div className="w-px h-4 bg-white/10 mx-1" />
 
-        <UndoRedoToolbar />
+        <UndoRedoControls onUndo={onUndo} onRedo={onRedo} canUndo={canUndo} canRedo={canRedo} />
 
         <div className="w-px h-4 bg-white/10 mx-1" />
 
@@ -721,7 +685,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
       <input ref={colorInputRef} type="color" aria-label="Track colour" className="sr-only" onChange={onColorChange} />
 
       {/* ── Main scrollable viewport ──────────────────────────────────────────── */}
-      <div ref={outerRef} className="flex-1 overflow-auto relative">
+      <div ref={outerRef} className="flex-1 overflow-auto relative" onScroll={measureView}>
         {/* Inner logical canvas */}
         <div className="relative" style={{ width: HEADER_W + totalW, minHeight: 200 }}>
 
@@ -734,16 +698,18 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
             <div className="relative flex-1 border-b border-white/[0.06] overflow-hidden"
               style={{ width: totalW, backgroundColor: '#07090e', cursor: 'crosshair' }}
               onPointerDown={e => {
+                if (e.button !== 0) return;
+                const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+                // A click moves the playhead. With Loop on, a drag draws the region.
+                seek(snapBeat(x / pxPerBeat, e.altKey));
                 if (!loop.enabled) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                const barX = Math.max(0, Math.floor((e.clientX - rect.left) / pxPerBar));
-                loopDragRef.current = { startClientX: e.clientX, startBar: barX };
+                loopDragRef.current = { startClientX: e.clientX, startBar: Math.max(0, Math.floor(x / pxPerBar)) };
                 e.currentTarget.setPointerCapture(e.pointerId);
-                setLoop({ enabled: true, start: barX * 4, end: (barX + 2) * 4 });
               }}
               onPointerMove={e => {
                 if (!loopDragRef.current || !loop.enabled) return;
                 const dx = e.clientX - loopDragRef.current.startClientX;
+                if (Math.abs(dx) < 4) return;
                 const deltaBars = dx / pxPerBar;
                 const s = loopDragRef.current.startBar;
                 const endBar = Math.max(s + 1, Math.round(s + deltaBars));
@@ -788,7 +754,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
             const sendB      = (track as any).sendB  ?? -60;
             const lowEq      = (track as any).lowEq  ?? 0;
             const highEq     = (track as any).highEq ?? 0;
-            const trackClips = getClips(track);
+            const pieces     = piecesByTrack.get(track.id) ?? [];
             const autoParam  = autoParams[track.id] ?? 'volume';
 
             return (
@@ -800,8 +766,8 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                 {/* ── Sticky track header ───────────────────────────────────────── */}
                 <div
                   className={cn(
-                    'sticky left-0 z-20 flex-shrink-0 flex flex-col group relative cursor-pointer transition-colors',
-                    isSelected ? 'bg-white/[0.05]' : 'bg-[#06080f] hover:bg-white/[0.025]'
+                    'sticky left-0 z-20 flex-shrink-0 flex flex-col group cursor-pointer transition-colors',
+                    isSelected ? 'bg-[#12141b]' : 'bg-[#06080f] hover:bg-[#0c0e15]'
                   )}
                   style={{ width: HEADER_W, height: rh, borderRight: '1px solid rgba(255,255,255,0.06)' }}
                 >
@@ -851,7 +817,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                     </div>
 
                     {/* Control buttons (visible on hover) */}
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                    <div className={cn("flex items-center gap-0.5 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex-shrink-0", track.muted || track.solo ? "opacity-100" : "opacity-0")}>
                       <button
                         onClick={e => { e.stopPropagation(); updateTrack(track.id, { muted: !(track as any).muted } as any); }}
                         className={cn('w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center transition-colors',
@@ -966,37 +932,25 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                     // Double-click on empty lane area → add new clip
                     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                     const bar = Math.floor((e.clientX - rect.left) / pxPerBar);
-                    const onExisting = trackClips.some(c => {
-                      const s = clipStart(c); const l = clipLen(c);
-                      return bar >= s && bar < s + l;
-                    });
-                    if (!onExisting) {
-                      const newClip: DAWClip = { id: `${track.id}-${Date.now()}`, startBar: bar, lengthBars: 4, notes: [] };
-                      updateTrack(track.id, { clips: [...trackClips, newClip] } as any);
-                    }
+                    applyEdit(track, addEmptyClip(track, bar * BEATS_PER_BAR, 4 * BEATS_PER_BAR));
                   }}
                 >
                   {/* Row area (ROW_H) */}
-                  <div className="relative" style={{ height: ROW_H, flexShrink: 0 }}>
-                    {/* Grid lines */}
-                    {Array.from({ length: totalBars }, (_, bar) => bar % 4 === 0 && (
-                      <div key={bar} className="absolute top-0 bottom-0 w-px pointer-events-none"
-                        style={{ left: bar * pxPerBar, backgroundColor: 'rgba(6,182,212,0.06)' }}
-                      />
-                    ))}
-
+                  <div className="relative" style={{ height: ROW_H, flexShrink: 0, backgroundImage: laneGrid }}>
                     {/* ── Clips (multiple) ───────────────────────────────────────── */}
-                    {trackClips.map(clip => {
-                      const cStart = clipStart(clip);
-                      const cLen   = clipLen(clip);
-                      const cW     = Math.max(18, cLen * pxPerBar);
-                      const clipNotes = clip.notes ?? [];
+                    {pieces.map(piece => {
+                      const { clip } = piece;
+                      const { startBeat, endBeat } = placeOf(clip);
+                      const left = startBeat * pxPerBeat;
+                      const cW   = Math.max(4, (endBeat - startBeat) * pxPerBeat);
+                      if (left > view.to || left + cW < view.from) return null;
                       return (
                         <div
                           key={clip.id}
+                          data-clip={clip.id}
                           className={cn('absolute rounded overflow-hidden touch-none select-none hover:brightness-110 active:cursor-grabbing')}
                           style={{
-                            left:            cStart * pxPerBar,
+                            left,
                             width:           cW,
                             height:          innerH,
                             top:             6,
@@ -1020,31 +974,33 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                             startDrag(e, 'move', track, clip);
                           }}
                           onPointerMove={e => onDragMove(e, clip)}
-                          onPointerUp={e => onDragEnd(e, track, clip)}
+                          onPointerUp={() => onDragEnd(track, clip)}
+                          onPointerCancel={() => { dragRef.current = null; setLocalPos({}); }}
                           onDoubleClick={e => { e.stopPropagation(); openEditor(track); }}
                           onContextMenu={e => {
                             e.preventDefault();
                             e.stopPropagation();
                             setSelectedClipIds(new Set([clip.id]));
-                            setContextMenu({ x: e.clientX, y: e.clientY, trackId: track.id, clipId: clip.id });
+                            const beat = clip.startBeat + (e.clientX - e.currentTarget.getBoundingClientRect().left) / pxPerBeat;
+                            setContextMenu({ x: e.clientX, y: e.clientY, trackId: track.id, clipId: clip.id, beat: snapBeat(beat, e.altKey) });
                           }}
                         >
                           <div className="absolute top-0 left-0 right-0 h-[2px]" style={{ backgroundColor: color.base }} />
-                          <div className="absolute top-1.5 left-2 text-xs font-semibold pointer-events-none truncate"
-                            style={{ color: color.base, maxWidth: cW - 30, opacity: 0.9 }}>
+                          <div className="absolute top-1.5 text-xs font-semibold pointer-events-none truncate"
+                            style={{ left: 8, color: color.base, maxWidth: cW - 30, opacity: 0.9 }}>
                             {track.name}
                           </div>
-                          {clipNotes.length > 0 && cW > 16 && (
-                            <div className="absolute left-0 right-0 bottom-1" style={{ top: 20 }}>
-                              <MiniNoteCanvas notes={clipNotes} width={Math.max(2, cW - 2)} height={Math.max(8, innerH - 24)} color={color.base} />
+                          {piece.notes.length > 0 && cW > 16 && (
+                            <div className="absolute left-0 bottom-1 pointer-events-none" style={{ top: 20 }}>
+                              <MiniNotes piece={piece} view={view} pxPerBeat={pxPerBeat} height={Math.max(8, innerH - 24)} color={color.base} />
                             </div>
                           )}
-                          {clip.audioUrl && cW > 16 && (
+                          {clip.audioUrl && (
                             <div className="absolute left-0 right-0 bottom-1 pointer-events-none" style={{ top: 20 }}>
-                              <ClipWaveformCanvas audioUrl={clip.audioUrl} width={Math.max(2, cW - 2)} height={Math.max(8, innerH - 24)} color={color.base} />
+                              <ClipWaveform clip={clip} view={view} pxPerBeat={pxPerBeat} beatSec={60 / tempo} height={Math.max(8, innerH - 24)} color={color.base} />
                             </div>
                           )}
-                          {clipNotes.length === 0 && !clip.audioUrl && cW > 60 && (
+                          {piece.notes.length === 0 && !clip.audioUrl && cW > 60 && (
                             <div className="absolute inset-0 top-5 flex items-center justify-center text-[9px] pointer-events-none"
                               style={{ color: color.base, opacity: 0.22 }}>
                               double-click to edit
@@ -1056,7 +1012,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                             style={{ backgroundColor: `${color.base}18` }}
                             onPointerDown={e => { e.stopPropagation(); startDrag(e, 'resize', track, clip); }}
                             onPointerMove={e => onDragMove(e, clip)}
-                            onPointerUp={e => onDragEnd(e, track, clip)}
+                            onPointerUp={() => onDragEnd(track, clip)}
                           >
                             <GripVertical className="w-2 h-2 rotate-90 opacity-40" style={{ color: color.base }} />
                           </div>
@@ -1069,8 +1025,8 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                   {isAutoOpen && (
                     <div className="flex flex-shrink-0">
                       {/* Param selector (sticky left) */}
-                      <div className="sticky left-0 z-10 flex-shrink-0 flex flex-col items-center justify-center gap-1 px-1 border-r border-white/[0.06] bg-[#06080f]"
-                        style={{ width: HEADER_W, height: AUTO_LANE_H }}>
+                      <div className="sticky z-10 flex-shrink-0 flex flex-col items-center justify-center gap-1 px-1 border-r border-white/[0.06] bg-[#06080f]"
+                        style={{ left: HEADER_W, width: 96, marginRight: -96, height: AUTO_LANE_H }}>
                         <span className="text-[8px] font-mono text-gray-700 uppercase tracking-wider">Auto</span>
                         <select
                           value={autoParam}
@@ -1090,6 +1046,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                         totalBars={totalBars}
                         playheadBar={playheadBar}
                         color={color.base}
+                        view={view}
                         onChange={pts => setAutoPoints(track, autoParam, pts)}
                       />
                     </div>
@@ -1217,9 +1174,7 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <VerticalPianoRoll
-                selectedTrack={editorTrackId}
-              />
+              {renderEditor(editorTrackId)}
             </div>
           </div>
         </>
@@ -1228,8 +1183,8 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
       {/* ── Clip Context Menu ──────────────────────────────────────────────── */}
       {contextMenu && (() => {
         const cmTrack = tracks.find(t => t.id === contextMenu.trackId);
-        const cmClip = cmTrack ? getClips(cmTrack).find(c => c.id === contextMenu.clipId) : null;
-        if (!cmTrack || !cmClip) return null;
+        const cmPiece = piecesByTrack.get(contextMenu.trackId)?.find(p => p.clip.id === contextMenu.clipId);
+        if (!cmTrack || !cmPiece) return null;
         return (
           <div
             className="fixed z-[999] bg-[#0a0e17] border border-cyan-500/20 rounded-lg shadow-2xl py-1 min-w-[160px]"
@@ -1237,34 +1192,40 @@ export function DawArrangementView({ onOpenEditor, onAddTrack }: DawArrangementV
             onClick={e => e.stopPropagation()}
           >
             <button
-              onClick={() => { handleCopyClip(cmTrack.id, cmClip); setContextMenu(null); }}
+              onClick={() => { copiedPiece = cmPiece; setContextMenu(null); }}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
             >
               <Copy className="w-3 h-3" /> Copy <span className="ml-auto text-gray-600 text-[10px]">Ctrl+C</span>
             </button>
             <button
-              onClick={() => { handlePasteClip(cmTrack.id, Math.round(position / beatsPerBar)); setContextMenu(null); }}
-              disabled={!hasClipboardContent()}
+              onClick={() => { handlePaste(cmTrack, snapBeat(position)); setContextMenu(null); }}
+              disabled={!copiedPiece}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             >
               <ClipboardPaste className="w-3 h-3" /> Paste at Playhead <span className="ml-auto text-gray-600 text-[10px]">Ctrl+V</span>
             </button>
             <button
-              onClick={() => { handleDuplicateClip(cmTrack, cmClip); setContextMenu(null); }}
+              onClick={() => { handleDuplicate(cmTrack, cmPiece); setContextMenu(null); }}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
             >
               <CopyPlus className="w-3 h-3" /> Duplicate <span className="ml-auto text-gray-600 text-[10px]">Ctrl+D</span>
             </button>
             <div className="border-t border-white/[0.06] my-0.5" />
             <button
-              onClick={() => { handleSplitClip(cmTrack, cmClip); setContextMenu(null); }}
+              onClick={() => { handleSplit(cmTrack, cmPiece.clip.id, contextMenu.beat); setContextMenu(null); }}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
             >
-              <Scissors className="w-3 h-3" /> Split at Playhead <span className="ml-auto text-gray-600 text-[10px]">S</span>
+              <Scissors className="w-3 h-3" /> Cut here
+            </button>
+            <button
+              onClick={() => { handleSplit(cmTrack, cmPiece.clip.id, position); setContextMenu(null); }}
+              className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
+            >
+              <Scissors className="w-3 h-3" /> Cut at Playhead <span className="ml-auto text-gray-600 text-[10px]">S</span>
             </button>
             <div className="border-t border-white/[0.06] my-0.5" />
             <button
-              onClick={() => { handleDeleteClip(cmTrack, cmClip.id); setContextMenu(null); }}
+              onClick={() => { handleDelete(cmPiece.clip.id); setContextMenu(null); }}
               className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors"
             >
               <Trash className="w-3 h-3" /> Delete <span className="ml-auto text-gray-600 text-[10px]">Del</span>

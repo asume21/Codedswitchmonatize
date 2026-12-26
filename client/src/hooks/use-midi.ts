@@ -78,7 +78,15 @@ const COMMON_CC_MAPPINGS: Record<number, { name: string; typical: string }> = {
   23: { name: 'Slider/Knob', typical: 'custom' },
 };
 
-export function useMIDI() {
+interface MIDINoteHandlers {
+  onNoteOn?: (midiNote: number, velocity: number) => void;
+  onNoteOff?: (midiNote: number) => void;
+}
+
+/** Handlers get every note; `lastNote` can skip one when two arrive before a render. */
+export function useMIDI(handlers?: MIDINoteHandlers) {
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
   const [midiAccess, setMidiAccess] = useState<any | null>(null);
   const [connectedDevices, setConnectedDevices] = useState<MIDIDevice[]>([]);
   const [isSupported, setIsSupported] = useState(false);
@@ -298,6 +306,7 @@ export function useMIDI() {
 
       setActiveNotes((prev) => new Set(Array.from(prev).concat(midiNote)));
       setLastNote({ note: midiNote, velocity, channel });
+      handlersRef.current?.onNoteOn?.(midiNote, velocity);
 
       // If in drum mode, skip instrument sounds (let beat maker handle it)
       if (globalDrumMode) {
@@ -349,6 +358,7 @@ export function useMIDI() {
       return newSet;
     });
     setLastNoteOff({ note: midiNote, velocity: 0, channel });
+    handlersRef.current?.onNoteOff?.(midiNote);
 
     // ─── EXPRESSIVE ENGINE: NoteOff (triggers Release phase) ───
     const { note, octave } = noteNumberToName(midiNote);

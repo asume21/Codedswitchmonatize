@@ -11,7 +11,9 @@ import type { StudioTrack } from '@/hooks/useTracks';
 import { arrangementScheduler } from './arrangementScheduler';
 import type { NoteVoice } from './editorInstrumentPlayer';
 import { pianoRollScheduler } from './pianoRollScheduler';
-import { createArrangementClip, type ArrangementClip } from '@/types/studioTracks';
+import { readSlide, type NoteSlide } from '@/organism/performance/noteSound';
+import type { ArrangementClip } from '@/types/studioTracks';
+import { clipsOf, trackAudioUrl } from './trackClips';
 
 const SAMPLE_RATE = 48000;
 /** Room for the last note to ring out. */
@@ -30,6 +32,9 @@ export interface PlannedNote {
   level: number;
   startSec: number;
   durationSec: number;
+  slide?: NoteSlide;
+  /** The drums the beat was made with. */
+  kit?: unknown;
 }
 
 export interface PlannedClip {
@@ -48,20 +53,23 @@ export interface ProjectPlan {
   trackIds: string[];
 }
 
-const audioUrlOf = (t: StudioTrack): string | undefined =>
-  t.audioUrl || (t.payload as { audioUrl?: string } | undefined)?.audioUrl || undefined;
+/** Solo is for the whole project: one soloed track silences every other, notes or audio. */
+export function audibleTracks<T extends { muted?: boolean; solo?: boolean }>(tracks: T[]): T[] {
+  const solo = tracks.some((t) => t.solo && !t.muted);
+  return tracks.filter((t) => !t.muted && (!solo || t.solo));
+}
+
+/** How many 16ths the notes repeat over: whole bars, and never fewer than chosen in the piano roll. */
+export function gridStepsFor(tracks: { notes?: any[] }[], chosen: number): number {
+  let end = 0;
+  for (const t of tracks) for (const n of t.notes ?? []) end = Math.max(end, Math.ceil((n.step ?? 0) + (n.length ?? 1)));
+  return Math.max(Math.ceil(end / 16) * 16, chosen, 16);
+}
 
 /** The audio an audio track plays. MIX's Play registers exactly these. */
 export function audioClipsOf(track: StudioTrack, lengthBeats?: number): ArrangementClip[] {
-  const audioUrl = audioUrlOf(track);
-  if (!audioUrl) return [];
-  const startBeat = (track.startBar ?? 0) * 4;
-  const own = track.clips?.filter((c) => c.type === 'audio' && c.audioUrl) ?? [];
-  const clips = own.length ? own : [createArrangementClip({
-    id: `track-audio-${track.id}`, name: track.name, type: 'audio', audioUrl,
-    startBeat, endBeat: startBeat + (lengthBeats ?? (track.lengthBars ?? 4) * 4),
-  })];
-  return clips.map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) }));
+  if (!trackAudioUrl(track)) return [];
+  return clipsOf(track, lengthBeats).map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) }));
 }
 
 export function planProject(
@@ -73,13 +81,12 @@ export function planProject(
 ): ProjectPlan {
   const beatSec = 60 / bpm;
   const stepSec = beatSec / 4;
-  const audible = tracks.filter((t) => !t.muted);
-  const audioSolo = audible.some((t) => t.solo && audioUrlOf(t));
+  const audible = audibleTracks(tracks);
 
   const clips = audible
-    .filter((t) => audioUrlOf(t) && (!audioSolo || t.solo))
+    .filter((t) => trackAudioUrl(t))
     .flatMap((t) => {
-      const seconds = t.data?.lengthUnknown ? audioSeconds[audioUrlOf(t)!] : undefined;
+      const seconds = t.data?.lengthUnknown ? audioSeconds[trackAudioUrl(t)!] : undefined;
       return audioClipsOf(t, seconds === undefined ? undefined : seconds / beatSec)
         .map((clip): PlannedClip => ({ trackId: t.id, trackName: t.name, clip }));
     });
@@ -102,9 +109,12 @@ export function planProject(
         const startSec = passSec + (n.step ?? 0) * stepSec;
         const durationSec = (n.length ?? 1) * stepSec;
         endSec = Math.max(endSec, startSec + durationSec);
+        const slide = readSlide((n as { slide?: unknown }).slide);
         notes.push({
           trackId: t.id, note: n.note ?? 'C', octave: n.octave ?? 4, instrument: t.instrument || 'piano',
           level: volume * ((n.velocity ?? 100) / 100), startSec, durationSec,
+          ...(slide ? { slide } : {}),
+          ...(t.data?.kit ? { kit: t.data.kit } : {}),
         });
       }
     }
@@ -126,7 +136,7 @@ export function planProject(
 export async function planCurrentProject(tracks: StudioTrack[], bpm: number): Promise<ProjectPlan> {
   const audioSeconds: Record<string, number> = {};
   await Promise.all(tracks.map(async (t) => {
-    const url = audioUrlOf(t);
+    const url = trackAudioUrl(t);
     if (!url || t.muted || !t.data?.lengthUnknown) return;
     const buffer = await arrangementScheduler.loadAudioBuffer(url);
     if (buffer) audioSeconds[url] = buffer.duration;
@@ -156,7 +166,7 @@ export async function renderPlan(plan: ProjectPlan, onlyTrack?: string): Promise
   // Imported here because it switches the audio engine on; planning a project must not.
   const { voiceForNote } = await import('./editorInstrumentPlayer');
   const voices: Array<NoteVoice | null> = [];
-  for (const n of notes) voices.push(await voiceForNote(n, n.instrument, n.level));
+  for (const n of notes) voices.push(await voiceForNote(n, n.instrument, n.level, n.kit));
 
   const context = new Tone.OfflineContext(2, plan.durationSec, SAMPLE_RATE);
   const nodes: Array<{ dispose(): unknown }> = [];
@@ -200,28 +210,50 @@ export async function renderPlan(plan: ProjectPlan, onlyTrack?: string): Promise
   });
 
   // One 808 rings at a time, whichever track it is on.
-  let ringing: { choke: Tone.Gain; startSec: number } | null = null;
+  let ringing: { choke: Tone.Gain; source: Tone.ToneBufferSource; rate: number; startSec: number; endSec: number } | null = null;
+  const slideRate = (source: Tone.ToneBufferSource, from: number, to: number, at: number, sec: number) => {
+    source.playbackRate.setValueAtTime(from, at);
+    source.playbackRate.exponentialRampToValueAtTime(to, at + sec);
+  };
   notes.forEach((n, i) => {
     const voice = voices[i];
     if (!voice) { missing.add(n.instrument); return; }
     let out = outputFor(n.trackId);
+    const endSec = n.startSec + n.durationSec;
+    const held = voice.mono && ringing && ringing.startSec < n.startSec ? ringing : null;
+    const slideFrom = held && n.slide && held.endSec >= n.startSec - 0.03 ? held : null;
+    if (slideFrom && !n.slide!.strike) {
+      // Same as the band's 808: no new hit, the ringing one bends to this pitch.
+      slideRate(slideFrom.source, slideFrom.rate, voice.rate, n.startSec, n.slide!.sec);
+      slideFrom.rate = voice.rate;
+      slideFrom.endSec = Math.max(slideFrom.endSec, endSec);
+      slideFrom.source.stop(slideFrom.endSec);
+      return;
+    }
+    let choke: Tone.Gain | undefined;
     if (voice.mono) {
-      if (ringing && ringing.startSec < n.startSec) {
-        ringing.choke.gain.setValueAtTime(1, n.startSec);
-        ringing.choke.gain.linearRampToValueAtTime(0, n.startSec + 0.02);
+      if (held) {
+        held.choke.gain.setValueAtTime(1, n.startSec);
+        held.choke.gain.linearRampToValueAtTime(0, n.startSec + 0.02);
       }
-      const choke = new Tone.Gain({ context, gain: 1 }).connect(out);
-      ringing = { choke, startSec: n.startSec };
+      choke = new Tone.Gain({ context, gain: 1 }).connect(out);
       nodes.push(choke);
       out = choke;
     }
-    const source = new Tone.ToneBufferSource({
-      context, url: voice.buffer, playbackRate: voice.rate, curve: 'exponential',
-      fadeIn: voice.fadeIn, fadeOut: voice.fadeOut,
-    }).connect(out);
-    source.start(n.startSec, 0, undefined, voice.gain);
-    if (!voice.oneShot) source.stop(n.startSec + n.durationSec);
-    nodes.push(source);
+    for (const sound of voice.layer ? [voice, voice.layer] : [voice]) {
+      const source = new Tone.ToneBufferSource({
+        context, url: sound.buffer, playbackRate: sound.rate, curve: sound.oneShot ? 'linear' : 'exponential',
+        fadeIn: sound.fadeIn, fadeOut: sound.fadeOut,
+      }).connect(out);
+      source.start(n.startSec, 0, undefined, sound.gain);
+      if (!sound.oneShot) source.stop(endSec);
+      else if (sound.maxSec !== undefined) source.stop(n.startSec + sound.maxSec);
+      nodes.push(source);
+      if (choke) {
+        if (slideFrom) slideRate(source, slideFrom.rate, sound.rate, n.startSec, n.slide!.sec);
+        ringing = { choke, source, rate: sound.rate, startSec: n.startSec, endSec };
+      }
+    }
   });
 
   try {

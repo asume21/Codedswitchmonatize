@@ -49,6 +49,17 @@ describe('sending an Organism beat to MIX', () => {
     expect(snap.instruments).toEqual({ drum: 'bundled:x', texture: 'SK_Organ01' });
   });
 
+  it('carries the drums the band picked and how its 808 slides', () => {
+    const tight = { url: '/assets/drums/tight.wav', rate: 1.05 };
+    const kick = (step: number, sound?: PerfNote['sound']) => play('drum', step, { midi: null, drum: 'kick', sound });
+    const snap = bridgeOrganismToStore([
+      ...kick(0, { url: '/assets/drums/early.wav', rate: 1 }), ...kick(4, tight), ...kick(8, tight), ...kick(12),
+      ...play('bass', 0), ...play('bass', 4, { slide: { sec: 0.12 } }),
+    ])!;
+    expect(snap.kit).toEqual({ kick: tight });
+    expect(snap.tracks.bass.map((n) => n.slide)).toEqual([undefined, { sec: 0.12 }]);
+  });
+
   it('sends nothing when nothing was played', () => {
     expect(bridgeOrganismToStore([])).toBeNull();
     expect(useProjectInbox.getState().items).toHaveLength(0);

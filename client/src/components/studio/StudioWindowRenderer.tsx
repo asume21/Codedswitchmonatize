@@ -1,7 +1,6 @@
 import React from 'react';
 import { useWindowManager, STUDIO_WINDOWS } from '@/contexts/WindowManagerContext';
 import FloatingWindow from '@/components/studio/FloatingWindow';
-import UndoRedoControls from '@/components/studio/UndoRedoControls';
 import { Save, Undo2, Sliders, Music, Mic, Scissors, Snowflake, Wand2 } from 'lucide-react';
 
 const ProjectManagerPanel = React.lazy(() => import('@/components/studio/ProjectManagerPanel'));
@@ -71,13 +70,6 @@ export default function StudioWindowRenderer(props: StudioWindowRendererProps) {
             getProjectData={props.getProjectData}
             onClose={() => closeWindow('project-manager')}
           />
-        );
-
-      case 'undo-history':
-        return (
-          <div className="p-3">
-            <UndoRedoControls />
-          </div>
         );
 
       case 'mixer':

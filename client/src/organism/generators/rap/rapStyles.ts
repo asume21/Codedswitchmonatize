@@ -11,6 +11,7 @@
 // (see design_handoff_rap_beats/README.md, step 10).
 
 import type { InstrumentPerformerId } from '../../performers/types'
+import { hashString, mulberry32 } from '../freeplay/utils'
 
 export type HatEngine =
   | 'eighths'        // straight or swung 8ths, accent on the beat
@@ -222,6 +223,88 @@ export function setActiveRapStyle(style: RapStyle | null): boolean {
 /** THE way to read a rap style: every part must go through here, or it plays
  *  the plain family while the rest of the band plays the type beat. */
 export function getRapStyle(subGenre: string): RapStyle | null {
-  if (activeStyle?.id === subGenre) return activeStyle
-  return RAP_STYLES[subGenre] ?? null
+  const style = activeStyle?.id === subGenre ? activeStyle : RAP_STYLES[subGenre]
+  if (!style) return null
+  return take === null ? style : styleForTake(style, take)
+}
+
+// ── What changes from beat to beat ───────────────────────────────────
+//
+// A style used to be ONE kick pattern and two or three chord loops, so every
+// beat in it was mostly the last one (the user, 2026-12-26: "I have heard most
+// of it more than once"). Each beat now picks from these. The style's own
+// pattern is always the first choice, so its approved sound is still there.
+// First drafts by the rules of each style: calibrate by ear.
+
+type KickPair = readonly [number[], number[]]
+
+const MORE_KICKS: Record<string, readonly KickPair[]> = {
+  'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
+  'aftermath': [[[0, 8, 10], [0, 6, 8]], [[0, 3, 10], [0, 3, 8, 10]], [[0, 6, 10], [0, 10, 14]], [[0, 2, 10], [0, 2, 6, 10]]],
+  'west-coast': [[[0, 10], [0, 6, 10, 14]], [[0, 3, 10], [0, 3, 7, 10]], [[0, 6, 8], [0, 6, 10]], [[0, 8, 10], [0, 3, 8, 14]]],
+  'trap': [[[0, 6, 10], [0, 6, 11, 14]], [[0, 3, 10], [0, 3, 10, 14]], [[0, 6, 14], [0, 3, 6, 10]], [[0, 10], [0, 6, 10, 14]], [[0, 3, 6], [0, 3, 11, 14]]],
+  'dirty-south': [[[0, 6, 10], [0, 3, 6, 10, 14]], [[0, 3, 8, 10], [0, 3, 10]], [[0, 3, 6, 8], [0, 6, 8, 14]], [[0, 7, 10], [0, 3, 7, 10]]],
+  'drill': [[[0, 3, 10], [0, 6, 10]], [[0, 6, 11], [0, 3, 11, 14]], [[0, 10], [0, 6, 14]], [[0, 3, 6], [0, 10, 13]]],
+  'detroit': [[[0, 2, 6, 10, 14], [0, 3, 6, 10, 13]], [[0, 3, 7, 10, 12], [0, 3, 6, 11, 14]], [[0, 3, 6, 11], [0, 3, 6, 9, 12]], [[0, 4, 6, 10, 14], [0, 3, 6, 10, 14]]],
+  'lo-fi': [[[0, 10], [0, 7, 10]], [[0, 3, 10], [0, 10, 14]], [[0, 6, 10], [0, 7, 10]], [[0, 2, 10], [0, 10, 11]]],
+}
+
+/** By scale, because the same step is a home chord in one and a clash in another. */
+const MORE_CHORDS: ReadonlyArray<readonly [scale: number[], loops: number[][]]> = [
+  [MINOR, [[0, 5], [0, 3], [0, 6], [0, 2], [0, 4], [0, 5, 6, 0], [0, 6, 5, 6], [0, 3, 5, 6], [0, 5, 2, 6]]],
+  [HARM_MINOR, [[0, 5], [0, 3], [0, 4], [0, 3, 4, 0], [0, 5, 3, 4], [0, 3, 0, 5]]],
+  [DORIAN, [[0, 3], [0, 6], [0, 1], [0, 4], [0, 6, 3, 0], [0, 2, 3, 0], [0, 3, 6, 3]]],
+  [PHRYGIAN, [[0, 1], [0, 6], [0, 5], [0, 3], [0, 1, 6, 0], [0, 1, 0, 6]]],
+]
+
+const uniqueBy = <T>(items: T[]): T[] => [...new Map(items.map((x) => [JSON.stringify(x), x])).values()]
+
+/** Every kick pattern this style can play; its own comes first. */
+export function kicksFor(style: RapStyle): KickPair[] {
+  return uniqueBy<KickPair>([[style.kicksA, style.kicksB], ...(MORE_KICKS[style.id] ?? [])])
+}
+
+/** Every chord loop this style can play; its own come first. */
+export function chordsFor(style: RapStyle): number[][] {
+  const more = MORE_CHORDS.find(([scale]) => String(scale) === String(style.scale))?.[1] ?? []
+  return uniqueBy([...style.progressions, ...more])
+}
+
+/** These numbers land seed 404, the trap beat the user approved, on its own kicks, chords and chord rhythm. */
+const KICK_PART = 8
+const CHORD_PART = 4
+const COMP_PART = 18
+const pickIndex = (count: number, part: number, seed: number): number =>
+  Math.floor(mulberry32(hashString(`take:${part}:${seed}`))() * count)
+
+export const kickIndex = (count: number, seed: number): number => pickIndex(count, KICK_PART, seed)
+export const chordIndex = (count: number, seed: number): number => pickIndex(count, CHORD_PART, seed)
+export const kicksForTake = (style: RapStyle, seed: number): KickPair => {
+  const all = kicksFor(style)
+  return all[kickIndex(all.length, seed)]
+}
+export const chordsForTake = (style: RapStyle, seed: number): number[] => {
+  const all = chordsFor(style)
+  return all[chordIndex(all.length, seed)]
+}
+
+/** How the chords are hit: each turn moves every section on to another rhythm. 0 = as first written. */
+export const COMP_TURNS = 8
+export const compTurnFor = (seed: number): number => pickIndex(COMP_TURNS, COMP_PART, seed)
+export const getCompTurn = (): number => (take === null ? 0 : compTurnFor(take))
+
+/** The beat being played, as its seed. Null = the plain style, as written above. */
+let take: number | null = null
+let made: { style: RapStyle; take: number; result: RapStyle } | null = null
+
+export const getStyleTake = (): number | null => take
+export function setStyleTake(seed: number | null): void {
+  take = seed
+}
+
+function styleForTake(style: RapStyle, seed: number): RapStyle {
+  if (made?.style === style && made.take === seed) return made.result
+  const [kicksA, kicksB] = kicksForTake(style, seed)
+  made = { style, take: seed, result: { ...style, kicksA, kicksB, progressions: [chordsForTake(style, seed)] } }
+  return made.result
 }

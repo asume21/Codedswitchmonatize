@@ -68,6 +68,7 @@ class ArrangementScheduler {
   private startedClipIds = new Set<string>();   // clips that have been triggered this playback
   private lastTimelineBeat = 0;
   private loopSteps: number | undefined;
+  private lastRawStep = 0;
 
   // ─── Callbacks ─────────────────────────────────────────────────────
   private songEndListeners = new Set<SongEndCallback>();
@@ -85,6 +86,14 @@ class ArrangementScheduler {
 
   /** Register or update clips for a track. Call whenever clips change. */
   setClips(trackId: string, clips: ArrangementClip[], muted = false, solo = false) {
+    // A clip cut, moved or deleted while it sounds stops; what is left of it picks up on the next step.
+    const same = (a: ArrangementClip, b?: ArrangementClip) =>
+      !!b && a.startBeat === b.startBeat && a.endBeat === b.endBeat && a.offsetBeat === b.offsetBeat && a.audioUrl === b.audioUrl;
+    for (const old of this.tracks.get(trackId)?.clips ?? []) {
+      if (same(old, clips.find((c) => c.id === old.id))) continue;
+      this.stopSources((s) => s.clipId === old.id);
+      this.startedClipIds.delete(old.id);
+    }
     this.tracks.set(trackId, { clips, muted, solo });
     // Mute and volume moves reach a clip that is already sounding.
     const now = getAudioContext()?.currentTime ?? 0;
@@ -165,6 +174,7 @@ class ArrangementScheduler {
     this.songEndBeat = songEndBeat;
     this.lastTimelineBeat = startBeat;
     this.loopSteps = loopSteps;
+    this.lastRawStep = -1;
     this.startedClipIds.clear();
     this._isRunning = true;
 
@@ -219,7 +229,14 @@ class ArrangementScheduler {
   private onStep: StepCallback = (_step, audioTime, rawStep) => {
     if (!this._isRunning) return;
 
-    // Convert rawStep (16th notes from scheduler start) to absolute timeline beat
+    // A seek or a loop region jumped: whatever was sounding belongs to the old place.
+    if (this.lastRawStep >= 0 && rawStep !== this.lastRawStep + 1) {
+      this.stopSources(() => true, audioTime);
+      this.startedClipIds.clear();
+    }
+    this.lastRawStep = rawStep;
+
+    // Convert rawStep (16ths on the timeline) to absolute timeline beat
     let timelineBeat = this.startBeat + rawStep * 0.25;
     if (this.loopSteps) {
       const patternBeats = this.loopSteps * 0.25;
@@ -382,10 +399,15 @@ class ArrangementScheduler {
   // ─── Helpers ───────────────────────────────────────────────────────
 
   private stopAllSources() {
-    for (const { source } of this.activeSources) {
-      try { source.stop(); } catch {}
-    }
-    this.activeSources = [];
+    this.stopSources(() => true);
+  }
+
+  private stopSources(which: (s: ActiveAudioSource) => boolean, at?: number) {
+    this.activeSources = this.activeSources.filter((s) => {
+      if (!which(s)) return true;
+      try { s.source.stop(at); } catch { /* already ended */ }
+      return false;
+    });
   }
 
   private findClipById(clipId: string): ArrangementClip | undefined {

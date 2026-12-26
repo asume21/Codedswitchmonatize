@@ -54,9 +54,12 @@ const initialState: TrackStoreState = {
   isSynced: true,
 };
 
+/** A function sees the track as it is when the change lands, not as it was drawn. */
+type TrackUpdates = Partial<TrackClip> | ((track: TrackClip) => Partial<TrackClip>);
+
 type Action =
   | { type: 'ADD_TRACK'; track: TrackClip }
-  | { type: 'UPDATE_TRACK'; id: string; updates: Partial<TrackClip> }
+  | { type: 'UPDATE_TRACK'; id: string; updates: TrackUpdates }
   | { type: 'REMOVE_TRACK'; id: string }
   | { type: 'SET_TRACKS'; tracks: TrackClip[] }
   | { type: 'CLEAR_TRACKS' }
@@ -82,7 +85,9 @@ function trackReducer(state: TrackStoreState, action: Action): TrackStoreState {
       return {
         ...state,
         tracks: state.tracks.map((track) =>
-          track.id === action.id ? { ...track, ...action.updates } : track
+          track.id === action.id
+            ? { ...track, ...(typeof action.updates === 'function' ? action.updates(track) : action.updates) }
+            : track
         ),
         isSynced: false,
       };
@@ -183,7 +188,7 @@ export interface TrackStoreContextValue {
   isLoading: boolean;
   isSynced: boolean;
   addTrack: (track: TrackClip) => void;
-  updateTrack: (id: string, updates: Partial<TrackClip>) => void;
+  updateTrack: (id: string, updates: TrackUpdates) => void;
   removeTrack: (id: string) => void;
   setTracks: (tracks: TrackClip[]) => void;
   clearTracks: () => void;
@@ -216,7 +221,7 @@ export function TrackStoreProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'ADD_TRACK', track });
   }, []);
 
-  const updateTrack = useCallback((id: string, updates: Partial<TrackClip>) => {
+  const updateTrack = useCallback((id: string, updates: TrackUpdates) => {
     dispatch({ type: 'UPDATE_TRACK', id, updates });
   }, []);
 

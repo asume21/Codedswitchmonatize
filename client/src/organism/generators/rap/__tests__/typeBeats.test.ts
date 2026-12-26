@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../typeBeats'
-import { getRapStyle, RAP_STYLES, setActiveRapStyle } from '../rapStyles'
+import { chordsFor, chordsForTake, compTurnFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake } from '../rapStyles'
 import { buildFreeplayDrumHits } from '../../freeplay/DrumImproviser'
 import { hashString, mulberry32 } from '../../freeplay/utils'
 import { swingForSubGenre } from '../../patterns/DrumPatternLibrary'
@@ -17,7 +17,7 @@ const kicks = (family: string) =>
     return beat * 4 + Math.floor(sub)
   })
 
-afterEach(() => { setActiveRapStyle(null) })
+afterEach(() => { setActiveRapStyle(null); setStyleTake(null) })
 
 describe('type beats', () => {
   it('replaces every genre name on the menu', () => {
@@ -38,12 +38,15 @@ describe('type beats', () => {
   })
 
   it.each(rap)('$label follows the rules every beat needs', ({ style }) => {
-    for (const bar of [style.kicksA, style.kicksB]) {
+    expect(kicksFor(style)[0]).toEqual([style.kicksA, style.kicksB])
+    expect(kicksFor(style).length).toBeGreaterThanOrEqual(5)
+    expect(chordsFor(style).length).toBeGreaterThanOrEqual(6)
+    for (const bar of kicksFor(style).flat()) {
       expect(bar).toContain(0)
       expect(bar.filter((k) => style.snares.includes(k))).toEqual([])
     }
     // A diminished chord never settles, so no loop may use one.
-    for (const degree of style.progressions.flat()) {
+    for (const degree of chordsFor(style).flat()) {
       const tone = (n: number) => style.scale[n % 7] + 12 * Math.floor(n / 7)
       expect(tone(degree + 4) - tone(degree), `degree ${degree}`).not.toBe(6)
     }
@@ -55,6 +58,21 @@ describe('type beats', () => {
     }
     // The menu sends the scale by name; an unknown one silently became minor.
     expect(Object.values(SCALES).map(String)).toContain(String(style.scale))
+  })
+
+  it('still plays the approved trap beat, note for note, on its own number', () => {
+    const { trap } = RAP_STYLES
+    expect(kicksForTake(trap, 404)).toEqual([trap.kicksA, trap.kicksB])
+    expect(chordsForTake(trap, 404)).toEqual(trap.progressions[404 % 3])
+    expect(compTurnFor(404)).toBe(0)
+  })
+
+  it('holds one kick pattern and one chord loop for the whole beat', () => {
+    setStyleTake(7)
+    const first = getRapStyle('trap')!
+    expect(first.progressions).toHaveLength(1)
+    expect(getRapStyle('trap')).toBe(first)
+    expect(kicks('trap')).toEqual(first.kicksA)
   })
 
   it('no two type beats share the same drums, harmony and band', () => {

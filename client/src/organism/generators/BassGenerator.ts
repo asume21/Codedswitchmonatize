@@ -1,5 +1,6 @@
 // Section 04 — Bass Generator
 
+import type { NoteSlide } from '../performance/noteSound'
 import * as Tone from 'tone'
 import { VoiceGate } from './VoiceGate'
 import type { LoopClip } from '@shared/loopPack'
@@ -824,7 +825,13 @@ export class BassGenerator extends GeneratorBase {
 
       const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
       const emitMidi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 36 } })()
-      emitNote({ role: 'bass', time: Math.max(0, scheduledTime), dur: durSec, midi: emitMidi, vel: pocketVelocity, voice: this.currentVoiceId() })
+      const slides808 = voice instanceof Real808BassSampler
+        && (this.currentArticulationId === DEFAULT_ARTICULATION_ID || !this.articulationOverridden)
+      const strikeSlide = event.glideMs === undefined && slides808 ? voice.getPortamento() : 0
+      const slide: NoteSlide | undefined = !slides808 ? undefined
+        : event.legato ? { sec: event.glideMs ? event.glideMs / 1000 : this.glideRate }
+        : strikeSlide > 0 ? { sec: strikeSlide, strike: true } : undefined
+      emitNote({ role: 'bass', time: Math.max(0, scheduledTime), dur: durSec, midi: emitMidi, vel: pocketVelocity, voice: this.currentVoiceId(), ...(slide ? { slide } : {}) })
 
       const noteFreq = Tone.Frequency(playableNote).toFrequency()
 
@@ -850,7 +857,7 @@ export class BassGenerator extends GeneratorBase {
           ? durSec * 0.5
           : event.slideAt16ths * 15 / (Tone.getTransport().bpm.value || 90)
         if (event.slideSemitones) {
-          emitNote({ role: 'bass', time: Math.max(0, scheduledTime) + slideAtSec, dur: Math.max(0.05, durSec - slideAtSec), midi: emitMidi + event.slideSemitones, vel: pocketVelocity, voice: this.currentVoiceId() })
+          emitNote({ role: 'bass', time: Math.max(0, scheduledTime) + slideAtSec, dur: Math.max(0.05, durSec - slideAtSec), midi: emitMidi + event.slideSemitones, vel: pocketVelocity, voice: this.currentVoiceId(), ...(slides808 ? { slide: { sec: glideSec } } : {}) })
         }
         if (voice instanceof Real808BassSampler) {
           voice.triggerAttackRelease(playableNote, event.dur, Math.max(0, scheduledTime), pocketVelocity, {

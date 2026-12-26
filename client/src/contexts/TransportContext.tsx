@@ -131,9 +131,13 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
       const deltaMs = timestamp - (lastTimestampRef.current ?? timestamp);
       lastTimestampRef.current = timestamp;
       const beatsPerMs = state.bpm / 60 / 1000;
-      let next = state.position + deltaMs * beatsPerMs;
+      // The audio clock when it is running the notes, so the playhead is where the sound is.
+      const ctx = pianoRollScheduler.isRunning ? getAudioContext() : null;
+      let next = ctx
+        ? pianoRollScheduler.timelineStepAt(ctx.currentTime) / 4
+        : state.position + deltaMs * beatsPerMs;
 
-      if (state.loop.enabled && state.loop.end > state.loop.start) {
+      if (!ctx && state.loop.enabled && state.loop.end > state.loop.start) {
         const loopLength = state.loop.end - state.loop.start;
         if (next >= state.loop.end) {
           const overflow = next - state.loop.end;
@@ -247,14 +251,14 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
 
       if (transportMode === 'arrangement') {
         // Arrangement mode: scheduler runs without wrapping (patternSteps = MAX_SAFE_INTEGER)
-        pianoRollScheduler.start(effectiveBpm, Number.MAX_SAFE_INTEGER, startAt);
-        arrangementScheduler.start(pos, songEndBeat);
+        pianoRollScheduler.start(effectiveBpm, Number.MAX_SAFE_INTEGER, startAt, pos * 4);
+        arrangementScheduler.start(0, songEndBeat);
       } else {
         // Pattern mode: wraps at patternSteps as before
         const patternSteps = pianoRollScheduler.patternSteps;
         // Audio tracks play along. Subscribed first, or they miss the first step.
         arrangementScheduler.start(0, Infinity, patternSteps);
-        pianoRollScheduler.start(effectiveBpm, patternSteps, startAt);
+        pianoRollScheduler.start(effectiveBpm, patternSteps, startAt, pos * 4);
       }
 
       // Start Tone.Transport at the same offset so Tone.js generators are in lock-step.
@@ -303,7 +307,14 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
     storeBpm(v); // store.setBpm writes Transport.bpm too — single source of truth
     pianoRollScheduler.setBpm(v);
   }, [storeBpm]);
-  const seek = useCallback((v: number) => { storeSeek(v); }, [storeSeek]);
+  const seek = useCallback((v: number) => {
+    storeSeek(v);
+    if (pianoRollScheduler.isRunning) pianoRollScheduler.seekToStep(v * 4);
+  }, [storeSeek]);
+  // The loop region repeats what is heard, not only the playhead.
+  useEffect(() => {
+    pianoRollScheduler.setLoop(loop.enabled ? { start: loop.start * 4, end: loop.end * 4 } : null);
+  }, [loop]);
   const setLoop = useCallback((cfg: Partial<LoopRegion>) => { storeSetLoop(cfg); }, [storeSetLoop]);
   const clearLoop = useCallback(() => { storeClearLoop(); }, [storeClearLoop]);
   const setTimeSignature = useCallback((sig: Partial<TimeSignature>) => { storeSetTs(sig); }, [storeSetTs]);
