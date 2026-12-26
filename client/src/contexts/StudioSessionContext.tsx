@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, ReactNode } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { studioBackupKeys } from "@/lib/studioBackupStorage";
 
 // Auto-save configuration
 const AUTO_SAVE_DELAY_MS = 2000; // Debounce delay for auto-save
@@ -93,7 +95,6 @@ interface StudioSessionProviderProps {
   children: ReactNode;
 }
 
-const STORAGE_KEY = "studioSession";
 
 const createId = () => {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto && typeof crypto.randomUUID === "function") {
@@ -103,6 +104,9 @@ const createId = () => {
 };
 
 export function StudioSessionProvider({ children }: StudioSessionProviderProps) {
+  // Per account. ProtectedRoute remounts this provider when the account changes.
+  const userId = useAuth().subscription?.userId ?? null;
+  const keys = useMemo(() => (userId ? studioBackupKeys(userId) : null), [userId]);
   const [currentSongId, setCurrentSongId] = useState<string | null>(null);
   const [currentSongName, setCurrentSongName] = useState<string | null>(null);
   const [lyrics, setLyricsState] = useState<string>("");
@@ -143,8 +147,9 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
 
   // Load persisted session on mount
   useEffect(() => {
+    if (!keys) return;
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(keys.session);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<{
         currentSongId: string | null;
@@ -199,11 +204,12 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
     } catch {
       // Ignore storage errors (e.g. private mode or malformed data)
     }
-  }, []);
+  }, [keys]);
 
   // Persist session whenever core fields change — debounced to avoid sync writes on every keystroke
   const lsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (!keys) return;
     if (lsDebounceRef.current) clearTimeout(lsDebounceRef.current);
     lsDebounceRef.current = setTimeout(() => {
       try {
@@ -217,13 +223,13 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
           melody,
           hasGeneratedMusic,
         };
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        window.localStorage.setItem(keys.session, JSON.stringify(payload));
       } catch {
         // Ignore storage errors
       }
     }, 500);
     return () => { if (lsDebounceRef.current) clearTimeout(lsDebounceRef.current); };
-  }, [currentSongId, currentSongName, lyrics, lyricsVersions, activeLyricsVersionId, pattern, melody, hasGeneratedMusic]);
+  }, [keys, currentSongId, currentSongName, lyrics, lyricsVersions, activeLyricsVersionId, pattern, melody, hasGeneratedMusic]);
 
   const setLyrics = (value: string) => {
     setLyricsState(value);
@@ -316,6 +322,7 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
 
   // Debounced save function
   const performSave = useCallback(() => {
+    if (!keys) return;
     try {
       setSaveStatus('saving');
       const payload = {
@@ -329,7 +336,7 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
         hasGeneratedMusic,
         savedAt: Date.now(),
       };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(keys.session, JSON.stringify(payload));
       setLastSavedAt(Date.now());
       setSaveStatus('saved');
       
@@ -339,7 +346,7 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
       console.error('Auto-save failed:', error);
       setSaveStatus('error');
     }
-  }, [currentSongId, currentSongName, lyrics, lyricsVersions, activeLyricsVersionId, pattern, melody, hasGeneratedMusic]);
+  }, [keys, currentSongId, currentSongName, lyrics, lyricsVersions, activeLyricsVersionId, pattern, melody, hasGeneratedMusic]);
 
   // Force immediate save
   const forceSave = useCallback(() => {
@@ -351,13 +358,14 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
 
   // Create backup
   const createBackup = useCallback(() => {
+    if (!keys) return;
     try {
-      const backupsKey = `${STORAGE_KEY}_backups`;
+      const backupsKey = keys.sessionBackups;
       const existingBackups: SessionBackup[] = JSON.parse(
         window.localStorage.getItem(backupsKey) || '[]'
       );
       
-      const currentData = window.localStorage.getItem(STORAGE_KEY);
+      const currentData = window.localStorage.getItem(keys.session);
       if (!currentData) return;
 
       const newBackup: SessionBackup = {
@@ -372,17 +380,18 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
     } catch (error) {
       console.error('Backup creation failed:', error);
     }
-  }, []);
+  }, [keys]);
 
   // Get all backups
   const getBackups = useCallback((): SessionBackup[] => {
+    if (!keys) return [];
     try {
-      const backupsKey = `${STORAGE_KEY}_backups`;
+      const backupsKey = keys.sessionBackups;
       return JSON.parse(window.localStorage.getItem(backupsKey) || '[]');
     } catch {
       return [];
     }
-  }, []);
+  }, [keys]);
 
   // Restore from backup
   const restoreBackup = useCallback((backupId: string): boolean => {

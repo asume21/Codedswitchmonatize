@@ -15,13 +15,22 @@ describe('a transport-bar recording', () => {
   });
   it('is stored at a permanent address before MIX gets it', async () => {
     upload.mockResolvedValue('/api/internal/uploads/songs%2F1-abcdef12.wav');
-    await saveRecordingToProject(take, 120, 4);
+    await saveRecordingToProject(take, 120, 4, () => true);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({ kind: 'audio', startBar: 1.5, audioUrl: '/api/internal/uploads/songs%2F1-abcdef12.wav' });
   });
+  it('is dropped if someone else is signed in by the time the upload ends', async () => {
+    let mine = true;
+    upload.mockImplementation(async () => { mine = false; return '/x.wav'; });
+    expect(await saveRecordingToProject(take, 120, 4, () => mine)).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    upload.mockClear();
+    expect(await saveRecordingToProject(take, 120, 4, () => mine)).toBeNull();
+    expect(upload).not.toHaveBeenCalled();
+  });
   it('adds nothing when the upload fails', async () => {
     upload.mockRejectedValue(new Error('offline'));
-    await expect(saveRecordingToProject(take, 120, 4)).rejects.toThrow('offline');
+    await expect(saveRecordingToProject(take, 120, 4, () => true)).rejects.toThrow('offline');
     expect(send).not.toHaveBeenCalled();
   });
 });

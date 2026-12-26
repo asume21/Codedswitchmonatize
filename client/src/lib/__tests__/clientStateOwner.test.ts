@@ -78,6 +78,22 @@ describe('bindClientStateToUser', () => {
     expect(localStorage.getItem(aKeys.checkpoints)).toBeNull();
   });
 
+  it('old-style lyrics go to the account whose login expired before the update', () => {
+    localStorage.setItem('authUserId', 'user-a');
+    localStorage.setItem('studioSession', 'a-lyrics');
+    bindClientStateToUser(null);
+    expect(localStorage.getItem('studioSession')).toBeNull();
+    expect(localStorage.getItem(studioBackupKeys('user-a').session)).toBe('a-lyrics');
+  });
+
+  it('old-style lyrics with no known owner are never given to whoever signs in', () => {
+    localStorage.setItem('authUserId', 'user-b');
+    localStorage.setItem('studioSession', 'someone-elses-lyrics');
+    bindClientStateToUser('user-b');
+    expect(localStorage.getItem('studioSession')).toBeNull();
+    expect(localStorage.getItem(studioBackupKeys('user-b').session)).toBeNull();
+  });
+
   it("preserves a guest's queued work across first sign-in", () => {
     bindClientStateToUser(null);
     sendToProject({ kind: 'audio', trackId: 'guest-take', name: 'Guest take', audioUrl: '/guest.webm', source: 'test' });

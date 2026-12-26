@@ -20,9 +20,14 @@ export function recordingPlacement(startBeat: number, durationSeconds: number, b
   };
 }
 
-export async function saveRecordingToProject(result: RecordingResult, bpm: number, beatsPerBar: number): Promise<string> {
+/** `stillMine`: is the person who recorded this still signed in? Returns null (saves nothing) if not. */
+export async function saveRecordingToProject(
+  result: RecordingResult, bpm: number, beatsPerBar: number, stillMine: () => boolean,
+): Promise<string | null> {
+  if (!stillMine()) return null;
   const name = `Recording @ Bar ${Math.floor(result.startBeat / Math.max(1, beatsPerBar)) + 1}`;
   const audioUrl = await uploadAudioBlob(result.blob, name);
+  if (!stillMine()) return null; // the account changed during the upload
   sendToProject({
     kind: 'audio',
     trackId: `recording-${Date.now()}`,

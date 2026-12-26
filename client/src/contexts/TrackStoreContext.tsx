@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useReducer, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useReducer, useState, type ReactNode } from 'react';
 import type { TrackClip, ArrangementClip, TrackPayload, TrackType } from '@/types/studioTracks';
 import { apiRequest } from '@/lib/queryClient';
+import { useAuth } from '@/contexts/AuthContext';
 
 type ServerTrackType = TrackType | 'recording' | 'vocal';
 
@@ -59,6 +60,7 @@ type Action =
   | { type: 'REMOVE_TRACK'; id: string }
   | { type: 'SET_TRACKS'; tracks: TrackClip[] }
   | { type: 'CLEAR_TRACKS' }
+  | { type: 'RESET' }
   | { type: 'SET_PROJECT_ID'; projectId: string | null }
   | { type: 'SET_LOADING'; isLoading: boolean }
   | { type: 'SET_SYNCED'; isSynced: boolean }
@@ -98,6 +100,8 @@ function trackReducer(state: TrackStoreState, action: Action): TrackStoreState {
       };
     case 'CLEAR_TRACKS':
       return { ...initialState, currentProjectId: state.currentProjectId };
+    case 'RESET':
+      return initialState;
     case 'SET_PROJECT_ID':
       return { ...state, currentProjectId: action.projectId };
     case 'SET_LOADING':
@@ -197,6 +201,16 @@ const TrackStoreContext = createContext<TrackStoreContextValue | undefined>(unde
 
 export function TrackStoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(trackReducer, initialState);
+
+  // This provider outlives sign-out. When a different account signs in, drop the
+  // last one's tracks during render, before any child can show or autosave them.
+  // An expired login (no user id) keeps them for the same person coming back.
+  const userId = useAuth().subscription?.userId ?? null;
+  const [ownerId, setOwnerId] = useState(userId);
+  if (userId !== null && userId !== ownerId) {
+    setOwnerId(userId);
+    if (ownerId !== null) dispatch({ type: 'RESET' });
+  }
 
   const addTrack = useCallback((track: TrackClip) => {
     dispatch({ type: 'ADD_TRACK', track });

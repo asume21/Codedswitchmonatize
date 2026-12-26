@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, ApiError } from "@/lib/queryClient";
 import { bindClientStateToUser } from "@/lib/clientStateOwner";
@@ -89,8 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // takes) belongs to one account: clear it on sign-out or when a different
   // user signs in on this browser. Skipped while loading, and when an
   // authenticated response carries no userId (nothing to compare against).
+  // Layout effect: it has to finish before the studio's own effects read storage.
   const signedInUserId = subscription?.userId ?? null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (status === "unauthenticated") bindClientStateToUser(null);
     else if (status === "authenticated" && signedInUserId) bindClientStateToUser(signedInUserId);
   }, [status, signedInUserId]);

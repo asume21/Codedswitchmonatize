@@ -4,6 +4,7 @@ import type { LoopRegion as StoreLoopRegion, TimeSignature as StoreTimeSignature
 import { getTimelineRecorder } from '@/lib/timelineRecorder';
 import { useToast } from '@/hooks/use-toast';
 import { saveRecordingToProject } from '@/lib/recordingToProject';
+import { useAuth } from '@/contexts/AuthContext';
 import { globalAudioKillSwitch } from '@/lib/globalAudioKillSwitch';
 import { pianoRollScheduler } from '@/lib/pianoRollScheduler';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
@@ -159,6 +160,19 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
     // play/record state toggles, not on every 60fps position tick.
   }, [isPlaying, advancePosition, clearRaf]);
 
+  // A recording belongs to whoever pressed Record: it stops if the account changes.
+  const userId = useAuth().subscription?.userId ?? null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const recordingOwnerRef = useRef(userId);
+  useEffect(() => {
+    if (recordingOwnerRef.current === userId) return;
+    recordingOwnerRef.current = userId;
+    if (!useStudioStore.getState().isRecordArmed) return;
+    if (recorder.getState().isRecording) recorder.cancelRecording();
+    toggleRecordArm(false);
+  }, [userId, recorder, toggleRecordArm]);
+
   // ── Recording ── runs exactly while the transport plays AND Record is on, so
   // Stop, Pause and pressing Record again all end it, and all save it the same way.
   useEffect(() => {
@@ -183,11 +197,13 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
     if (!recorder.getState().isRecording) return;
     toggleRecordArm(false);
     const { bpm, timeSignature: sig } = useStudioStore.getState();
+    const owner = userIdRef.current;
     void (async () => {
       try {
         const result = await recorder.stopRecording();
         if (!result) return;
-        const name = await saveRecordingToProject(result, bpm ?? 120, sig.numerator);
+        const name = await saveRecordingToProject(result, bpm ?? 120, sig.numerator, () => userIdRef.current === owner);
+        if (name === null) return;
         // MIX announces arrivals itself.
         if (!window.location.pathname.startsWith('/studio/mix')) {
           toast({ title: 'Recording saved', description: `"${name}" is waiting for you in MIX` });

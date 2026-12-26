@@ -8,7 +8,7 @@
  * review of the inbox commit, 2026-10-07). AuthProvider calls this whenever
  * auth settles: a different user, or signing out, clears that state.
  *
- * Studio backups (autosave, checkpoints, undo) are stored per account, so an
+ * Studio backups (autosave, checkpoints, undo, lyrics) are stored per account, so an
  * expired login keeps them: they may be the only copy of unsaved work. They go
  * when the person presses Sign out, or when a different account signs in.
  */
@@ -38,14 +38,17 @@ function clearOwnedClientState(): void {
   clearBoothTakes();
   try {
     localStorage.removeItem('organism:savedSessions:meta');
+    localStorage.removeItem('lyricLabCurrentLyrics'); // the per-account session has them too
   } catch { /* storage unavailable */ }
 }
 
 /** Unscoped backups from before 2026-12-26 belong to the last known account. */
 function reconcileLegacyBackupState(userId: string | null, previous: string | null): void {
   try {
-    if (previous && previous !== GUEST_CLIENT_STATE_OWNER && (userId === null || userId === previous)) {
-      migrateLegacyStudioBackupStateForUser(previous);
+    // The old version forgot the owner when a login expired, but left authUserId.
+    const lastKnown = previous ?? (userId === null ? localStorage.getItem('authUserId') : null);
+    if (lastKnown && lastKnown !== GUEST_CLIENT_STATE_OWNER && (userId === null || userId === lastKnown)) {
+      migrateLegacyStudioBackupStateForUser(lastKnown);
     } else {
       removeLegacyStudioBackupState();
     }

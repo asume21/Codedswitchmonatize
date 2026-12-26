@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Redirect } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -13,7 +13,7 @@ interface ProtectedRouteProps {
  * Use `teaserMode` for routes where you want to show the UI behind a lock overlay.
  */
 export function ProtectedRoute({ children, teaserMode }: ProtectedRouteProps) {
-  const { status, isAuthenticated } = useAuth();
+  const { status, isAuthenticated, subscription } = useAuth();
 
   // Still checking auth — show loading spinner
   if (status === "loading") {
@@ -32,9 +32,9 @@ export function ProtectedRoute({ children, teaserMode }: ProtectedRouteProps) {
     );
   }
 
-  // Authenticated — render children
+  // Authenticated — render children. Keyed: a different account starts fresh.
   if (isAuthenticated) {
-    return <>{children}</>;
+    return <Fragment key={subscription?.userId}>{children}</Fragment>;
   }
 
   // Teaser mode: render children with overlay (handled by TeaserOverlay inside the page)

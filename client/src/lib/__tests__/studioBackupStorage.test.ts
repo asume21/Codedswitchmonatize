@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   STUDIO_AUTOSAVE_BASE_KEY,
   STUDIO_BACKUP_BASE_KEYS,
+  STUDIO_CHECKPOINTS_BASE_KEY,
+  STUDIO_UNDO_TIMELINE_BASE_KEY,
   migrateLegacyStudioBackupStateForUser,
   removeLegacyStudioBackupState,
   removeOtherStudioBackupState,
@@ -59,8 +61,8 @@ describe('studio backup storage ownership', () => {
     migrateLegacyStudioBackupStateForUser('user-a');
 
     expect(localStorage.getItem(scoped.autosave)).toBe('newer-scoped-autosave');
-    expect(localStorage.getItem(scoped.checkpoints)).toBe(`legacy-${STUDIO_BACKUP_BASE_KEYS[1]}`);
-    expect(localStorage.getItem(scoped.undoTimeline)).toBe(`legacy-${STUDIO_BACKUP_BASE_KEYS[2]}`);
+    expect(localStorage.getItem(scoped.checkpoints)).toBe(`legacy-${STUDIO_CHECKPOINTS_BASE_KEY}`);
+    expect(localStorage.getItem(scoped.undoTimeline)).toBe(`legacy-${STUDIO_UNDO_TIMELINE_BASE_KEY}`);
     for (const key of STUDIO_BACKUP_BASE_KEYS) expect(localStorage.getItem(key)).toBeNull();
   });
 });
