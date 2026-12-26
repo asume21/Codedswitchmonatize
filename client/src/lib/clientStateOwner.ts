@@ -27,6 +27,7 @@ import {
   PROJECT_INBOX_KEY,
   STUDIO_STORE_KEY,
   eraseAccountStorage,
+  eraseAccountTabStorage,
   eraseParkedStorage,
   parkAccountStorage,
   restoreAccountStorage,
@@ -83,6 +84,39 @@ function restore(userId: string): void {
   }
 }
 
+/** Whose work this TAB holds. The recorded owner is shared by every tab, so it can move on without us. */
+let memoryOwner: string | null = null;
+
+/** Another tab already handed the storage over: take what is there now, and write nothing of ours to it. */
+function followStorage(owner: string | null): void {
+  if (memoryOwner !== null && memoryOwner !== owner) eraseAccountTabStorage();
+  attempt(() => {
+    const kept = [PROJECT_INBOX_KEY, STUDIO_STORE_KEY].map((key) => [key, localStorage.getItem(key)] as const);
+    if (memoryOwner !== null) clearMemory(); // the stores write their blanks through...
+    for (const [key, value] of kept) {
+      if (value === null) localStorage.removeItem(key); // ...so put back what was there
+      else localStorage.setItem(key, value);
+    }
+    void useProjectInbox.persist.rehydrate();
+    void useStudioStore.persist.rehydrate();
+  });
+  memoryOwner = owner;
+}
+
+/** Calls back after another tab signed in, out or over. Returns the unsubscribe. */
+export function onOwnerChangedElsewhere(callback: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== OWNER_KEY) return;
+    const recorded = readClientStateOwner();
+    const owner = recorded === GUEST_CLIENT_STATE_OWNER ? null : recorded;
+    if (owner === memoryOwner) return;
+    followStorage(owner);
+    callback();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
 let signedOutOnPurpose = false;
 
 /** Call when the person presses Sign out (not when a login expires). */
@@ -102,6 +136,7 @@ export function bindClientStateToUser(userId: string | null): void {
     }
   });
   const previousUser = previous === GUEST_CLIENT_STATE_OWNER ? null : previous;
+  if (memoryOwner !== null && memoryOwner !== userId && memoryOwner !== previousUser) followStorage(previousUser);
 
   if (userId === null) {
     if (signedOutOnPurpose) eraseEverything(); // again: something may have saved since the press
@@ -139,4 +174,5 @@ export function bindClientStateToUser(userId: string | null): void {
     localStorage.setItem(OWNER_KEY, userId ?? GUEST_CLIENT_STATE_OWNER);
     localStorage.setItem(SORTED_KEY, '1');
   });
+  memoryOwner = userId;
 }

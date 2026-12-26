@@ -1,7 +1,7 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, ApiError } from "@/lib/queryClient";
-import { bindClientStateToUser } from "@/lib/clientStateOwner";
+import { bindClientStateToUser, onOwnerChangedElsewhere } from "@/lib/clientStateOwner";
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
@@ -104,6 +104,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lastUserRef.current = owner;
     setBoundOwner(owner);
   }, [owner, checked, queryClient]);
+  // Another tab changed accounts: ask the server who we are now.
+  useEffect(
+    () => onOwnerChangedElsewhere(() => void queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY })),
+    [queryClient],
+  );
   const status: AuthStatus = owner !== undefined && boundOwner === owner ? checked : "loading";
 
   const value = useMemo<AuthContextValue>(

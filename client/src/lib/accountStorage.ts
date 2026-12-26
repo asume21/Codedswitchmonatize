@@ -103,6 +103,13 @@ export function eraseAccountStorage(except: readonly string[] = []): void {
   });
 }
 
+/** Erase only what this TAB keeps, parked or not: another tab cannot reach it for us. */
+export function eraseAccountTabStorage(): void {
+  each((storage, key) => {
+    if (storage === sessionStorage) storage.removeItem(key);
+  });
+}
+
 /** Erase what is parked for everyone but `keepUserId` (null: for everyone). */
 export function eraseParkedStorage(keepUserId: string | null): void {
   each((storage, key, _base, owner) => {

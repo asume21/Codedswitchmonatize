@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { bindClientStateToUser, clearStateOnSignOut } from '../clientStateOwner';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { bindClientStateToUser, clearStateOnSignOut, onOwnerChangedElsewhere } from '../clientStateOwner';
 import { ACCOUNT_LOCAL_KEYS, ACCOUNT_SESSION_KEYS, PROJECT_INBOX_KEY, STUDIO_STORE_KEY } from '../accountStorage';
 import { useProjectInbox, sendToProject } from '../projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -31,6 +31,9 @@ describe("one person's work in a shared browser", () => {
     useStudioStore.getState().resetUserContent();
     localStorage.setItem('midi-custom-mappings', 'device');
   });
+  let stopListening = () => {};
+  beforeEach(() => { stopListening = onOwnerChangedElsewhere(() => {}); });
+  afterEach(() => stopListening());
 
   it('is gone when someone else signs in, straight over or after an expired login', () => {
     for (const between of [false, true]) {
@@ -68,6 +71,24 @@ describe("one person's work in a shared browser", () => {
     expect(useStudioStore.getState().organismSnapshots.map((s) => s.id)).toEqual(['guest-beat', 'ann-secret']);
     expect(useProjectInbox.getState().items.map((i: any) => i.trackId)).toEqual(['ann-secret', 'guest-take']);
     expect(useStudioStore.getState().cloudProject?.name).toBe('ann-secret');
+  });
+
+  it('in a second tab goes when the first tab changes accounts, without touching the new one', () => {
+    for (const viaEvent of [true, false]) {
+      workAs('ann'); // this tab
+      // The other tab: Ann signs out, Bob signs in and queues a take.
+      const bobs = JSON.stringify({ state: { items: [{ inboxId: 'b', kind: 'audio', trackId: 'bob-take' }] }, version: 2 });
+      localStorage.clear();
+      localStorage.setItem('codedswitch-client-state-sorted', '1');
+      localStorage.setItem(PROJECT_INBOX_KEY, bobs);
+      localStorage.setItem('codedswitch-client-state-owner', 'bob');
+      if (viaEvent) window.dispatchEvent(new StorageEvent('storage', { key: 'codedswitch-client-state-owner', newValue: 'bob' }));
+      else bindClientStateToUser('bob');
+      take('next');
+      expect(everything()).not.toContain('ann-secret');
+      expect(JSON.stringify(useStudioStore.getState())).not.toContain('ann-secret');
+      expect(useProjectInbox.getState().items.map((i: any) => i.trackId)).toEqual(['bob-take', 'next']);
+    }
   });
 
   it("never hands leftovers from the old version to a guest's new account", () => {

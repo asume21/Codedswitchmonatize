@@ -2391,7 +2391,8 @@ export default function UnifiedStudioWorkspace() {
   }, [toast]);
 
   const saveAutosaveSnapshot = useCallback(() => {
-    if (!backupKeys) return;
+    // Signed out or replaced, here or in another tab: don't write a backup back.
+    if (!backupKeys || readClientStateOwner() !== backupOwnerId) return;
     try {
       const snapshot = {
         savedAt: Date.now(),
@@ -2402,10 +2403,10 @@ export default function UnifiedStudioWorkspace() {
     } catch {
       warnLocalStorageFull();
     }
-  }, [backupKeys, buildProjectData, cloudProject, warnLocalStorageFull]);
+  }, [backupKeys, backupOwnerId, buildProjectData, cloudProject, warnLocalStorageFull]);
 
   const pushProjectCheckpoint = useCallback((reason: 'autosave' | 'manual-save' | 'restore') => {
-    if (!backupKeys) return;
+    if (!backupKeys || readClientStateOwner() !== backupOwnerId) return;
     try {
       const raw = localStorage.getItem(backupKeys.checkpoints);
       const existing = raw ? JSON.parse(raw) as Array<{ createdAt: number; reason: string; projectData: unknown }> : [];
@@ -2429,7 +2430,7 @@ export default function UnifiedStudioWorkspace() {
     } catch {
       warnLocalStorageFull();
     }
-  }, [backupKeys, buildProjectData, cloudProject, warnLocalStorageFull]);
+  }, [backupKeys, backupOwnerId, buildProjectData, cloudProject, warnLocalStorageFull]);
 
   // The autosave follows every change, once it settles; a checkpoint every 30 s.
   const saveAutosaveRef = useRef(saveAutosaveSnapshot);
@@ -2444,17 +2445,14 @@ export default function UnifiedStudioWorkspace() {
   useEffect(() => {
     if (!projectReady) return;
     const timer = window.setInterval(() => pushCheckpointRef.current('autosave'), STUDIO_AUTOSAVE_INTERVAL_MS);
-    const flush = () => {
-      // Signed out or replaced: their backups were just erased, don't write one back.
-      if (readClientStateOwner() === backupOwnerId) saveAutosaveRef.current();
-    };
+    const flush = () => saveAutosaveRef.current();
     window.addEventListener('pagehide', flush);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [projectReady, backupOwnerId]);
+  }, [projectReady]);
 
   // Account autosave: once a project lives in the user's account, keep it
   // current every 30s when something changed. The browser snapshot above stays
