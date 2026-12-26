@@ -51,7 +51,7 @@ export function defaultLiveSettings(startMode: ModeKey = 'heat'): LiveSettings {
     mutation: 0.25,
     levels: { ...DEFAULT_LEVELS },
     master: 0.8,
-    muted: {},
+    muted: { texture: true },
     solo: null,
     fx: { ...DEFAULT_FX, drive: spec.drive },
     activeScene: null,
@@ -126,6 +126,13 @@ export function applyStripLevel(organism: LiveOrganism, role: PerfRole, level01:
   }
 }
 
+/** Mute or unmute a part on the screen and in the engine together. */
+export function setLiveMute(organism: LiveOrganism, role: PerfRole, muted: boolean): void {
+  const { settings } = useLiveSession.getState()
+  useLiveSession.setState({ settings: { ...settings, muted: { ...settings.muted, [role]: muted } } })
+  createSafeEngineActions(organism).setChannelMuted(role, muted)
+}
+
 /** Push every setting on the screen into the engine. */
 export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void {
   const engine = createSafeEngineActions(organism)
@@ -150,6 +157,8 @@ export function useLiveWake(): () => Promise<void> {
   const organism = useOrganismSafe()
   return useCallback(async () => {
     if (!organism || organism.isRunning || organism.isStarting) return
+    // Every beat starts without texture; the player brings it in.
+    setLiveMute(organism, 'texture', true)
     const settings = getLiveSettings()
     applyLiveSettings(organism, settings)
     await organism.start({ bpm: settings.bpm })

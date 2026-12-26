@@ -109,6 +109,21 @@ describe('MusicalDirector section identity', () => {
     setActiveArrangementTemplate('cypher-flow')
   })
 
+  it('announces a section one bar early, and keeps the bar count on the bar that is playing', () => {
+    const director = new MusicalDirector()
+    director.setArrangementEnabled(true)
+    const fired: number[] = []
+    let bar = 0
+    director.onSectionChange(() => fired.push(bar))
+    for (bar = 0; bar < 34; bar++) {
+      director.update(makePhysics(), makeOrganism(), bar)
+      expect(director.getState().sectionBar).toBe(bar % 16)
+      expect(director.getState().drums.fillRequested).toBe(bar % 16 === 15)
+    }
+    // 16-bar verses: the parts hand over at the bar line AFTER the announcement.
+    expect(fired).toEqual([0, 15, 31])
+  })
+
   it('fires a change for each same-named slot, and again on the wrap', () => {
     const director = new MusicalDirector()
     director.setArrangementEnabled(true)

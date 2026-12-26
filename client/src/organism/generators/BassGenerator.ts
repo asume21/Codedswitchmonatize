@@ -88,6 +88,8 @@ export class BassGenerator extends GeneratorBase {
   // processFrame so rebuildPart never runs inside a Tone.js audio-thread
   // callback (Phase 4 prep — matches Melody's scaleDirty pattern).
   private conductorChordDirty: boolean = false
+  /** A new section is announced: its line waits for the bar line. */
+  private sectionPending = false
 
   private chordRootPitchClass: number | null = null
   private tonicPitchClass: number = 0
@@ -382,7 +384,8 @@ export class BassGenerator extends GeneratorBase {
       // pending conductor flag is satisfied — clearing avoids a redundant
       // rebuild on the same frame.
       if (rebuilt) this.conductorChordDirty = false
-    } else if (this.conductorChordDirty && this.lastOutputGain > 0) {
+    } else if (this.conductorChordDirty && (this.lastOutputGain > 0 || (this.sectionPending && this.activityLevel > 0))) {
+      // A bass sitting out the intro still prepares, or it would join a bar late.
       const rebuilt = this.rebuildPart(physics)
       if (rebuilt) this.conductorChordDirty = false
     }
@@ -755,7 +758,8 @@ export class BassGenerator extends GeneratorBase {
     // it on the spot, a bar ahead of the chords. Hand over at the bar line instead,
     // the way chords and melody do.
     if (this.part && this.hasStartedPlayback) {
-      const landAt = this.rootMidi === this.partRootMidi ? 0 : getLivePartStart(true)
+      const landAt = this.rootMidi === this.partRootMidi && !this.sectionPending ? 0 : getLivePartStart(true)
+      this.sectionPending = false
       this.partRootMidi = this.rootMidi
       if (landAt === 0) {
         this.updatePartEvents(this.part, events)
@@ -1043,14 +1047,29 @@ export class BassGenerator extends GeneratorBase {
     } catch { /* */ }
   }
 
-  private setOutputLevel(level: number): void {
+  /** Jump to a section level exactly at `time`. The usual 0.35 s ramp starts
+   *  whenever the next frame comes, which left the 1 of a drop without its 808. */
+  applyArrangementMultiplierAt(multiplier: number, time: number): void {
+    this.applyArrangementMultiplier(multiplier)
+    this.setOutputLevel(this.activityLevel, 0.02, time)
+  }
+
+  /** The new section's line starts at the next bar line, with the drums; waiting
+   *  for the next chord to rebuild kept the old line playing for two more bars. */
+  override setSectionName(name: string, variant = ''): void {
+    const changed = name !== this.currentSectionName || variant !== this.currentSectionVariant
+    super.setSectionName(name, variant)
+    if (changed) { this.conductorChordDirty = true; this.sectionPending = true }
+  }
+
+  private setOutputLevel(level: number, rampSec = 0.35, time?: number): void {
     const shaped = level * this.arrangementMultiplier * this.volumeMultiplier
     const db = shaped <= 0 ? -Infinity : 20 * Math.log10(Math.max(0.0001, shaped))
     const linear = db === -Infinity ? 0 : Math.pow(10, db / 20)
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
     // rampTo carries on from a ramp in progress; cancelling first would discard it.
-    this.output.gain.rampTo(linear, 0.35)
+    this.output.gain.rampTo(linear, rampSec, time)
   }
 
   /** Check if the current voice is ready for note scheduling.

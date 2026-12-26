@@ -365,31 +365,6 @@ describe('DrumGenerator', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('schedules micro-fills and break-fills correctly', () => {
-    const transport = Tone.getTransport()
-    const scheduleOnceSpy = vi.spyOn(transport, 'scheduleOnce')
-    
-    gen.triggerMicroFill(10, 0)
-    expect(scheduleOnceSpy).toHaveBeenCalledTimes(4)
-    
-    scheduleOnceSpy.mockClear()
-    gen.triggerMicroFill(10, 1)
-    expect(scheduleOnceSpy).toHaveBeenCalledTimes(2)
-    
-    scheduleOnceSpy.mockClear()
-    gen.triggerMicroFill(10, 2)
-    expect(scheduleOnceSpy).toHaveBeenCalledTimes(2)
-    
-    const clearSpy = vi.spyOn(transport, 'clear')
-    gen.clearMicroFill()
-    expect(clearSpy).toHaveBeenCalled()
-    
-    gen.triggerBarEndBreakFill(20)
-    expect(gen['breakFillPart']).not.toBeNull()
-    gen.clearBarEndBreakFill()
-    expect(gen['breakFillPart']).toBeNull()
-  })
-
   it('triggers kick sidechain callback when kick is played', () => {
     const callback = vi.fn()
     gen.setKickTriggerCallback(callback)

@@ -276,6 +276,8 @@ export class GeneratorOrchestrator {
   private lastArrangementBar: number = -1
   private lastArrangementSection: string = ''
   private lastPlanSectionLoadBar: number = -1
+  /** The bar whose section already has its harmony, picked on the bar before. */
+  private harmonyReadyForBar: number = -1
   private scheduledBreakEventIds: number[] = []
   private lastScheduledBreakBar: number = -1
 
@@ -1519,6 +1521,7 @@ export class GeneratorOrchestrator {
     // converge to the current section.
     this.lastArrangementBar = -1
     this.lastPlanSectionLoadBar = -1
+    this.harmonyReadyForBar = -1
     this.updateSoloStates()
   }
 
@@ -1953,6 +1956,7 @@ export class GeneratorOrchestrator {
     // the orchestrator wants to seed on section entry gets a clean run).
     this.lastArrangementSection = ''
     this.lastPlanSectionLoadBar = -1
+    this.harmonyReadyForBar = -1
   }
 
   /** Drop the active plan and return to jam mode (bank picker). */
@@ -1961,6 +1965,7 @@ export class GeneratorOrchestrator {
     clearArrangementFromPlan()   // back to the named-template skeleton (jam mode)
     this.lastArrangementSection = ''
     this.lastPlanSectionLoadBar = -1
+    this.harmonyReadyForBar = -1
   }
 
   /** The currently-loaded plan, or null if the engine is in jam mode. */
@@ -2508,6 +2513,7 @@ export class GeneratorOrchestrator {
       this.lastArrangementBar = -1
       this.lastArrangementSection = ''
       this.lastPlanSectionLoadBar = -1
+      this.harmonyReadyForBar = -1
     }
   }
 
@@ -2792,20 +2798,14 @@ export class GeneratorOrchestrator {
           // sections the planner tucks them slightly (negative space makes the
           // drop feel bigger); otherwise they hold at current-section levels
           // and cross-fade into the next section at the bar boundary.
-          this.bass.output.gain.rampTo(moment.bassDuck, 0.02, time)
-          this.bass.applyArrangementMultiplier(moment.bassDuck)
+          this.bass.applyArrangementMultiplierAt(moment.bassDuck, time)
           this.melody.applyArrangementMultiplier(moment.melodyDuck)
           this.chord.applyArrangementMultiplier(moment.chordDuck)
-
-          if (moment.triggerFill) this.drum.triggerBarEndBreakFill(time)
         }, moment.breakStartTime)
 
-        const breakEndId = transport.scheduleOnce(() => {
-          // Clear the hi-hat roll fill
-          this.drum.clearBarEndBreakFill()
-
+        const breakEndId = transport.scheduleOnce((time) => {
           // Restore multipliers to next section's values (all instruments)
-          this.bass.applyArrangementMultiplier(nextSection.bass)
+          this.bass.applyArrangementMultiplierAt(nextSection.bass, time)
           this.melody.applyArrangementMultiplier(nextSection.melody)
           this.chord.applyArrangementMultiplier(nextSection.chord)
           this.lastTextureArrangementMultiplier = nextSection.texture
@@ -2857,8 +2857,14 @@ export class GeneratorOrchestrator {
     //   - Jam mode: pick a fresh progression from the 176-entry bank.
     // Either way, exactly one chord-change event fires on a section bar
     // (no advance + pick double-fire).
-    const sectionChanging = section.name !== this.lastArrangementSection
-    if (sectionChanging) {
+    // A section's harmony is chosen on the bar BEFORE it, so its first chord lands
+    // on its first beat. Choosing it on the section's own bar is only the fallback
+    // for the very first bar, or a bar the tab slept through.
+    const onLastBar = sectionBar === section.bars - 1
+    const entersSection = onLastBar
+      ? getProducerArrangementSlot(barNumber + 1).slot.name !== section.name
+      : section.name !== this.lastArrangementSection && this.harmonyReadyForBar !== barNumber
+    if (entersSection) {
       const plan = conductor.getActivePlan()
       if (plan) {
         if (this.lastPlanSectionLoadBar !== barNumber) {
@@ -2869,6 +2875,7 @@ export class GeneratorOrchestrator {
       } else {
         conductor.pickNewProgression()
       }
+      if (onLastBar) this.harmonyReadyForBar = barNumber + 1
     } else {
       const styleBarsPerChord = getRapStyle(this.director.getState().subGenre)?.barsPerChord ?? 4
       if (sectionBar % styleBarsPerChord === styleBarsPerChord - 1) {
@@ -2905,8 +2912,11 @@ export class GeneratorOrchestrator {
     // Intro (0.28) → kick+hat skeleton; verse (0.85) → full minus percs;
     // drop (1.0) → every hit including fills.
     const heldDensity = beatModeDrumDensity(this.beatModeEnabled, drumsMultiplier)
-    this.drum.setSectionDensity(heldDensity)
-    this.sectionDensityLevel = Math.max(0, Math.min(1, heldDensity))
+    // On the last bar the next section's drums are already being built at ITS density.
+    if (!onLastBar) {
+      this.drum.setSectionDensity(heldDensity)
+      this.sectionDensityLevel = Math.max(0, Math.min(1, heldDensity))
+    }
     this.bass.applyArrangementMultiplier(heldBass)
     this.melody.applyArrangementMultiplier(melodyMultiplier)
     this.lastTextureArrangementMultiplier = textureMultiplier
@@ -2951,22 +2961,6 @@ export class GeneratorOrchestrator {
         this.hatArcMultiplier = 1.0 + intraProgress * 0.3
       }
       this.drum.setHatDensityMultiplier(this.hatDensityMultiplier * this.hatArcMultiplier)
-    }
-
-    // 4-bar micro-fills: a 1-beat variation on beat 3 of every 4th cycle bar
-    // breaks the "looping" feeling without a full section break. Three fill
-    // types rotate so bar 4, 8, 12 each have a different character.
-    // Skip bars that already have the full pre-drop break scheduled.
-    const isPreDropBar = sectionBar === section.bars - 1 && this.lastScheduledBreakBar === barNumber
-    const wantsMicroFill = this.drum.isSoloMode
-      ? (cycleBar % 2 === 1)
-      : (cycleBar % 4 === 3)
-
-    if (wantsMicroFill && !isPreDropBar) {
-      const fillIndex = Math.floor(cycleBar / (this.drum.isSoloMode ? 2 : 4))
-      transport.scheduleOnce((time) => {
-        this.drum.triggerMicroFill(time, fillIndex)
-      }, `${barNumber}:2:0`)
     }
 
     // Notify on section change: swap instrument voices + dispatch event

@@ -237,24 +237,29 @@ export class MusicalDirector {
         // for"), and the engine simply was not saying it.
         this.state.drums.fillRequested = (currentBar % JAM_LOOP_BARS) === JAM_LOOP_BARS - 1
       } else {
-        const { slot, sectionBar, slotIndex, cycle } = getProducerArrangementSlot(currentBar)
+        const { slot, sectionBar } = getProducerArrangementSlot(currentBar)
+        // Announced one bar early, like chord changes: parts hand over at the next
+        // bar line, so announcing on the section's own first bar made the new
+        // drums and chords arrive a bar late (no hats on bar 1 of the verse).
+        const coming = getProducerArrangementSlot(currentBar + 1)
 
-        if (slotIndex !== this.lastSlotIndex) {
-          this.lastSlotIndex = slotIndex
-          this.state.section = slot.name
-          this.state.sectionBar = 0
+        // Section masks belong to the bar that is playing, never the announced one.
+        this.state.sectionBar = sectionBar
+        this.state.drums.dropout = slot.drumDropout
+        this.state.bass.dropout = slot.bassDropout
+        this.state.melody.dropout = slot.melodyDropout
+        this.state.drums.fillRequested = (sectionBar === slot.bars - 1)
+
+        if (coming.slotIndex !== this.lastSlotIndex) {
+          this.lastSlotIndex = coming.slotIndex
+          this.state.section = coming.slot.name
           needsRebuild = true
-
-          // Advance section-local state before listeners run so callbacks rebuild
-          // from the completed Conductor decision, not the previous section.
           this.state.drums.variantIndex = (this.state.drums.variantIndex + 1)
-          this.state.drums.dropout = slot.drumDropout
-          this.state.bass.dropout = slot.bassDropout
-          this.state.melody.dropout = slot.melodyDropout
-          this.state.drums.fillRequested = (sectionBar === slot.bars - 1)
 
           // Notify section change listeners after state is complete.
-          for (const cb of this.sectionChangeListeners) cb(slot.name, slot, { slotIndex, cycle })
+          for (const cb of this.sectionChangeListeners) {
+            cb(coming.slot.name, coming.slot, { slotIndex: coming.slotIndex, cycle: coming.cycle })
+          }
 
           // Check for pattern mutation on section change
           if (!isFlow && !this.isGrooveLocked && Math.random() < this.state.mutationProbability) {
@@ -262,18 +267,6 @@ export class MusicalDirector {
             this.state.mutationProbability = 0
             for (const cb of this.mutationListeners) cb()
           }
-        } else {
-          this.state.sectionBar++
-
-          // Section masks are intentional song structure. Groove lock freezes
-          // the pattern pocket, but it should not flatten the arrangement into a
-          // loop.
-          this.state.drums.dropout = slot.drumDropout
-          this.state.bass.dropout = slot.bassDropout
-          this.state.melody.dropout = slot.melodyDropout
-
-          // Fill request on last bar of each section
-          this.state.drums.fillRequested = (sectionBar === slot.bars - 1)
         }
       }
     }

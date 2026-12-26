@@ -51,6 +51,34 @@ describe('BassGenerator', () => {
     expect(report.name).toBe(GeneratorName.Bass)
   })
 
+  it('reaches a new section level at the given time, not whenever a frame comes', () => {
+    const ramp = vi.spyOn(gen.output.gain, 'rampTo')
+    ;(gen as any).activityLevel = 0.8
+    gen.applyArrangementMultiplierAt(1, 12.5)
+    expect(ramp).toHaveBeenLastCalledWith(expect.any(Number), 0.02, 12.5)
+  })
+
+  it('prepares a new section while it is still silent, for the next bar line', () => {
+    gen.onStateTransition(OState.Breathing, makePhysics())
+    gen.setSectionName('verse', 'a')
+    ;(gen as any).lastOutputGain = 0
+    ;(gen as any).arrangementMultiplier = 0
+    ;(gen as any).lastRebuildTime = -Infinity
+    const rebuild = vi.spyOn(gen as any, 'rebuildPart')
+    gen.processFrame(makePhysics(), makeOrganism())
+    gen.processFrame(makePhysics(), makeOrganism())
+    expect(rebuild).toHaveBeenCalled()
+    expect((gen as any).sectionPending).toBe(false)
+  })
+
+  it('rebuilds its line when the section changes, not at the next chord', () => {
+    gen.setSectionName('drop', 'a')
+    expect((gen as any).conductorChordDirty).toBe(true)
+    ;(gen as any).conductorChordDirty = false
+    gen.setSectionName('drop', 'a')
+    expect((gen as any).conductorChordDirty).toBe(false)
+  })
+
   it('onStateTransition(BREATHING) → generates notes without error', () => {
     const physics = makePhysics()
     expect(() => gen.onStateTransition(OState.Breathing, physics)).not.toThrow()

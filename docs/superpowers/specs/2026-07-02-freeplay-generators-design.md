@@ -455,6 +455,10 @@ rate the reference beats high first, otherwise fix the score.
 with `loopScore.ts` and starts on one of the best. The score passes the reference check.
 Not yet heard by the user. Gaps: the "Loop score" row in `docs/product-review.md`.
 
+**Shipped (2026-12-25):** the small touches. `freeplay/riffForm.ts` plays the held two-bar
+riff through a 16-bar form: new ending at 4 and 12, answer drops out at 8, climbs at 16.
+Gaps: the "The lead changes" row in `docs/product-review.md`.
+
 ## 13. Hold the Part, mutate it in place — stop the build/teardown/rebuild crackle (2026-08-03)
 
 User's words: *"why does it always have to build tear down and rebuild all the time

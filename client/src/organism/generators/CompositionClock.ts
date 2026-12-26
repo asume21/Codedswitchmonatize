@@ -141,7 +141,10 @@ export function livePartStartOffset(startAt: Tone.Unit.Time, loopBars: number): 
   if (ticks === null) return 0
   const ticksPerBar = Tone.getTransport().PPQ * 4
   const offsetBars = Math.round(ticks / ticksPerBar) % loopBars
-  return offsetBars === 0 ? 0 : `${offsetBars * ticksPerBar}i`
+  // Written like the notes' own times, NOT in ticks. Tone rounds the two forms
+  // differently, and an offset a hair past the first note skips that note: a loop
+  // entered partway lost its beat 1 in 13% of tempo/position pairs (142 BPM, bar 9).
+  return offsetBars === 0 ? 0 : `${offsetBars}:0:0`
 }
 
 /**

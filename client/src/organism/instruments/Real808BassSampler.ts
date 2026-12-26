@@ -21,7 +21,7 @@ export interface Real808Gesture {
   portamentoSec?: number
 }
 
-interface RingingNote { source: Tone.ToneBufferSource; midi: number; startsAt: number; endsAt: number }
+interface RingingNote { source: Tone.ToneBufferSource; choke: Tone.Gain; midi: number; startsAt: number; endsAt: number }
 
 /** Fade when a new hit cuts the ringing one: short enough to be a cut, long
  *  enough not to click. */
@@ -39,7 +39,7 @@ export class Real808BassSampler {
   private level: Tone.Volume | null = null
   private rootMidi = 24
   private ringing: RingingNote | null = null
-  private readonly sources = new Set<Tone.ToneBufferSource>()
+  private readonly sources = new Map<Tone.ToneBufferSource, Tone.Gain>()
   private portamentoSec = 0
   // Any audio node (Gain or Compressor) — the 808 routes through the bass
   // compressor so its recorded transients are controlled like the synth 808.
@@ -159,25 +159,29 @@ export class Real808BassSampler {
 
       // MONOPHONIC: the new hit cuts whatever is ringing. Two 808 pitches at
       // once is a second bass line, and the cut is part of the sound.
+      // Cut on its own gain: a second source.stop() erases a fade already under
+      // way, and the old note came back at full level until the cut finished.
       if (held) {
-        held.source.fadeOut = CHOKE_SEC
-        held.source.stop(time)
+        held.choke.gain.setValueAtTime(1, time)
+        held.choke.gain.linearRampToValueAtTime(0, time + CHOKE_SEC)
       }
 
+      const choke = new Tone.Gain(1)
+      choke.connect(this.level)
       const source = new Tone.ToneBufferSource({
         url: this.buffer,
         playbackRate: this.rate(midi),
         curve: 'exponential',
         fadeIn: 0.001,
         fadeOut: RELEASE_SEC,
-        onended: () => { this.sources.delete(source) },
-      }).connect(this.level)
-      this.sources.add(source)
+        onended: () => { this.sources.delete(source); choke.dispose() },
+      }).connect(choke)
+      this.sources.set(source, choke)
       const slideIn = gesture.portamentoSec ?? this.portamentoSec
       if (slideIn > 0 && held && stillHeld && held.midi !== midi) this.slide(source, held.midi, midi, time, slideIn)
       source.start(time, 0, undefined, Math.max(0, Math.min(1, velocity)))
       source.stop(endsAt)
-      this.ringing = { source, midi, startsAt: time, endsAt }
+      this.ringing = { source, choke, midi, startsAt: time, endsAt }
       this.bend(this.ringing, time, gesture)
       return true
     } catch (err) {
@@ -199,7 +203,10 @@ export class Real808BassSampler {
   }
 
   dispose(): void {
-    for (const source of this.sources) { try { source.dispose() } catch { /* already ended */ } }
+    for (const [source, choke] of this.sources) {
+      try { source.dispose() } catch { /* already ended */ }
+      choke.dispose()
+    }
     this.sources.clear()
     this.ringing = null
     this.level?.dispose()

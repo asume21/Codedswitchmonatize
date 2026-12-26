@@ -105,7 +105,6 @@ export class DrumGenerator extends GeneratorBase {
   private sampledKit: SampledDrumKit | null = null
 
   private part: Tone.Part | null = null
-  private breakFillPart: Tone.Part | null = null
   private microFillPart: Tone.Part | null = null
   private hasStartedPlayback: boolean = false
 
@@ -956,83 +955,11 @@ export class DrumGenerator extends GeneratorBase {
   // since GeneratorOrchestrator calls it directly on generator instances.
   stopPart(): void {
     this.silenceRetiringParts()
-    this.clearBarEndBreakFill()
-    this.clearMicroFill()
     if (this.part) {
       logPart('drum', 'stopPart', { state: String(this.part.state), enabled: this.enabled })
       this.part = retirePart(this.part)
     }
     this.lastTriggerByVoice.clear()
-  }
-
-  private _microFillEventIds: number[] = []
-
-  triggerMicroFill(time: number, fillIndex: number): void {
-    this.clearMicroFill()
-    const transport = Tone.getTransport()
-    const bpm  = transport.bpm.value || 120
-    const beat = 60 / bpm
-    const s16  = beat / 4
-    const s32  = beat / 8
-
-    const ids: number[] = []
-    const sched = (dt: number, instr: DrumInstrument, vel: number) => {
-      ids.push(transport.scheduleOnce(t => this.triggerDrum(instr, t, vel, vel), time + dt))
-    }
-
-    switch (fillIndex % 3) {
-      case 0: 
-        sched(0,       DrumInstrument.Hat,   0.55)
-        sched(s32,     DrumInstrument.Hat,   0.63)
-        sched(s32 * 2, DrumInstrument.Hat,   0.71)
-        sched(s32 * 3, DrumInstrument.Hat,   0.80)
-        break
-      case 1:
-        {
-          const ghostSnareTime = Math.max(Tone.immediate() + 0.005, time - s16)
-          ids.push(transport.scheduleOnce(t => this.triggerDrum(DrumInstrument.Snare, t, 0.22, 0.22), ghostSnareTime))
-          sched(0,    DrumInstrument.Snare, 0.75)
-        }
-        break
-      case 2:
-        sched(beat,       DrumInstrument.Kick, 0.80)
-        sched(beat + s16, DrumInstrument.Kick, 0.55)
-        break
-    }
-
-    this._microFillEventIds = ids
-  }
-
-  clearMicroFill(): void {
-    this._microFillEventIds.forEach(id => Tone.getTransport().clear(id))
-    this._microFillEventIds = []
-  }
-
-  triggerBarEndBreakFill(time: number): void {
-    this.clearBarEndBreakFill()
-
-    const bpm = Tone.getTransport().bpm.value || 120
-    const beatDurationSec = 60 / bpm
-    const step32ndSec = beatDurationSec / 8
-
-    const events = Array.from({ length: 16 }, (_, i) => ({
-      time: i * step32ndSec,
-      velocity: i % 2 === 0 ? 0.75 : 0.4
-    }))
-
-    this.breakFillPart = new Tone.Part((hitTime, event) => {
-      this.triggerDrum(DrumInstrument.Hat, time + hitTime, event.velocity, event.velocity)
-    }, events)
-
-    this.breakFillPart.start(time)
-  }
-
-  clearBarEndBreakFill(): void {
-    if (this.breakFillPart) {
-      try { this.breakFillPart.stop() } catch { }
-      try { this.breakFillPart.dispose() } catch { }
-      this.breakFillPart = null
-    }
   }
 
   setKickTriggerCallback(cb: ((time: number) => void) | null): void {

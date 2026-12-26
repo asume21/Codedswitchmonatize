@@ -45,6 +45,7 @@ import { planGuitarArticulations, developGuitarPhrase } from './melody/guitarPer
 import { buildFreeplayMelodyNotes, clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractBusySlots16ths, getSessionSalt, hashString, mulberry32, swungTime } from './freeplay/utils'
 import { slotsToDur } from './freeplay/score'
+import { RIFF_BARS, RIFF_FORM_BARS, developRiff } from './freeplay/riffForm'
 import {
   getPerformerExpressionConfig,
   isSustainedPitch,
@@ -1139,7 +1140,9 @@ export class MelodyGenerator extends GeneratorBase {
     }
     this.part = null
 
-    const loopBars = Math.max(1, Math.ceil(phraseLength / 16))
+    const phraseBars = Math.max(1, Math.ceil(phraseLength / 16))
+    const playsForm = holdsRiff && this.currentBehavior === MelodyBehavior.Lead && phraseBars === RIFF_BARS
+    const loopBars = playsForm ? RIFF_FORM_BARS : phraseBars
 
     this.part = this.createLivePart((time, event) => {
       const presenceDuck = Math.max(0.3, 1 - this.currentPresence * 0.5)
@@ -1218,17 +1221,27 @@ export class MelodyGenerator extends GeneratorBase {
       }
     }, (() => {
       const flourishAt = flourishIndex(notes.map((n) => this.durationSeconds(n.duration)))
-      const events = notes.map((n, i) => ({
+      const played = notes.map((n, i) => ({
+        ...n,
         flourish: i === flourishAt,
+        art: guitarArtIds ? guitarArtIds[i] : undefined,
+      }))
+      // The comp dodges the riff itself, so its pattern does not move with the form.
+      this.busySlots16ths = extractBusySlots16ths(played.map((n) => ({ time: quantizeGridTime(n.time, phraseBars), dur: n.duration })))
+      const third = (pitch: string) => {
+        const midi = noteToMidi(pitch)
+        return midi == null ? pitch : midiToNote(
+          snapNoteToScale(midi + 3, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'up') as number)
+      }
+      return (playsForm ? developRiff(played, third) : played).map((n) => ({
+        flourish: n.flourish,
         time: quantizeGridTime(n.time, loopBars),
         note: n.pitch,
         dur: n.duration,
         vel: n.velocity,
         microShift: n.microShift,
-        art: guitarArtIds ? guitarArtIds[i] : undefined,
-      }));
-      this.busySlots16ths = extractBusySlots16ths(events);
-      return events;
+        art: n.art,
+      }))
     })())
 
     this.part.loop    = true

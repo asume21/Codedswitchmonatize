@@ -38,7 +38,6 @@ export interface PreDropMomentPlan {
   bassDuck: number
   melodyDuck: number
   chordDuck: number
-  triggerFill: boolean
   negativeSpace: 'none' | 'bass-only' | 'rhythm-section'
   reason: string
 }
@@ -101,7 +100,6 @@ export function planPreDropMoment(ctx: ArrangementMomentContext): PreDropMomentP
     // slightly so the drop feels bigger without sounding like playback failed.
     melodyDuck: wantsStrongerNegativeSpace ? 0.72 : ctx.current.melody,
     chordDuck: wantsStrongerNegativeSpace ? 0.78 : ctx.current.chord,
-    triggerFill: true,
     negativeSpace: wantsStrongerNegativeSpace ? 'rhythm-section' : 'bass-only',
     reason: wantsStrongerNegativeSpace ? 'build-like-lift-into-drop' : 'lift-into-drop',
   }
@@ -140,7 +138,6 @@ function noPreDrop(reason: string): PreDropMomentPlan {
     bassDuck: 1,
     melodyDuck: 1,
     chordDuck: 1,
-    triggerFill: false,
     negativeSpace: 'none',
     reason,
   }

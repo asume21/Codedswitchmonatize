@@ -17,6 +17,7 @@ import {
 import { useLocation } from 'wouter'
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext'
 import { micErrorMessage, recorderFormat } from '@/lib/micRecording'
+import { setLiveMute, useLiveSession } from '@/features/organism/live/liveSession'
 import { registerAudioDebugSource } from '@/lib/audioDebugBridge'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -498,6 +499,7 @@ export default function RecordingBooth() {
   // ── Organism ──────────────────────────────────────────────────────────────────
 
   const isOrganismRunning = !!organism?.isRunning
+  const textureMuted = useLiveSession((s) => Boolean(s.settings.muted.texture))
   const isOrganismStarting = !!organism?.isStarting
   const activeOrganismPreset = organism?.activePresetId
     ? organism.quickStartPresets.find(preset => preset.id === organism.activePresetId) ?? null
@@ -515,9 +517,17 @@ export default function RecordingBooth() {
     if (isOrganismRunning) {
       await organism.swapPreset(presetId)
     } else {
+      // Every beat starts without texture; the Pads slider brings it in.
+      setLiveMute(organism, 'texture', true)
       await organism.quickStart(presetId)
       setIsBeatPlaying(true)
     }
+  }
+
+  const setPads = (v: number) => {
+    if (!organism) return
+    if ((v <= 0) !== textureMuted) setLiveMute(organism, 'texture', v <= 0)
+    if (v > 0) organism.setTextureVolume(v)
   }
 
   const stopOrganism = () => { organism?.stop(); setIsBeatPlaying(false) }
@@ -1059,7 +1069,7 @@ export default function RecordingBooth() {
                     { label: 'Bass',   value: organism.bassVolume,   set: organism.setBassVolume,   color: '#4ade80' },
                     { label: 'Melody', value: organism.melodyVolume, set: organism.setMelodyVolume, color: '#38bdf8' },
                     { label: 'Chords', value: organism.chordVolume,  set: organism.setChordVolume,  color: '#a78bfa' },
-                    { label: 'Pads',   value: organism.textureVolume, set: organism.setTextureVolume, color: '#fbbf24' },
+                    { label: 'Pads',   value: textureMuted ? 0 : organism.textureVolume, set: setPads, color: '#fbbf24' },
                   ] as const).map(({ label, value, set, color }) => (
                     <div key={label} className="flex items-center gap-2">
                       <span className="text-[10px] font-black uppercase tracking-wider w-12 shrink-0" style={{ color }}>{label}</span>

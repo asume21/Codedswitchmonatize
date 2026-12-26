@@ -152,6 +152,21 @@ describe('OrganismLive surface (Task 4)', () => {
     expect(mockOrganism.start).toHaveBeenCalledWith({ bpm })
   })
 
+  it('starts every beat with texture muted, even after it was brought in on the last one', () => {
+    render(<OrganismLive />)
+    const mute = () => screen.getByRole('button', { name: 'Mute Texture' })
+    expect(mute().getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(mute())
+    expect(mute().getAttribute('aria-pressed')).toBe('false')
+    expect(mockOrganism.mixEngine.setChannelMuted).toHaveBeenLastCalledWith('texture', false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
+    expect(mute().getAttribute('aria-pressed')).toBe('true')
+    const calls = mockOrganism.mixEngine.setChannelMuted.mock.calls.filter(([role]: [string]) => role === 'texture')
+    expect(calls.at(-1)).toEqual(['texture', true])
+  })
+
   it('keeps mutes when you leave MAKE and come back', () => {
     const first = render(<OrganismLive />)
     fireEvent.click(screen.getByRole('button', { name: 'Mute Drums' }))

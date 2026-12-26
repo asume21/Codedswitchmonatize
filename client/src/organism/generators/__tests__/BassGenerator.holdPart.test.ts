@@ -61,7 +61,7 @@ describe('BassGenerator holds its Part across rebuilds', () => {
       oldLine(1, events[0]); expect(heard).toHaveBeenCalledTimes(1)
       transport.getTicksAtTime = () => 1536
       oldLine(2, events[0]); expect(heard).toHaveBeenCalledTimes(1)
-      expect(mockPartStart).toHaveBeenCalledWith('1536i', '1536i')       // new line enters there, in phase
+      expect(mockPartStart).toHaveBeenCalledWith('1536i', '2:0:0')       // new line enters there, in phase
     } finally { Object.assign(transport, before) }
   })
 })
