@@ -152,7 +152,7 @@ const CYMATICS_BANG_WITH_FALLBACKS: SampleKitDefinition = {
   perc:      [...CYMATICS_BANG_KIT.perc,      ...CYMATICS_FALLBACK_KIT.perc],
 }
 
-const VOICE_TRIM_DB: Record<SampleVoice, number> = {
+export const VOICE_TRIM_DB: Record<SampleVoice, number> = {
   kick: -3,
   snare: -6,
   hatClosed: -14,

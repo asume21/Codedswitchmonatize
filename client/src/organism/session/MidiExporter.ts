@@ -2,6 +2,9 @@
 import MidiWriter from 'midi-writer-js'
 import type { GeneratorEvent } from './types'
 
+/** 128 ticks per quarter note. */
+const TICKS_PER_STEP = 32
+
 export interface MidiExportResult {
   blob:     Blob
   filename: string
@@ -26,8 +29,9 @@ export function exportToMidi(
   tracks.texture.addTrackName('Texture')
   tracks.chord.addTrackName('Chords')
 
-  const tempoEvent = new MidiWriter.TempoEvent({ bpm })
-  Object.values(tracks).forEach(t => t.addEvent(tempoEvent))
+  // On its own track: the writer ignores note positions on a track with a tempo.
+  const tempo = new MidiWriter.Track()
+  tempo.addEvent(new MidiWriter.TempoEvent({ bpm }))
 
   const byGenerator = {
     drum:    generatorEvents.filter(e => e.generator === 'drum'),
@@ -41,31 +45,24 @@ export function exportToMidi(
     const track = tracks[gen as keyof typeof tracks]
     const noteOns = events.filter(e => e.eventType === 'note_on' && e.pitch !== undefined)
 
+    const firstBar = Math.floor(Math.min(...generatorEvents.map(e => e.step ?? 0), Infinity) / 16) || 0
+
     for (const event of noteOns) {
-      const noteOff = events.find(e =>
-        e.eventType === 'note_off' &&
-        e.pitch === event.pitch &&
-        e.timestamp > event.timestamp
-      )
-
-      const durationMs = noteOff
-        ? noteOff.timestamp - event.timestamp
-        : (event.durationMs ?? 100)
-
-      const msPerBeat = 60000 / bpm
-      const ticks     = Math.round((durationMs / msPerBeat) * 128)
-
-      const note = new MidiWriter.NoteEvent({
+      const lengthTicks = Math.max(1, Math.round((event.lengthSteps ?? ((event.durationMs ?? 100) * bpm) / 15000) * TICKS_PER_STEP))
+      track.addEvent(new MidiWriter.NoteEvent({
         pitch:    [event.pitch!],
-        velocity: event.velocity ?? 80,
-        duration: `T${ticks}`,
-      })
-
-      track.addEvent(note)
+        // The writer takes 1-100.
+        velocity: Math.max(1, Math.round(((event.velocity ?? 80) / 127) * 100)),
+        duration: `T${lengthTicks}`,
+        channel:  gen === 'drum' ? 10 : 1,
+        // Without a position every note is written after the last one ends.
+        ...(event.step === undefined ? {} : { tick: Math.round((event.step - firstBar * 16) * TICKS_PER_STEP) }),
+      }))
     }
   }
 
   const writer = new MidiWriter.Writer([
+    tempo,
     tracks.drum,
     tracks.bass,
     tracks.melody,

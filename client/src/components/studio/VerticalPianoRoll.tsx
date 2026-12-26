@@ -28,6 +28,7 @@ import { TrackWaveformLane } from "./TrackWaveformLane";
 import AILoopGenerator from "./AILoopGenerator";
 import { PlaybackControls } from "./PlaybackControls";
 import { KeyScaleSelector } from "./KeyScaleSelector";
+import { v4 as uuidv4 } from "uuid";
 import { ChordProgressionDisplay } from "./ChordProgressionDisplay";
 import { duplicateTrackData } from "@/lib/trackClone";
 import { useRenderCounter } from "@/lib/perf/useRenderCounter";
@@ -49,6 +50,9 @@ import {
 import { createTrackPayload, createArrangementClip } from "@/types/studioTracks";
 import { openMidiFilePicker, readFileAsArrayBuffer, parseMidiFile, parseMidiBase64 } from "@/lib/midiImport";
 import { pianoRollScheduler } from "@/lib/pianoRollScheduler";
+import { generalMidiFor, isKitId, organismInstrumentLabel } from "@/lib/organismInstruments";
+import { chordPitches, nextEmptyBar, type Pitch } from "@/lib/chordSymbols";
+import { playTrackNote, prepareEditorInstruments, stopEditorInstruments } from "@/lib/editorInstrumentPlayer";
 import { StudioVocalRecorder, type VocalTake } from "./StudioVocalRecorder";
 import { getAudioContext } from "@/lib/audioContext";
 
@@ -162,6 +166,8 @@ interface VerticalPianoRollProps {
   onPlayNote?: (note: string, octave: number, duration: number, instrument: string, velocity?: number) => void;
   onPlayNoteOff?: (note: string, octave: number, instrument: string, releaseSeconds?: number) => void;
   onNotesChange?: (updatedNotes: any[]) => void;
+  /** The parent owns the selection; the track list asks it to change. */
+  onSelectTrack?: (trackId: string) => void;
 }
 
 const LIVE_PREVIEW_HOLD_SECONDS = 8;
@@ -173,7 +179,8 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   currentTime: propCurrentTime,
   onPlayNote,
   onPlayNoteOff,
-  onNotesChange
+  onNotesChange,
+  onSelectTrack
 }) => {
   useRenderCounter('VerticalPianoRoll');
   // Get transport state from context for sync with floating transport
@@ -253,6 +260,8 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
 
   const setSelectedTrackIndex = (idx: number) => {
     setInternalSelectedTrackIndex(idx);
+    const id = tracks[idx]?.id;
+    if (id) onSelectTrack?.(id);
   };
 
   const setTracks = (newTracks: Track[] | ((prev: Track[]) => Track[])) => {
@@ -473,6 +482,12 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     tracksRef.current = tracks;
   }, [tracks]);
 
+  // Load what the tracks play before Play is pressed, and don't let a held pad
+  // ring on after Stop.
+  const instrumentsInUse = [...new Set(tracks.map((t) => t.instrument))].sort().join('|');
+  useEffect(() => { void prepareEditorInstruments(instrumentsInUse.split('|')); }, [instrumentsInUse]);
+  useEffect(() => { if (!isPlaying) stopEditorInstruments(); }, [isPlaying]);
+
   // Auto-expand patternSteps to fit all loaded notes.
   // This fires whenever tracks change (e.g. AI loads a long pattern).
   // We only expand — never shrink automatically — so the user doesn't lose
@@ -541,16 +556,9 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
           const noteDuration = note.length * stepDurationSecs;
           // Honour the sub-step offset so a swung note actually plays late.
           const when = audioTime + (note.step - step) * stepDurationSecs;
-          realisticAudio.playNote(
-            note.note,
-            note.octave,
-            noteDuration,
-            track.instrument,
-            track.volume / 100,
-            true,
-            mixerChannel?.input,
-            when,
-          );
+          // 100 is a drawn note's velocity, so those stay at the track's level.
+          const level = (track.volume / 100) * ((note.velocity ?? 100) / 100);
+          void playTrackNote(note, noteDuration, track.instrument, level, when, mixerChannel?.input);
         });
       });
 
@@ -702,13 +710,14 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   const globalInstrumentRef = useRef(globalInstrument);
   globalInstrumentRef.current = globalInstrument;
   useEffect(() => {
-    const instrument = selectedTrack?.instrument;
-    if (!instrument) return;
+    if (!selectedTrack?.instrument) return;
+    // Live keys play through General MIDI, which has no Organism recordings.
+    const instrument = generalMidiFor(selectedTrack.instrument);
     updateMIDISettings({ currentInstrument: instrument });
     // Also drives InstrumentContext (which pre-loads the soundfont) so the first
     // press isn't delayed waiting on a cold load.
     globalInstrumentRef.current?.setCurrentInstrument?.(instrument);
-    realisticAudio.loadAdditionalInstrument(instrument).catch(() => {});
+    if (instrument !== 'drums') realisticAudio.loadAdditionalInstrument(instrument).catch(() => {});
   }, [selectedTrack?.instrument, updateMIDISettings]);
 
   // Update MIDI channel setting when changed
@@ -932,7 +941,9 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     }, 0);
   }, [syncScroll]);
 
+  const velocityLaneRef = useRef<HTMLDivElement>(null);
   const handleGridScroll = useCallback(() => {
+    if (velocityLaneRef.current && gridRef.current) velocityLaneRef.current.scrollLeft = gridRef.current.scrollLeft;
     if (!syncScroll || isSyncingRef.current) return;
     if (!pianoKeysRef.current || !gridRef.current) return;
     
@@ -944,6 +955,21 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
       isSyncingRef.current = false;
     }, 0);
   }, [syncScroll]);
+
+  // A track opens with its notes in view, not at C8.
+  const openedTrackRef = useRef<string | null>(null);
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid?.clientHeight || !selectedTrack?.notes?.length || openedTrackRef.current === selectedTrack.id) return;
+    openedTrackRef.current = selectedTrack.id;
+    const rows = selectedTrack.notes
+      .map((n: Note) => PIANO_KEYS.findIndex((k) => k.note === n.note && k.octave === n.octave))
+      .filter((row: number) => row >= 0)
+      .sort((a: number, b: number) => a - b);
+    if (!rows.length) return;
+    grid.scrollTop = Math.max(0, rows[Math.floor(rows.length / 2)] * KEY_HEIGHT - grid.clientHeight / 2);
+    if (pianoKeysRef.current) pianoKeysRef.current.scrollTop = grid.scrollTop;
+  });
 
   // Load original audio from session
   useEffect(() => {
@@ -1036,52 +1062,15 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   // Track the previous step to detect step changes for external playback
   const prevStepRef = useRef<number>(-1);
   
-  // Effect to play notes when externally controlled and step changes
+  // Moves the playhead only. The scheduler subscription above plays the notes;
+  // this used to play them too, so everything sounded twice, once late.
   useEffect(() => {
     if (!isExternallyControlled || !propIsPlaying) return;
-    
     const newStep = Math.floor(propCurrentTime * 4) % patternStepsRef.current;
     if (newStep === prevStepRef.current) return;
-    
     prevStepRef.current = newStep;
-    // CRITICAL: Update the visual playhead position so the cursor moves across the grid
     setCurrentStep(newStep);
-    const stepDuration = (60 / bpm / 4);
-    
-    // Play notes at the current step
-    tracks.forEach(track => {
-      if (!track.muted) {
-        const notesAtStep = track.notes.filter((note: Note) => {
-          const frac = note.step - newStep;
-          return frac >= 0 && frac < 1;
-        });
-        notesAtStep.forEach((note: Note) => {
-          const noteDuration = note.length * stepDuration;
-          
-          if (onPlayNote) {
-            // Use parent's playNote for centralized audio routing
-            // Pass the NOTE's velocity. Without it every note played at the
-            // track's fixed volume, so a captured performance lost all of its
-            // dynamics the moment it reached the editor — the same phrase came
-            // back flat.
-            onPlayNote(note.note, note.octave, noteDuration, track.instrument, note.velocity);
-          } else {
-            // Fallback to direct playback
-            const mixerChannel = professionalAudio.getChannels().find(ch => ch.id === track.id);
-            realisticAudio.playNote(
-              note.note,
-              note.octave,
-              noteDuration,
-              track.instrument,
-              track.volume / 100,
-              true,
-              mixerChannel?.input
-            );
-          }
-        });
-      }
-    });
-  }, [isExternallyControlled, propIsPlaying, propCurrentTime, bpm, tracks, onPlayNote]);
+  }, [isExternallyControlled, propIsPlaying, propCurrentTime]);
 
   // Playback control - synced with transport context
   const handlePlay = useCallback(() => {
@@ -1267,6 +1256,59 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     setHistoryIndex(prev => ({ ...prev, [tid]: idx + 1 }));
   }, [selectedTrack, history, historyIndex]);
 
+  // One sound for every preview: the track's own, Organism instruments included.
+  const previewNote = useCallback((note: string, octave: number, seconds = 0.8, delay = 0) => {
+    if (!selectedTrack) return;
+    const channel = professionalAudio.getChannels().find(ch => ch.id === selectedTrack.id);
+    const instrument = selectedTrack.instrument === 'audio' ? 'piano' : selectedTrack.instrument;
+    const when = (getAudioContext()?.currentTime ?? 0) + 0.02 + delay;
+    void playTrackNote({ note, octave }, seconds, instrument, selectedTrack.volume / 100, when, channel?.input);
+  }, [selectedTrack]);
+
+  // Adds a whole chord as one edit: one undo, and no note overwrites another.
+  const placeNotes = useCallback((pitches: Pitch[], step: number, length: number) => {
+    const isNew = (p: Pitch) => !selectedTrack.notes.some((n: Note) => n.step === step && n.note === p.note && n.octave === p.octave);
+    const added: Note[] = pitches.filter(isNew).map((p) => ({ ...p, id: uuidv4(), step, length, velocity: 100 }));
+    const updatedNotes = [...selectedTrack.notes, ...added];
+    setTracks(prev => prev.map((track, index) =>
+      index === selectedTrackIndex ? { ...track, notes: updatedNotes } : track
+    ));
+    addToHistory(updatedNotes);
+  }, [selectedTrack, selectedTrackIndex, addToHistory]);
+
+  // A progression chord, clicked or on keys 1-7: heard, and written into the
+  // track's next empty bar so clicking through a progression lays it out.
+  const toldPlayedOnlyRef = useRef<string | null>(null);
+  const playProgressionChord = useCallback((symbol: string) => {
+    const stepsPerBar = Math.round((timeSignature.numerator * 16) / timeSignature.denominator);
+    const pitches = chordPitches(currentKey, symbol, chordInversion);
+    if (!pitches.length || !selectedTrack) return;
+    pitches.forEach((p, i) => previewNote(p.note, p.octave, 0.8, i * 0.05));
+    const melodic = selectedTrack.instrument !== 'audio' && !isKitId(selectedTrack.instrument);
+    const step = melodic ? nextEmptyBar(selectedTrack.notes, currentStep, patternSteps, stepsPerBar) : null;
+    if (step === null) {
+      // Say why it isn't on the grid once per track, not on every click.
+      if (toldPlayedOnlyRef.current === selectedTrack.id) return;
+      toldPlayedOnlyRef.current = selectedTrack.id;
+      toast({
+        title: 'Chord not added',
+        description: melodic
+          ? 'Played only: this track has no empty bar after the playhead.'
+          : 'Played only: pick a track with an instrument to write chords.',
+      });
+      return;
+    }
+    placeNotes(pitches, step, stepsPerBar);
+    const grid = gridRef.current;
+    if (grid) {
+      const left = step * STEP_WIDTH * zoom;
+      const row = PIANO_KEYS.findIndex((k) => k.note === pitches[0].note && k.octave === pitches[0].octave);
+      if (left < grid.scrollLeft || left >= grid.scrollLeft + grid.clientWidth) grid.scrollLeft = left;
+      const top = row * KEY_HEIGHT;
+      if (top < grid.scrollTop || top >= grid.scrollTop + grid.clientHeight) grid.scrollTop = Math.max(0, top - grid.clientHeight / 2);
+    }
+  }, [currentKey, chordInversion, selectedTrack, currentStep, patternSteps, timeSignature, zoom, previewNote, placeNotes, toast]);
+
   // Copy selected notes
   const copySelected = useCallback(() => {
     if (selectedNoteIds.size === 0) return;
@@ -1336,9 +1378,10 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
 
   const playPreviewNote = useCallback((note: string, octave: number) => {
     const channel = professionalAudio.getChannels().find(ch => ch.id === selectedTrack?.id);
-    const instrument = selectedTrack?.instrument || 'piano';
+    const instrument = generalMidiFor(selectedTrack?.instrument || 'piano');
+    if (instrument === 'drums') { previewNote(note, octave); return; }
     realisticAudio.playNote(note, octave, LIVE_PREVIEW_HOLD_SECONDS, instrument, 0.8, true, channel?.input);
-  }, [selectedTrack]);
+  }, [selectedTrack, previewNote]);
 
   // Callback for piano key playback - uses current track's instrument
   // Also records notes to the grid when recording + playing
@@ -1412,50 +1455,8 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
       // ENHANCED: Number keys 1-7 trigger chords from progression
       if (k >= '1' && k <= '7') {
         ev.preventDefault();
-        const chordIndex = parseInt(k) - 1;
-        if (selectedProgression.chords[chordIndex]) {
-          const chordSymbol = selectedProgression.chords[chordIndex];
-          const keyData = DEFAULT_customKeys[currentKey as keyof typeof DEFAULT_customKeys];
-          let chordNotes = keyData?.chords?.[chordSymbol];
-          if (chordNotes) {
-            // Apply inversion inline
-            if (chordInversion > 0) {
-              const inverted = [...chordNotes];
-              for (let i = 0; i < chordInversion; i++) {
-                const first = inverted.shift();
-                if (first) inverted.push(first);
-              }
-              chordNotes = inverted;
-            }
-            
-            // Play chord
-            const mixerChannel = professionalAudio.getChannels().find(ch => ch.id === selectedTrack.id);
-            chordNotes.forEach((note, index) => {
-              setTimeout(() => {
-                realisticAudio.playNote(
-                  note, 
-                  4, 
-                  0.8, 
-                  selectedTrack.instrument, 
-                  selectedTrack.volume / 100,
-                  true,
-                  mixerChannel?.input
-                );
-              }, index * 50);
-            });
-          }
-          
-          // Visual feedback
-          toast({
-            title: `${chordSymbol} Chord`,
-            description: `Inversion: ${chordInversion === 0 ? 'Root' : chordInversion === 1 ? '1st' : '2nd'} • Notes: ${chordNotes?.join('-')}`,
-          });
-          setTracks((prev: Track[]) => {
-            const c = [...prev];
-            c[selectedTrackIndex] = { ...c[selectedTrackIndex], volume: selectedTrack.volume };
-            return c;
-          });
-        }
+        const symbol = selectedProgression.chords[parseInt(k) - 1];
+        if (symbol) playProgressionChord(symbol);
         return;
       }
 
@@ -1707,7 +1708,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
 
     keyDownRef.current = handleKeyDown;
     keyUpRef.current = handleKeyUp;
-  }, [handlePlay, handleNoteOff, isRecording, recordingStartTime, bpm, selectedTrack, chordMode, selectedProgression, currentKey, chordInversion, selectedTrackIndex, selectedNoteIds, deleteSelected, copySelected, pasteNotes, redo, undo, toast, playPreviewNote, liveArpEnabled]);
+  }, [handlePlay, handleNoteOff, isRecording, recordingStartTime, bpm, selectedTrack, chordMode, selectedProgression, playProgressionChord, selectedTrackIndex, selectedNoteIds, deleteSelected, copySelected, pasteNotes, redo, undo, toast, playPreviewNote, liveArpEnabled]);
 
   const resizeNote = useCallback((noteId: string, newLength: number) => {
     setTracks(prev => {
@@ -1812,24 +1813,14 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
         length: 1
       };
       
-      // Play the note for audio feedback
-      const mixerChannel = professionalAudio.getChannels().find(ch => ch.id === track.id);
-      realisticAudio.playNote(
-        pianoKey.note,
-        pianoKey.octave,
-        0.8,
-        track.instrument,
-        track.volume / 100,
-        true,
-        mixerChannel?.input
-      );
+      previewNote(pianoKey.note, pianoKey.octave);
       
       const updatedNotes = [...track.notes, newNote];
       newTracks[selectedTrackIndex] = { ...track, notes: updatedNotes };
       addToHistory(updatedNotes);
       return newTracks;
     });
-  }, [currentStep, selectedTrackIndex, addToHistory]);
+  }, [currentStep, selectedTrackIndex, addToHistory, previewNote]);
 
   // Copy a note to a new position (Alt+drag)
   const copyNote = useCallback((noteId: string, newStep: number, newKeyIndex: number) => {
@@ -1901,38 +1892,17 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
         return;
       }
 
-      console.log('🎵 Adding chord with selected keys:', Array.from(activeKeys));
-      
-      // Convert activeKeys (Set of indices) to actual notes and add them to the grid
-      const keysArray = Array.from(activeKeys);
-      keysArray.forEach((keyIndex, index) => {
-        const pianoKey = PIANO_KEYS[keyIndex];
-        if (pianoKey) {
-          // Add note to grid
-          addNote(keyIndex, step);
-          
-          // Play the note with slight delay for chord effect
-          const mixerChannel = professionalAudio.getChannels().find(ch => ch.id === selectedTrack.id);
-          setTimeout(() => {
-            realisticAudio.playNote(
-              pianoKey.note, 
-              pianoKey.octave, 
-              0.8, 
-              selectedTrack.instrument, 
-              selectedTrack.volume / 100,
-              true,
-              mixerChannel?.input
-            );
-          }, index * 50);
-        }
-      });
+      const pitches = Array.from(activeKeys).map((i) => PIANO_KEYS[i]).filter(Boolean)
+        .map(({ note, octave }) => ({ note, octave }));
+      placeNotes(pitches, step, 1);
+      pitches.forEach((p, i) => previewNote(p.note, p.octave, 0.8, i * 0.05));
       
       // Clear selected keys after adding to grid
       setActiveKeys(new Set());
       
       toast({
         title: "Chord Added! ✅",
-        description: `${keysArray.length} notes added to step ${step + 1}`,
+        description: `${pitches.length} notes added to step ${step + 1}`,
       });
     } catch (error) {
       console.error('Error adding chord to grid:', error);
@@ -1942,7 +1912,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
         variant: "destructive"
       });
     }
-  }, [activeKeys, addNote, selectedTrack, toast]);
+  }, [activeKeys, placeNotes, previewNote, toast]);
 
   // Track management
   const handleTrackSelect = useCallback((index: number) => {
@@ -2007,7 +1977,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     updateMIDISettings({ currentInstrument: instrument });
     
     // Pre-load the instrument
-    realisticAudio.loadAdditionalInstrument(instrument).then(() => {
+    if (instrument !== 'drums') realisticAudio.loadAdditionalInstrument(instrument).then(() => {
       toast({
         title: "Instrument Loaded",
         description: `Changed track instrument to ${AVAILABLE_INSTRUMENTS.find(i => i.value === instrument)?.label}`,
@@ -2039,43 +2009,6 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     setSelectedProgression(progression);
     setCurrentChordIndex(0);
   }, []);
-
-  // LVTR-style chord inversion function
-  const invertChord = useCallback((notes: string[], inversion: number): string[] => {
-    if (inversion === 0 || notes.length === 0) return notes;
-    
-    const inverted = [...notes];
-    for (let i = 0; i < inversion; i++) {
-      const first = inverted.shift();
-      if (first) inverted.push(first);
-    }
-    return inverted;
-  }, []);
-
-  const handleChordClick = useCallback((chordSymbol: string, chordNotes: string[]) => {
-    // Apply inversion to chord
-    const invertedNotes = invertChord(chordNotes, chordInversion);
-    
-    // Play the chord with inversion
-    invertedNotes.forEach((note, index) => {
-      setTimeout(() => {
-        realisticAudio.playNote(
-          note, 
-          4, // Middle octave
-          0.8, 
-          selectedTrack.instrument, 
-          selectedTrack.volume / 100
-        );
-      }, index * 50); // Slight delay between notes for arpeggio effect
-    });
-    
-    // Visual feedback
-    toast({
-      title: `${chordSymbol} Chord`,
-      description: `Inversion: ${chordInversion === 0 ? 'Root' : chordInversion === 1 ? '1st' : '2nd'} • Notes: ${invertedNotes.join('-')}`,
-      duration: 2000
-    });
-  }, [selectedTrack, chordInversion, invertChord, toast]);
 
   // Original audio playback handlers
   const handleOriginalAudioPlayPause = useCallback(async () => {
@@ -2989,10 +2922,10 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
       progression={selectedProgression}
       currentKey={currentKey}
       currentChordIndex={currentChordIndex}
-      onChordClick={handleChordClick}
+      onChordClick={playProgressionChord}
       chordInversion={chordInversion}
     />
-  ), [selectedProgression, currentKey, currentChordIndex, handleChordClick, chordInversion]);
+  ), [selectedProgression, currentKey, currentChordIndex, playProgressionChord, chordInversion]);
 
   const liveArpNotes = useMemo(
     () => Array.from(activeKeys)
@@ -3460,7 +3393,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
                       <div className={cn("w-1.5 h-1.5 rounded-full flex-shrink-0", track.muted ? "bg-red-500" : "bg-cyan-500")} />
                     </div>
                     <div className="text-[8px] font-bold opacity-40 uppercase pl-5.5">
-                      {isVocal ? 'Audio / Vocal' : track.instrument}
+                      {isVocal ? 'Audio / Vocal' : organismInstrumentLabel(track.instrument) ?? track.instrument}
                     </div>
                   </div>
                 );
@@ -3562,6 +3495,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
           </div>
           {/* ── Velocity lane ─────────────────────────────────────────────── */}
           {showVelocityEditor && selectedTrack && (
+            <div ref={velocityLaneRef} className="ml-28 shrink-0 overflow-hidden">
             <VelocityLane
               notes={selectedTrack.notes ?? []}
               steps={patternSteps}
@@ -3573,6 +3507,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
                 ));
               }}
             />
+            </div>
           )}
           </>)}
         </div>

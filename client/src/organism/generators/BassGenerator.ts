@@ -46,11 +46,12 @@ import { getConductor } from '../conductor/Conductor'
 import { applyGroovePocket } from './groove'
 import { retirePart } from './partLifecycle'
 import { emitNote } from '../performance/performanceStream'
+import { ORGANISM_808_VOICE } from '../session/types'
 
 export class BassGenerator extends GeneratorBase {
   /** The performer's real multisample when it has one, else its sampler preset. */
-  protected currentVoiceId(): string | null {
-    return this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset ?? null
+  protected currentVoiceId(): string | undefined {
+    return this.use808Active ? ORGANISM_808_VOICE : this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset
   }
 
   readonly output: Tone.Gain
@@ -741,7 +742,6 @@ export class BassGenerator extends GeneratorBase {
       slideAt16ths:   n.slideAt16ths,
       legato:         n.legato,
     }))
-    this.emitNoteEvents(events)
 
     // HOLD-AND-MUTATE (spec §13): if the Part already exists and is running, swap
     // its events in place — no dispose, no re-start, no grid re-alignment. The
@@ -813,7 +813,7 @@ export class BassGenerator extends GeneratorBase {
 
       const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
       const emitMidi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 36 } })()
-      emitNote({ role: 'bass', time: Math.max(0, scheduledTime), dur: durSec, midi: emitMidi, vel: pocketVelocity })
+      emitNote({ role: 'bass', time: Math.max(0, scheduledTime), dur: durSec, midi: emitMidi, vel: pocketVelocity, voice: this.currentVoiceId() })
 
       const noteFreq = Tone.Frequency(playableNote).toFrequency()
 
@@ -839,7 +839,7 @@ export class BassGenerator extends GeneratorBase {
           ? durSec * 0.5
           : event.slideAt16ths * 15 / (Tone.getTransport().bpm.value || 90)
         if (event.slideSemitones) {
-          emitNote({ role: 'bass', time: Math.max(0, scheduledTime) + slideAtSec, dur: Math.max(0.05, durSec - slideAtSec), midi: emitMidi + event.slideSemitones, vel: pocketVelocity })
+          emitNote({ role: 'bass', time: Math.max(0, scheduledTime) + slideAtSec, dur: Math.max(0.05, durSec - slideAtSec), midi: emitMidi + event.slideSemitones, vel: pocketVelocity, voice: this.currentVoiceId() })
         }
         if (voice instanceof Real808BassSampler) {
           voice.triggerAttackRelease(playableNote, event.dur, Math.max(0, scheduledTime), pocketVelocity, {

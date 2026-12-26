@@ -27,4 +27,14 @@ describe('projectInbox', () => {
 
     expect(useProjectInbox.getState().items.map((i) => (i as any).trackId)).toEqual(['b']);
   });
+
+  it('keeps the newest five beats, one per run, and every other item', () => {
+    const beat = (runId: string, bpm: number) => sendToProject({ kind: 'snapshot', snapshot: { runId, bpm, tracks: {} } as any });
+    sendToProject({ kind: 'audio', trackId: 'voice', name: 'V', audioUrl: '/v', source: 'test' });
+    for (let i = 0; i < 7; i++) beat(`run${i}`, 90);
+    beat('run6', 91);
+    const items = useProjectInbox.getState().items as any[];
+    expect(items.map((i) => i.trackId ?? i.snapshot.runId)).toEqual(['voice', 'run2', 'run3', 'run4', 'run5', 'run6']);
+    expect(items.at(-1).snapshot.bpm).toBe(91);
+  });
 });

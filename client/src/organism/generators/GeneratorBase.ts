@@ -7,7 +7,6 @@ import type { OrganismState } from '../state/types'
 import type { OState }        from '../state/types'
 import { roleCeiling, type InstrumentRole } from './arrangementRole'
 import type { LoopClip } from '@shared/loopPack'
-import type { GeneratorEvent } from '../session/types'
 import { msUntilTransportTime, ticksFromTransportTime } from './CompositionClock'
 
 export abstract class GeneratorBase {
@@ -51,112 +50,15 @@ export abstract class GeneratorBase {
    *  the grid and drops back in on the beat when unmuted. The arrangement
    *  multiplier respects this (a muted loop stays at 0 regardless of section). */
   protected loopMuted = false
-  private generatorEventSink: ((event: GeneratorEvent) => void) | null = null
 
   constructor(name: GeneratorName) {
     this.name = name
   }
 
-  setGeneratorEventSink(sink: ((event: GeneratorEvent) => void) | null): void {
-    this.generatorEventSink = sink
-  }
-
-  /**
-   * Id of the voice this generator is currently playing through, or null when
-   * it has none. Overridden by generators that carry a performer; the base
-   * returns null so a generator without one still emits, just unstamped.
-   */
-  protected currentVoiceId(): string | null {
-    return null
-  }
-
-  protected emitNoteEvents(
-    notes: Array<{ time: string; note: string | number; dur: string; vel: number }>,
-  ): void {
-    if (!this.generatorEventSink) return
-    const now = Date.now()
-    for (const note of notes) {
-      const pitch = typeof note.note === 'number' ? note.note : GeneratorBase.noteNameToMidi(note.note)
-      if (pitch == null) continue
-      this.generatorEventSink({
-        frameIndex: 0,
-        timestamp: now + GeneratorBase.gridTimeToMs(note.time),
-        generator: this.name,
-        eventType: 'note_on',
-        pitch,
-        velocity: GeneratorBase.velocityToMidi(note.vel),
-        durationMs: GeneratorBase.durationToMs(note.dur),
-        instrument: this.currentVoiceId() ?? undefined,
-      })
-    }
-  }
-
-  protected emitDrumEvents(
-    hits: Array<{ time: string; instrument: string; velocity: number }>,
-  ): void {
-    if (!this.generatorEventSink) return
-    const now = Date.now()
-    for (const hit of hits) {
-      const pitch = GeneratorBase.drumMidi(hit.instrument)
-      this.generatorEventSink({
-        frameIndex: 0,
-        timestamp: now + GeneratorBase.gridTimeToMs(hit.time),
-        generator: this.name,
-        eventType: 'note_on',
-        pitch,
-        velocity: GeneratorBase.velocityToMidi(hit.velocity),
-        durationMs: GeneratorBase.durationToMs('16n'),
-        instrument: this.currentVoiceId() ?? undefined,
-      })
-    }
-  }
-
-  private static velocityToMidi(value: number): number {
-    if (value > 1) return Math.max(1, Math.min(127, Math.round(value)))
-    return Math.max(1, Math.min(127, Math.round(value * 127)))
-  }
-
-  private static gridTimeToMs(time: string): number {
-    const [barRaw, beatRaw, subRaw] = String(time).split(':')
-    const bar = Number.parseFloat(barRaw ?? '0') || 0
-    const beat = Number.parseFloat(beatRaw ?? '0') || 0
-    const sub = Number.parseFloat(subRaw ?? '0') || 0
-    const sixteenths = (bar * 16) + (beat * 4) + sub
-    return sixteenths * GeneratorBase.durationToMs('16n')
-  }
-
-  private static durationToMs(duration: string): number {
-    const bpm = Math.max(40, Number(Tone.getTransport().bpm.value) || 120)
-    const quarterMs = 60000 / bpm
-    const value = String(duration)
-    if (value.endsWith('m')) {
-      const bars = Number.parseFloat(value) || 1
-      return bars * 4 * quarterMs
-    }
-    const dotted = value.endsWith('.')
-    const base = dotted ? value.slice(0, -1) : value
-    const denom = Number.parseFloat(base.replace('n', '')) || 4
-    const ms = quarterMs * (4 / denom)
-    return dotted ? ms * 1.5 : ms
-  }
-
-  private static noteNameToMidi(note: string): number | null {
-    const match = String(note).match(/^([A-G])([#b]?)(-?\d+)$/)
-    if (!match) return null
-    const [, letter, accidental, octaveRaw] = match
-    const base: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
-    const octave = Number.parseInt(octaveRaw, 10)
-    const accidentalOffset = accidental === '#' ? 1 : accidental === 'b' ? -1 : 0
-    return ((octave + 1) * 12) + base[letter] + accidentalOffset
-  }
-
-  private static drumMidi(instrument: string): number {
-    switch (instrument) {
-      case 'kick': return 36
-      case 'snare': return 38
-      case 'hat': return 42
-      default: return 45
-    }
+  /** The instrument sounding now, stamped on every streamed note so an editor
+   *  can play the capture back on the same one. */
+  protected currentVoiceId(): string | undefined {
+    return undefined
   }
 
   /**

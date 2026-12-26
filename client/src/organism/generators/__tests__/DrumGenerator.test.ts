@@ -164,8 +164,6 @@ describe('DrumGenerator', () => {
   })
 
   it('keeps the backbeat AND the closed-hat pulse when section density is sparse', async () => {
-    const events: import('../../session/types').GeneratorEvent[] = []
-    gen.setGeneratorEventSink(event => events.push(event))
     gen.setSectionDensity(0.25)
 
     gen.loadGeneratedPattern([
@@ -183,7 +181,9 @@ describe('DrumGenerator', () => {
     // removing them first reads as broken rather than stripped. Sparse now keeps
     // the backbeat plus the CLOSED hat pulse (42) and drops the loud decoration:
     // perc and open-hat accents.
-    expect(events.map(event => event.pitch)).toEqual([36, 38, 42])
+    const partMock = Tone.Part as unknown as { mock: { calls: Array<[unknown, Array<{ instrument: DrumInstrument }>]> } }
+    expect(partMock.mock.calls.at(-1)?.[1].map(hit => hit.instrument))
+      .toEqual([DrumInstrument.Kick, DrumInstrument.Snare, DrumInstrument.Hat])
   })
 
 

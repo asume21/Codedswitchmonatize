@@ -113,8 +113,8 @@ const VIBRATO_SETTLE_SEC = 0.04
 
 export class MelodyGenerator extends GeneratorBase {
   /** The performer's real multisample when it has one, else its sampler preset. */
-  protected currentVoiceId(): string | null {
-    return this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset ?? null
+  protected currentVoiceId(): string | undefined {
+    return this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset
   }
 
   readonly output: Tone.Gain
@@ -1181,7 +1181,7 @@ export class MelodyGenerator extends GeneratorBase {
         const t = Math.max(0, time + pocketOffset)
         const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
         const midi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 60 } })()
-        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: finalVel })
+        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: finalVel, voice: this.currentVoiceId() })
         voice.triggerAttackRelease(playableNote, event.dur, t, finalVel)
         this.lastNoteEndSec = t + durSec
         return
@@ -1212,7 +1212,7 @@ export class MelodyGenerator extends GeneratorBase {
         const t = Math.max(0, time + n.timeOffset + pocketOffset)
         const durSec = (() => { try { return Tone.Time(n.duration).toSeconds() } catch { return 0.25 } })()
         const midi = (() => { try { return Math.round(Tone.Frequency(note).toMidi()) } catch { return 60 } })()
-        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: n.velocity })
+        emitNote({ role: 'melody', time: t, dur: durSec, midi, vel: n.velocity, voice: this.currentVoiceId() })
         voice.triggerAttackRelease(note, n.duration, t, n.velocity)
         this.lastNoteEndSec = t + durSec
       }
@@ -1228,12 +1228,6 @@ export class MelodyGenerator extends GeneratorBase {
         art: guitarArtIds ? guitarArtIds[i] : undefined,
       }));
       this.busySlots16ths = extractBusySlots16ths(events);
-      // Hand the phrase to the capture sink, exactly as bass and chords do.
-      // Without this the melody reached the speakers but never the editor:
-      // captureSession produced no melody events, the Organism→Studio bridge
-      // skipped the role entirely, and the piano roll showed a band with no
-      // lead — the most conspicuous part to be missing.
-      this.emitNoteEvents(events);
       return events;
     })())
 

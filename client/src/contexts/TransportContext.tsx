@@ -242,7 +242,10 @@ export function TransportProvider({ children, initialTempo = 120 }: TransportPro
         arrangementScheduler.start(pos, songEndBeat);
       } else {
         // Pattern mode: wraps at patternSteps as before
-        pianoRollScheduler.start(effectiveBpm, pianoRollScheduler.patternSteps, startAt);
+        const patternSteps = pianoRollScheduler.patternSteps;
+        // Audio tracks play along. Subscribed first, or they miss the first step.
+        arrangementScheduler.start(0, Infinity, patternSteps);
+        pianoRollScheduler.start(effectiveBpm, patternSteps, startAt);
       }
 
       // Start Tone.Transport at the same offset so Tone.js generators are in lock-step.

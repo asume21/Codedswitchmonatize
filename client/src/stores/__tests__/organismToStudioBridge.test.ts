@@ -1,57 +1,74 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from "vitest";
-import { bridgeOrganismToStore } from "../organismToStudioBridge";
-import { useStudioStore } from "../useStudioStore";
+import { describe, it, expect, beforeEach } from 'vitest';
+import { bridgeOrganismToStore } from '../organismToStudioBridge';
+import { useProjectInbox } from '@/lib/projectInbox';
+import { toGeneratorEvents } from '@/organism/session/performanceEvents';
+import type { PerfNote } from '@/organism/performance/performanceStream';
 
-/**
- * Regression: eventsToStudioNotes computed `sessionStartMs = noteOns[0].timestamp`
- * INSIDE itself, and it is called once per generator — so every role was
- * normalised to its OWN first note. Drums entering at bar 1 and a melody
- * entering at bar 9 both landed on step 0, and the band arrived in the editor
- * out of sync with itself. The session start has to be shared across roles.
- */
-const BPM = 120;                 // 120bpm -> a 16th note is 125ms
-const T0 = 1_000_000;
+const at = (bpm: number) => ({ stepAt: (t: number) => (t * bpm) / 15, bpm, heardSec: 0, nowMs: 0 });
+const play = (role: PerfNote['role'], step: number, extra: Partial<PerfNote> = {}, bpm = 120) =>
+  toGeneratorEvents({ role, time: (step * 15) / bpm, dur: 15 / bpm, midi: 60, vel: 0.8, ...extra }, at(bpm));
+/** Kick on every beat of these bars. */
+const kicks = (from: number, to: number, bpm = 120) =>
+  Array.from({ length: (to - from) * 4 }, (_, i) => play('drum', from * 16 + i * 4, { midi: null, drum: 'kick' }, bpm)).flat();
 
-function noteOn(generator: any, pitch: number, atMs: number) {
-  return { frameIndex: 0, timestamp: T0 + atMs, generator, eventType: 'note_on' as const, pitch, velocity: 100, durationMs: 125 };
-}
+beforeEach(() => useProjectInbox.setState({ items: [] }));
 
-beforeEach(() => {
-  useStudioStore.setState({ organismSnapshots: [] } as any);
+describe('sending an Organism beat to MIX', () => {
+  it('keeps every part on one timeline, with its feel', () => {
+    const snap = bridgeOrganismToStore([...kicks(0, 5), ...play('melody', 18.37)])!;
+    expect(snap.tracks.drum[0].step).toBe(0);
+    expect(snap.tracks.melody[0].step).toBeCloseTo(18.37, 2);
+  });
+
+  it('sends the whole beat, however long, in phrases that loop', () => {
+    const snap = bridgeOrganismToStore(kicks(0, 71))!;
+    expect(snap.bars).toBe(68);
+    expect(snap.tracks.drum).toHaveLength(68 * 4);
+  });
+
+  it('an early downbeat belongs to the bar it leads into', () => {
+    const snap = bridgeOrganismToStore([...play('bass', 31.9), ...kicks(2, 7)])!;
+    expect(snap.bars).toBe(4);
+    expect(snap.tracks.bass[0].step).toBe(0);
+  });
+
+  it('after a tempo jump, sends the beat you ended on; a nudge is not a jump', () => {
+    const jumped = bridgeOrganismToStore([...kicks(0, 8, 90), ...kicks(8, 17, 144)])!;
+    expect([jumped.bpm, jumped.bars]).toEqual([144, 8]);
+    expect(bridgeOrganismToStore([...kicks(0, 8, 90), ...kicks(8, 17, 93)])!.bars).toBe(16);
+  });
+
+  it('keeps drum voices, pad chords and instruments', () => {
+    const snap = bridgeOrganismToStore([
+      ...play('drum', 0, { midi: null, drum: 'hat', open: true, voice: 'bundled:x' }),
+      ...play('texture', 0, { midi: null, pitches: [60, 64, 67], voice: 'SK_Organ01' }),
+    ])!;
+    expect(snap.tracks.drum[0]).toMatchObject({ note: 'A#', octave: 2, drumType: 'hihat' });
+    expect(snap.tracks.texture.map((n) => n.note)).toEqual(['C', 'E', 'G']);
+    expect(snap.instruments).toEqual({ drum: 'bundled:x', texture: 'SK_Organ01' });
+  });
+
+  it('sends nothing when nothing was played', () => {
+    expect(bridgeOrganismToStore([])).toBeNull();
+    expect(useProjectInbox.getState().items).toHaveLength(0);
+  });
 });
 
-describe("bridgeOrganismToStore — role alignment", () => {
-  it("keeps roles on a shared timeline when one enters late", () => {
-    const events = [
-      noteOn('drum', 36, 0),        // drums at step 0
-      noteOn('drum', 36, 500),      // step 4
-      noteOn('melody', 72, 2000),   // melody enters 2s later => step 16
-    ];
-    const snap = bridgeOrganismToStore(events as any, BPM);
-
-    expect(snap.tracks.drum.map(n => n.step)).toEqual([0, 4]);
-    // The melody must NOT be pulled back to 0 just because it is that role's
-    // first note — it entered a full bar later and has to stay there.
-    expect(snap.tracks.melody[0].step).toBe(16);
+describe('sending a take', () => {
+  it('covers every bar the recording touches, and says where bar 1 was', () => {
+    const snap = bridgeOrganismToStore(kicks(0, 20), {}, { startStep: 70, endStep: 170 })!;
+    expect([snap.originStep, snap.bars]).toEqual([64, 7]);
+    expect(snap.tracks.drum[0].step).toBe(0);
   });
 
-  it("still starts the earliest role at step 0", () => {
-    const snap = bridgeOrganismToStore(
-      [noteOn('bass', 40, 0), noteOn('chord', 60, 250)] as any, BPM,
-    );
-    expect(snap.tracks.bass[0].step).toBe(0);
-    expect(snap.tracks.chord[0].step).toBe(2);
+  it('sends no parts when the tempo changed under the voice', () => {
+    expect(bridgeOrganismToStore([...kicks(0, 8, 90), ...kicks(8, 16, 144)], {}, { startStep: 60, endStep: 200 })).toBeNull();
   });
 
-  it("handles a single role with no other events", () => {
-    const snap = bridgeOrganismToStore([noteOn('melody', 64, 0)] as any, BPM);
-    expect(snap.tracks.melody[0].step).toBe(0);
-  });
-
-  it("returns empty tracks for roles that produced nothing", () => {
-    const snap = bridgeOrganismToStore([noteOn('drum', 36, 0)] as any, BPM);
-    expect(snap.tracks.melody).toEqual([]);
-    expect(snap.tracks.texture).toEqual([]);
+  it('Sleep does not send the same run again and mute the voice', () => {
+    bridgeOrganismToStore(kicks(0, 8), { runId: 'take' }, { startStep: 0, endStep: 100, ofRun: 'run-1' });
+    expect(bridgeOrganismToStore(kicks(0, 9), { runId: 'run-1' })).toBeNull();
+    expect(bridgeOrganismToStore(kicks(0, 9), { runId: 'run-2' })).not.toBeNull();
   });
 });

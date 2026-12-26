@@ -258,16 +258,10 @@ export class TextureGenerator extends GeneratorBase {
         leadPocketed: this.leadPocketed,
         featured: this.featuredTexture,
       })
-      const notes = [...new Set(voiced)].map((m) => Tone.Frequency(m, 'midi').toNote())
-      // Capture sink. Texture has no Tone.Part — it re-voices per bar inside
-      // this scheduleRepeat — so it emits here, at the moment the voicing is
-      // decided, rather than at pattern-build time like the other roles.
-      // Emitted at grid 0 because each callback IS the downbeat of its own bar.
-      this.emitNoteEvents(
-        notes.map((n) => ({ time: '0:0:0', note: n, dur: `${hold}m`, vel: this.sectionPadVelocity })),
-      )
+      const pitches = [...new Set(voiced)]
+      const notes = pitches.map((m) => Tone.Frequency(m, 'midi').toNote())
       const holdSec = hold * barSec
-      emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity })
+      emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity, pitches, voice: this.activeVoiceKey?.split(':')[1] })
       try {
         this.padSampler.releaseAll(time)
         this.padSampler.triggerAttackRelease(notes, `${hold}m`, time, this.sectionPadVelocity)

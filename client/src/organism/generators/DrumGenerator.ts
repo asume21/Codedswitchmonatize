@@ -67,8 +67,8 @@ const SYNTH_TAIL_SEC = 4
 export class DrumGenerator extends GeneratorBase {
   /** The loaded drum kit, so the editor can play the captured hits on the same
    *  samples instead of falling back to its own synth drum set. */
-  protected currentVoiceId(): string | null {
-    return this.sampledKit?.getKitSource() ?? null
+  protected currentVoiceId(): string | undefined {
+    return this.sampledKit?.getKitSource()
   }
 
   readonly output: Tone.Gain
@@ -695,8 +695,6 @@ export class DrumGenerator extends GeneratorBase {
       finalHits = [...quantizedHits, ...soloSnareGhosts]
     }
 
-    this.emitDrumEvents(finalHits)
-
     const groovePocket = this.getGroovePocket()
     const events = finalHits.map(h => {
       // Preserve authored microShift from RAP_STYLES pocketMs ± jitterMs when present
@@ -907,7 +905,7 @@ export class DrumGenerator extends GeneratorBase {
       : instrument === DrumInstrument.Hat ? 'hat'
       : 'perc'
     const drumDur = drumKind === 'kick' ? 0.09 : drumKind === 'snare' ? 0.07 : drumKind === 'hat' ? 0.035 : 0.06
-    emitNote({ role: 'drum', time: t, dur: drumDur, midi: null, vel: velocity, drum: drumKind })
+    emitNote({ role: 'drum', time: t, dur: drumDur, midi: null, vel: velocity, drum: drumKind, open: drumKind === 'hat' && open, voice: this.currentVoiceId() })
 
     const sampledVoice = instrument === DrumInstrument.Hat && open ? 'sampleHatOpen' : `sample${instrument}`
     const sampledTime = this.clampTime(sampledVoice, t)

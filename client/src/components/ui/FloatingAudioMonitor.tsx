@@ -1,34 +1,20 @@
 /**
- * Floating Audio Monitor + Organism Controller
+ * Stops whatever is still sounding when you are not on the page that started it.
  *
- * Bottom-right widget that shows:
- * 1. Organism mini-controls (start/stop/record) — available on ANY page
- * 2. All currently playing audio elements with kill switches
- *
- * The Organism section only appears once the organism has been activated
- * (via the "Activate" button or the dedicated Organism tab in the studio).
+ * Shown only while the band is playing or recording, or an audio file is
+ * playing. MAKE and /organism have their own controls, so it stays off them;
+ * starting the band and hearing your own mic live there too.
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Volume2, VolumeX, X, ChevronUp, ChevronDown, Square,
-  Play, Mic2, Circle, Download, Zap, Lock, Unlock, Headphones,
+  Play, Mic2, Circle, Download, Zap, Lock, Unlock,
 } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { globalAudioKillSwitch } from '@/lib/globalAudioKillSwitch';
-import { getAudioContext } from '@/lib/audioContext';
-import {
-  startMicMonitor,
-  stopMicMonitor,
-  setMonitorVolume as setMonitorGainVolume,
-} from '@/lib/micMonitor';
 import { useOrganismActivation, useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { useLiveWake } from '@/features/organism/live/liveSession';
-
-// Mic monitoring lives in lib/micMonitor.ts — it is audio plumbing, not UI, and
-// as module globals in here it could not be tested. The version that lived here
-// opened its OWN mic stream with echo cancellation off and fed it to the speakers,
-// which is what made the whole mix distort whenever monitoring was on.
 
 interface TrackedAudio {
   id: number;
@@ -275,42 +261,15 @@ function OrganismMiniControls() {
   );
 }
 
+/** MAKE (also what /studio opens on), the public Organism page, the booth. */
+const HAS_OWN_CONTROLS = /^\/(studio(\/make)?|organism|recording-booth)\/?$/;
+
 export default function FloatingAudioMonitor() {
   const [location] = useLocation();
   const [isExpanded, setIsExpanded] = useState(false);
   const [trackedAudios, setTrackedAudios] = useState<TrackedAudio[]>([]);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [isMonitoring, setIsMonitoring] = useState(false);
-  const [monitorVolume, setMonitorVolume] = useState(0.8);
-
-  // Read organism state for the floating button appearance — and, importantly, for
-  // the mic stream the analyser already has open.
   const organism = useOrganismSafe();
-
-  const toggleMonitor = useCallback(async () => {
-    if (isMonitoring) {
-      stopMicMonitor();
-      setIsMonitoring(false);
-    } else {
-      try {
-        // Borrow the analyser's stream when the Organism is listening. Opening a
-        // second one here — with the OPPOSITE processing constraints — is what
-        // made the entire mix distort while monitoring was on.
-        await startMicMonitor(monitorVolume, organism?.analysisEngine?.getStream() ?? null);
-        setIsMonitoring(true);
-      } catch {
-        alert('Could not access microphone. Check browser permissions.');
-      }
-    }
-  }, [isMonitoring, monitorVolume, organism]);
-
-  // Sync volume changes live
-  useEffect(() => {
-    setMonitorGainVolume(monitorVolume);
-  }, [monitorVolume]);
-
-  // Stop monitor if component unmounts
-  useEffect(() => () => stopMicMonitor(), []);
   const organismRunning = organism?.isRunning ?? false;
   const organismRecording = organism?.isRecording ?? false;
 
@@ -381,10 +340,8 @@ export default function FloatingAudioMonitor() {
     }
   };
 
-  const { isActivated } = useOrganismActivation();
-  const hasDedicatedOrganismSurface = location === '/organism' || location === '/recording-booth';
-
-  if (hasDedicatedOrganismSurface) return null;
+  const active = organismRunning || organismRecording || playingCount > 0;
+  if (HAS_OWN_CONTROLS.test(location) || !(active || isExpanded)) return null;
 
   // Determine floating button state
   const buttonState = organismRecording ? 'recording' : organismRunning ? 'organism-live' : playingCount > 0 ? 'audio-playing' : 'idle';
@@ -411,37 +368,6 @@ export default function FloatingAudioMonitor() {
 
           {/* Organism mini-controls — always visible at top */}
           <OrganismMiniControls />
-
-          {/* Mic Monitor — hear yourself in headphones */}
-          <div className="px-3 py-2.5 border-b border-gray-700/60">
-            <div className="flex items-center gap-2">
-              <Headphones className={`w-3.5 h-3.5 ${isMonitoring ? 'text-green-400' : 'text-gray-400'}`} />
-              <span className="text-xs font-semibold text-gray-300">Mic Monitor</span>
-              <button
-                onClick={toggleMonitor}
-                className={`ml-auto px-2.5 py-1 rounded text-[10px] font-bold transition-colors ${
-                  isMonitoring
-                    ? 'bg-green-500/20 border border-green-500/40 text-green-300 hover:bg-green-500/30'
-                    : 'bg-gray-700/60 border border-gray-600/50 text-gray-400 hover:bg-gray-700'
-                }`}
-              >
-                {isMonitoring ? 'ON' : 'OFF'}
-              </button>
-            </div>
-            {isMonitoring && (
-              <div className="flex items-center gap-2 mt-2">
-                <span className="text-[10px] text-gray-400 w-12 shrink-0">Volume</span>
-                <input
-                  type="range" min={0} max={1} step={0.05}
-                  value={monitorVolume}
-                  onChange={e => setMonitorVolume(parseFloat(e.target.value))}
-                  className="flex-1 h-1 accent-green-400 cursor-pointer"
-                />
-                <span className="text-[10px] text-gray-500 w-8 text-right">{Math.round(monitorVolume * 100)}%</span>
-              </div>
-            )}
-            <p className="text-[10px] text-gray-600 mt-1">Hear your mic in headphones (no effects)</p>
-          </div>
 
           {/* Tracked audio elements — only shows <audio> file players, not Organism/Tone.js */}
           {trackedAudios.length > 0 && (
@@ -502,8 +428,6 @@ export default function FloatingAudioMonitor() {
             ? 'bg-green-600 hover:bg-green-500 text-white'
             : buttonState === 'audio-playing'
             ? 'bg-red-600 hover:bg-red-500 text-white animate-pulse'
-            : !isActivated
-            ? 'bg-cyan-700 hover:bg-cyan-600 text-white border border-cyan-500/60 animate-pulse'
             : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-600'
         }`}
         style={{ minHeight: '44px', minWidth: '44px' }}
@@ -529,7 +453,7 @@ export default function FloatingAudioMonitor() {
         ) : (
           <>
             <Zap className="w-4 h-4" />
-            {isActivated ? 'Organism' : 'Start Organism'}
+            Organism
             {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
           </>
         )}

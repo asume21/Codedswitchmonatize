@@ -18,6 +18,7 @@ export function buildSessionDNA(
     transitions:      TransitionSnapshot[]
     sessionStartMs:   number
     currentMs:        number
+    runId?:           string
   }
 ): SessionDNA {
   const {
@@ -102,6 +103,7 @@ export function buildSessionDNA(
     stateTimeline,
     transitions,
     generatorEvents,
+    runId: data.runId,
   }
 }
 

@@ -62,10 +62,12 @@ class ArrangementScheduler {
 
   // ─── Audio buffers cache (decoded) ─────────────────────────────────
   private bufferCache = new Map<string, AudioBuffer>();
+  private bufferLoads = new Map<string, Promise<AudioBuffer | null>>();
 
   // ─── Clip state tracking ───────────────────────────────────────────
   private startedClipIds = new Set<string>();   // clips that have been triggered this playback
   private lastTimelineBeat = 0;
+  private loopSteps: number | undefined;
 
   // ─── Callbacks ─────────────────────────────────────────────────────
   private songEndListeners = new Set<SongEndCallback>();
@@ -84,6 +86,12 @@ class ArrangementScheduler {
   /** Register or update clips for a track. Call whenever clips change. */
   setClips(trackId: string, clips: ArrangementClip[], muted = false, solo = false) {
     this.tracks.set(trackId, { clips, muted, solo });
+    // Mute and volume moves reach a clip that is already sounding.
+    const now = getAudioContext()?.currentTime ?? 0;
+    for (const { clipId, gainNode } of this.activeSources) {
+      const clip = clips.find((c) => c.id === clipId);
+      if (clip) gainNode.gain.setTargetAtTime(muted ? 0 : clip.gain, now, 0.01);
+    }
   }
 
   /** Remove a track's clips. */
@@ -111,6 +119,15 @@ class ArrangementScheduler {
   /** Pre-load and decode an audio URL for clip playback. */
   async loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
     if (this.bufferCache.has(url)) return this.bufferCache.get(url)!;
+    let load = this.bufferLoads.get(url);
+    if (!load) {
+      load = this.fetchAudioBuffer(url);
+      this.bufferLoads.set(url, load);
+    }
+    return load;
+  }
+
+  private async fetchAudioBuffer(url: string): Promise<AudioBuffer | null> {
     const ctx = getAudioContext();
     if (!ctx) return null;
     try {
@@ -138,13 +155,16 @@ class ArrangementScheduler {
    *
    * @param startBeat The beat position to start from (transport position).
    * @param songEndBeat Where to stop playback.
+   * @param loopSteps The pattern's length when the piano roll is looping. Clips
+   *   then start over with the pattern once the longest one has finished.
    */
-  start(startBeat: number, songEndBeat: number) {
+  start(startBeat: number, songEndBeat: number, loopSteps?: number) {
     if (this._isRunning) this.stop();
 
     this.startBeat = startBeat;
     this.songEndBeat = songEndBeat;
     this.lastTimelineBeat = startBeat;
+    this.loopSteps = loopSteps;
     this.startedClipIds.clear();
     this._isRunning = true;
 
@@ -200,7 +220,14 @@ class ArrangementScheduler {
     if (!this._isRunning) return;
 
     // Convert rawStep (16th notes from scheduler start) to absolute timeline beat
-    const timelineBeat = this.startBeat + rawStep * 0.25;
+    let timelineBeat = this.startBeat + rawStep * 0.25;
+    if (this.loopSteps) {
+      const patternBeats = this.loopSteps * 0.25;
+      let clipsEnd = 0;
+      for (const [, track] of this.tracks) for (const clip of track.clips) clipsEnd = Math.max(clipsEnd, clip.endBeat);
+      timelineBeat %= Math.max(1, Math.ceil(clipsEnd / patternBeats)) * patternBeats;
+      if (timelineBeat < this.lastTimelineBeat) this.startedClipIds.clear();
+    }
     this.lastTimelineBeat = timelineBeat;
 
     // Check song end
@@ -232,7 +259,12 @@ class ArrangementScheduler {
     const clipActive = timelineBeat >= clip.startBeat && timelineBeat < clip.endBeat;
 
     // ── Clip start trigger ──
-    if (clipActive && !this.startedClipIds.has(clip.id)) {
+    // A clip placed between two steps belongs to the step before it.
+    const startsNow = timelineBeat + 0.25 > clip.startBeat && timelineBeat < clip.endBeat;
+    const ready = clip.type !== 'audio' || !clip.audioUrl || this.bufferCache.has(clip.audioUrl);
+    // Still loading: it joins part-way through as soon as it can.
+    if (startsNow && !ready) void this.loadAudioBuffer(clip.audioUrl!);
+    if (startsNow && ready && !this.startedClipIds.has(clip.id)) {
       this.startedClipIds.add(clip.id);
 
       // Notify listeners
@@ -343,7 +375,7 @@ class ArrangementScheduler {
 
     // Auto-remove when done
     source.onended = () => {
-      this.activeSources = this.activeSources.filter(s => s.clipId !== clip.id);
+      this.activeSources = this.activeSources.filter(s => s.source !== source);
     };
   }
 

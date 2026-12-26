@@ -32,7 +32,6 @@ import type { ArrangementPlan } from '@shared/arrangement'
 import type { LoopPack, LoopClip } from '@shared/loopPack'
 import { GeneratorBase } from './GeneratorBase'
 import { VoiceGate } from './VoiceGate'
-import type { GeneratorEvent } from '../session/types'
 import type { MelodicLoopPlayer } from '../loops/MelodicLoopPlayer'
 import type { AceStemLayer } from '../loops/AceStemLayer'
 import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
@@ -114,7 +113,6 @@ export class GeneratorOrchestrator {
 
   private lastPhysics:  PhysicsState  | null = null
   private lastOrganism: OrganismState | null = null
-  private generatorEventCallbacks: Set<(event: GeneratorEvent) => void> = new Set()
 
   private physicsEngineRef: PhysicsEngine | null = null
   private running: boolean = false
@@ -331,12 +329,6 @@ export class GeneratorOrchestrator {
     // start()) already shares one key — otherwise the opening section fragments
     // (a bass cell on its 'boom-bap' fallback races the conductor's real style).
     setSongCellStyle(this.director.getState().subGenre)
-
-    const emitGeneratorEvent = (event: GeneratorEvent) => {
-      this.generatorEventCallbacks.forEach(cb => cb(event))
-    }
-    ;[this.drum, this.bass, this.melody, this.texture, this.chord]
-      .forEach(g => g.setGeneratorEventSink(emitGeneratorEvent))
 
     // Load real recorded multisamples (Sonatina / VCSL / SK pianos) and upgrade
     // the chord + melody voices from thin GM soundfonts to real samples the
@@ -701,11 +693,6 @@ export class GeneratorOrchestrator {
       ;[this.drum, this.bass, this.melody, this.chord, this.texture]
         .forEach(g => g.setLoopMode(true, this._loopPack!.bpm))
     }
-  }
-
-  onGeneratorEvent(callback: (event: GeneratorEvent) => void): () => void {
-    this.generatorEventCallbacks.add(callback)
-    return () => this.generatorEventCallbacks.delete(callback)
   }
 
   /**
@@ -2546,10 +2533,18 @@ export class GeneratorOrchestrator {
     }
   }
   private stylePinned = false
+  private beatName: string | null = null
+
+  /** What to call the beat that is playing: its artist, else its style family. */
+  getBeatName(): string {
+    return this.beatName
+      ?? this.director.getState().subGenre.replace(/(^|-)(\w)/g, (_, dash: string, c: string) => (dash ? ' ' : '') + c.toUpperCase())
+  }
 
   /** Riffs and rhythms are remembered per family, so without the clear a second
    *  type beat of the same family would open with the first one's ideas. */
   private playTypeBeat(style: RapStyle | null): boolean {
+    this.beatName = style?.references[0] ?? null
     if (!setActiveRapStyle(style)) return false
     clearMotifs()
     clearCompCounters()

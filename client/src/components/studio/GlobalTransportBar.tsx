@@ -455,6 +455,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
               "h-10 w-10 p-0 rounded-full",
               transportPlaying ? "bg-green-600 hover:bg-green-500" : "bg-blue-600 hover:bg-blue-500"
             )}
+            aria-label={transportPlaying ? 'Pause' : 'Play'}
           >
             {transportPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
           </Button>

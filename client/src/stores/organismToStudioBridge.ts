@@ -2,10 +2,7 @@
  * organismToStudioBridge — converts Organism GeneratorEvent[] into
  * StudioNote[] that the Piano Roll, Beat Maker, and Beat Lab can consume.
  *
- * Called when:
- *  1. A recording stops (stopRecording)
- *  2. A session is captured (captureSession)
- *  3. Astutely generates a pattern (broadcastAstutelyPattern)
+ * Called when the band goes to sleep, a recording stops, or a session is captured.
  *
  * The converted notes are pushed into useStudioStore as an OrganismSnapshot,
  * preserving history so earlier generations are never lost.
@@ -13,26 +10,12 @@
 
 import { useStudioStore } from './useStudioStore'
 import { sendToProject } from '../lib/projectInbox'
+import type { GeneratorEvent } from '../organism/session/types'
 import type {
   StudioNote,
   GeneratorType,
   OrganismSnapshot,
 } from './useStudioStore'
-
-// ── Organism types (imported inline to avoid circular deps) ────────
-
-interface GeneratorEvent {
-  frameIndex:   number
-  timestamp:    number
-  generator:    'drum' | 'bass' | 'melody' | 'texture' | 'chord'
-  eventType:    'note_on' | 'note_off' | 'pattern_change' | 'behavior_change'
-  pitch?:       number
-  velocity?:    number
-  durationMs?:  number
-  meta?:        string
-  /** Voice that sounded the note — kept in step with ../organism/session/types. */
-  instrument?:  string
-}
 
 // ── MIDI note → name/octave ────────────────────────────────────────
 
@@ -46,153 +29,138 @@ function midiToNoteName(midi: number): { note: string; octave: number } {
   return { note: NOTE_NAMES[noteIndex], octave }
 }
 
-// ── Drum MIDI mapping ──────────────────────────────────────────────
+const DRUM_MIDI_MAP: Record<number, StudioNote['drumType']> = { 36: 'kick', 38: 'snare', 42: 'hihat', 46: 'hihat' }
 
-const DRUM_MIDI_MAP: Record<number, 'kick' | 'snare' | 'hihat' | 'perc'> = {
-  35: 'kick',  36: 'kick',
-  38: 'snare', 40: 'snare',
-  42: 'hihat', 44: 'hihat', 46: 'hihat',
-}
+// ── Which bars to send ─────────────────────────────────────────────
 
-function drumTypeFromMidi(midi: number): 'kick' | 'snare' | 'hihat' | 'perc' {
-  return DRUM_MIDI_MAP[midi] ?? 'perc'
-}
+const STEPS_PER_BAR = 16
+const PHRASE_BARS = 4
+/** A note this close before a barline is an early downbeat, not the old bar. */
+const EARLY_STEPS = 0.25
+/** A tempo jump this big is a different beat (Five Fingers), not a nudge. */
+const NEW_BEAT_TEMPO_RATIO = 0.08
 
-// ── Core conversion ────────────────────────────────────────────────
+type PlacedEvent = GeneratorEvent & { step: number; pitch: number }
 
-function eventsToStudioNotes(
-  events: GeneratorEvent[],
-  bpm: number,
-  generator: GeneratorType,
-  /** Shared across ALL roles — see bridgeOrganismToStore. */
-  sessionStartMs: number
-): StudioNote[] {
-  const noteOns = events.filter(e => e.eventType === 'note_on' && e.pitch !== undefined)
-  if (noteOns.length === 0) return []
+/** Runs already in MIX as a take. Sleep must not send them again: a new beat
+ *  mutes the others, and that would silence the voice that was just sent. */
+const runsSentAsTake = new Set<string>()
 
-  const msPerStep = (60000 / bpm) / 4  // 16th note duration in ms
+/** The part of the Transport a recording covers, in 16ths. */
+export interface TakeSpan { startStep: number; endStep: number }
 
-  const notes: StudioNote[] = []
+interface BeatCut { notes: PlacedEvent[]; startStep: number; bars: number; bpm?: number }
 
-  for (const event of noteOns) {
-    const pitch = event.pitch!
+const NOTHING: BeatCut = { notes: [], startStep: 0, bars: 0 }
+const barOf = (step: number) => Math.floor((step + EARLY_STEPS) / STEPS_PER_BAR)
+const isNewTempo = (a: number, b: number) => Math.abs(a - b) / b > NEW_BEAT_TEMPO_RATIO
 
-    // Find matching note_off to determine duration
-    const noteOff = events.find(e =>
-      e.eventType === 'note_off' &&
-      e.pitch === pitch &&
-      e.timestamp > event.timestamp
-    )
-
-    const durationMs = noteOff
-      ? noteOff.timestamp - event.timestamp
-      : (event.durationMs ?? 100)
-
-    const relativeMs = event.timestamp - sessionStartMs
-    const step = Math.round(relativeMs / msPerStep)
-    const length = Math.max(1, Math.round(durationMs / msPerStep))
-
-    const { note, octave } = midiToNoteName(pitch)
-
-    const studioNote: StudioNote = {
-      id: `org-${generator}-${step}-${pitch}-${Date.now().toString(36)}`,
-      note,
-      octave,
-      step,
-      velocity: event.velocity ?? 80,
-      length,
-    }
-
-    if (generator === 'drum') {
-      studioNote.drumType = drumTypeFromMidi(pitch)
-    }
-
-    notes.push(studioNote)
+function cutBars(played: PlacedEvent[], firstBar: number, bars: number): BeatCut {
+  const startStep = firstBar * STEPS_PER_BAR
+  const endStep = startStep + bars * STEPS_PER_BAR
+  return {
+    notes: played.filter((e) => e.step >= startStep - EARLY_STEPS && e.step < endStep - EARLY_STEPS),
+    startStep, bars, bpm: played[played.length - 1].bpm,
   }
+}
 
-  return notes
+/** The whole beat that was playing at the end, in whole phrases so it loops. */
+function wholeBeat(played: PlacedEvent[]): BeatCut {
+  if (!played.length) return NOTHING
+  const bpm = played[played.length - 1].bpm
+  let from = 0
+  if (bpm) {
+    for (let i = played.length - 1; i >= 0 && !from; i--) {
+      if (isNewTempo(played[i].bpm ?? bpm, bpm)) from = i + 1
+    }
+  }
+  const beat = played.slice(from)
+  let first = Infinity, last = 0
+  for (const e of beat) { first = Math.min(first, e.step); last = Math.max(last, e.step) }
+  const firstBar = barOf(first)
+  // The bar being played at the end is unfinished, unless it is all there is.
+  const whole = Math.max(1, barOf(last) - firstBar)
+  return cutBars(beat, firstBar, whole >= PHRASE_BARS ? whole - (whole % PHRASE_BARS) : whole)
+}
+
+/** Every bar a recording touches. Nothing if the tempo changed inside it: the
+ *  parts play at one tempo and would drift away from the voice. */
+function takeBeat(played: PlacedEvent[], take: TakeSpan): BeatCut {
+  const firstBar = Math.floor(take.startStep / STEPS_PER_BAR)
+  const bars = Math.max(1, Math.ceil(take.endStep / STEPS_PER_BAR) - firstBar)
+  const inTake = played.filter((e) => e.step >= take.startStep && e.step <= take.endStep)
+  const bpm = inTake[0]?.bpm
+  if (!inTake.length || (bpm && inTake.some((e) => isNewTempo(e.bpm ?? bpm, bpm)))) return NOTHING
+  const cut = cutBars(played, firstBar, bars)
+  return { ...cut, bpm }
+}
+
+const tidy = (steps: number) => Math.round(steps * 1000) / 1000
+
+function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars: number): StudioNote {
+  const { note, octave } = midiToNoteName(event.pitch)
+  const step = tidy(Math.max(0, event.step - startStep))
+  return {
+    id: `org-${event.generator}-${index}-${Date.now().toString(36)}`,
+    note,
+    octave,
+    step,
+    velocity: event.velocity ?? 80,
+    length: tidy(Math.max(0.25, Math.min(event.lengthSteps ?? 1, bars * STEPS_PER_BAR - step))),
+    ...(event.generator === 'drum' ? { drumType: DRUM_MIDI_MAP[event.pitch] ?? 'perc' } : {}),
+  }
 }
 
 // ── Public API ─────────────────────────────────────────────────────
 
 /**
- * Convert raw GeneratorEvents from a CaptureEngine session and push
- * the result into useStudioStore as an OrganismSnapshot.
+ * Send the beat the Organism was playing, or the part of it a take covers, to
+ * MIX as editable parts. Null when there is nothing to send.
  */
 export function bridgeOrganismToStore(
   generatorEvents: GeneratorEvent[],
-  bpm: number,
-  source: 'organism' | 'astutely' = 'organism'
-): OrganismSnapshot {
+  beat: { runId?: string; label?: string; mutedParts?: GeneratorType[] } = {},
+  take?: TakeSpan & { ofRun?: string },
+): OrganismSnapshot | null {
+  if (!take && beat.runId && runsSentAsTake.has(beat.runId)) return null
+  const played = generatorEvents.filter((e): e is PlacedEvent =>
+    e.eventType === 'note_on' && e.pitch !== undefined && e.step !== undefined)
+  const { notes, startStep, bars, bpm } = take ? takeBeat(played, take) : wholeBeat(played)
+  if (!notes.length) return null
+  if (take?.ofRun) runsSentAsTake.add(take.ofRun)
+
   const store = useStudioStore.getState()
+  const tracks: Record<GeneratorType, StudioNote[]> = { drum: [], bass: [], melody: [], texture: [], chord: [] }
+  const voices: Partial<Record<GeneratorType, Map<string, number>>> = {}
+  notes.forEach((event, i) => {
+    tracks[event.generator].push(toStudioNote(event, i, startStep, bars))
+    if (!event.instrument) return
+    const counts = (voices[event.generator] ??= new Map())
+    counts.set(event.instrument, (counts.get(event.instrument) ?? 0) + 1)
+  })
 
-  const byGenerator: Record<GeneratorType, GeneratorEvent[]> = {
-    drum:    generatorEvents.filter(e => e.generator === 'drum'),
-    bass:    generatorEvents.filter(e => e.generator === 'bass'),
-    melody:  generatorEvents.filter(e => e.generator === 'melody'),
-    texture: generatorEvents.filter(e => e.generator === 'texture'),
-    chord:   generatorEvents.filter(e => e.generator === 'chord'),
-  }
-
-  // ONE session start for every role.
-  //
-  // This used to be computed inside eventsToStudioNotes, which runs once per
-  // generator — so each role was normalised to its OWN first note. Drums
-  // entering at bar 1 and a melody entering at bar 9 both landed on step 0, and
-  // the band arrived in the editor out of sync with itself. The earliest
-  // note_on across the whole session is the only shared origin, so it is taken
-  // here and passed down.
-  const allNoteOns = generatorEvents.filter(e => e.eventType === 'note_on' && e.pitch !== undefined)
-  const sessionStartMs = allNoteOns.length
-    ? Math.min(...allNoteOns.map(e => e.timestamp))
-    : 0
-
-  const tracks: Record<GeneratorType, StudioNote[]> = {
-    drum:    eventsToStudioNotes(byGenerator.drum,    bpm, 'drum',    sessionStartMs),
-    bass:    eventsToStudioNotes(byGenerator.bass,    bpm, 'bass',    sessionStartMs),
-    melody:  eventsToStudioNotes(byGenerator.melody,  bpm, 'melody',  sessionStartMs),
-    texture: eventsToStudioNotes(byGenerator.texture, bpm, 'texture', sessionStartMs),
-    chord:   eventsToStudioNotes(byGenerator.chord,   bpm, 'chord',   sessionStartMs),
-  }
-
-  // The voice each role played through. A role can change voice mid-session, so
-  // take the one that sounded the most notes — that is what the capture mostly
-  // is, and a single track can only carry one instrument.
-  const dominantInstrument = (events: GeneratorEvent[]): string | undefined => {
-    const counts = new Map<string, number>()
-    for (const e of events) {
-      if (e.eventType !== 'note_on' || !e.instrument) continue
-      counts.set(e.instrument, (counts.get(e.instrument) ?? 0) + 1)
-    }
-    let best: string | undefined
-    let bestN = 0
-    for (const [id, n] of counts) if (n > bestN) { best = id; bestN = n }
-    return best
-  }
-
+  // A role can change voice mid-beat; a track carries one, so the one it played most.
   const instruments: Partial<Record<GeneratorType, string>> = {}
-  for (const gen of ['drum', 'bass', 'melody', 'texture', 'chord'] as GeneratorType[]) {
-    const id = dominantInstrument(byGenerator[gen])
-    if (id) instruments[gen] = id
+  for (const [role, counts] of Object.entries(voices)) {
+    instruments[role as GeneratorType] = [...counts].sort((a, b) => b[1] - a[1])[0][0]
   }
 
   const snapshot: OrganismSnapshot = {
     id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     timestamp: Date.now(),
-    bpm,
+    bpm: bpm ?? store.bpm,
     key: store.key,
     keyMode: store.keyMode,
-    source,
+    source: 'organism',
     tracks,
     instruments,
+    bars,
+    originStep: startStep,
+    ...beat,
   }
 
-  store.pushOrganismSnapshot(snapshot)
-
-  // Into the MIX project via the inbox (a window event here was dropped
-  // whenever MIX wasn't the open surface — product review K1).
+  // Via the inbox: MIX is usually not the open surface.
   sendToProject({ kind: 'snapshot', snapshot })
-
   return snapshot
 }
 

@@ -71,8 +71,8 @@ const MODE_SWING: Record<string, number> = {
 // engine (conductor/voicing.ts), which ChordGenerator reads via currentVoicing().
 export class ChordGenerator extends GeneratorBase {
   /** The performer's real multisample when it has one, else its sampler preset. */
-  protected currentVoiceId(): string | null {
-    return this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset ?? null
+  protected currentVoiceId(): string | undefined {
+    return this.currentPerformer?.realInstrument ?? this.currentPerformer?.samplerPreset
   }
 
   readonly output: Tone.Gain
@@ -890,16 +890,6 @@ export class ChordGenerator extends GeneratorBase {
       hitIndex,
       time: quantizeGridTime(event.time, loopBars),
     }))
-    this.emitNoteEvents(
-      quantizedEvents.flatMap(event =>
-        event.notes.map(note => ({
-          time: event.time,
-          note,
-          dur: event.dur,
-          vel: event.vel,
-        })),
-      ),
-    )
 
     const startAt = getLivePartStart(this.hasStartedPlayback)
 
@@ -1017,7 +1007,7 @@ export class ChordGenerator extends GeneratorBase {
           const noteVel = Math.min(1.0, Math.max(0.1, vel * f.velocityScale * role))
           const schedT = Math.max(0, time + f.timeOffset + pocketOffset)
           const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.5 } })()
-          if (midi > 0) emitNote({ role: 'chord', time: schedT, dur: durSec, midi: Math.round(midi), vel: noteVel })
+          if (midi > 0) emitNote({ role: 'chord', time: schedT, dur: durSec, midi: Math.round(midi), vel: noteVel, voice: this.currentVoiceId() })
           voice.triggerAttackRelease(
             f.note,
             event.dur,

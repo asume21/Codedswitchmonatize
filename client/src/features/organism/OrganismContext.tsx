@@ -1,3 +1,4 @@
+import type { TakeSpan } from '../../stores/organismToStudioBridge'
 import { createContext, useContext, type RefObject } from 'react'
 import type { AudioAnalysisEngine }    from '../../organism/analysis/AudioAnalysisEngine'
 import type { PhysicsEngine }          from '../../organism/physics/PhysicsEngine'
@@ -65,6 +66,8 @@ export interface SavedSession {
   beatBlob:     Blob | null      // master bus audio (webm)
   vocalBlob:    Blob | null      // raw mic recording (webm)
   lyrics:       string | null
+  /** The part of the beat it covers, in 16ths on the Transport. */
+  take?:        TakeSpan
 }
 
 export type OrganismInstrumentRole = 'lead' | 'bass' | 'chord' | 'texture'

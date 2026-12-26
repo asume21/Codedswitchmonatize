@@ -12,7 +12,7 @@
  *  • All changes go through the onNotesChange callback
  */
 
-import React, { useRef, useCallback, useState } from 'react';
+import React, { useRef, useCallback, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 const LANE_H    = 72;    // px — total lane height
@@ -90,26 +90,8 @@ export function VelocityLane({
     isDraggingRef.current = false;
   }, []);
 
-  return (
-    <div
-      className="relative bg-[#06080f] border-t border-cyan-500/20 flex-shrink-0 select-none overflow-hidden"
-      style={{ height: LANE_H, width: totalWidth }}
-      ref={laneRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-    >
-      {/* Guideline: 50% velocity */}
-      <div className="absolute left-0 right-0 pointer-events-none opacity-30"
-        style={{ top: LANE_H * 0.5, height: 1, backgroundColor: 'rgba(255,255,255,0.12)' }}
-      />
-      {/* Guideline: 100% */}
-      <div className="absolute left-0 right-0 pointer-events-none"
-        style={{ top: 2, height: 1, backgroundColor: 'rgba(255,255,255,0.06)' }}
-      />
-
-      {/* Velocity bars — one per note */}
-      {notes.map(note => {
+  // Thousands of bars in a full beat, and the playhead re-renders this 10x a second.
+  const bars = useMemo(() => notes.map(note => {
         const vel    = Math.max(MIN_VEL, Math.min(MAX_VEL, note.velocity ?? 100));
         const barH   = Math.max(4, (vel / MAX_VEL) * (LANE_H - 6));
         const isSelected = selectedNoteIds?.has(note.id);
@@ -143,7 +125,28 @@ export function VelocityLane({
             )}
           </div>
         );
-      })}
+  }), [notes, stepWidth, selectedNoteIds, hoveredNoteId]);
+
+  return (
+    <div
+      className="relative bg-[#06080f] border-t border-cyan-500/20 flex-shrink-0 select-none overflow-hidden"
+      style={{ height: LANE_H, width: totalWidth }}
+      ref={laneRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+    >
+      {/* Guideline: 50% velocity */}
+      <div className="absolute left-0 right-0 pointer-events-none opacity-30"
+        style={{ top: LANE_H * 0.5, height: 1, backgroundColor: 'rgba(255,255,255,0.12)' }}
+      />
+      {/* Guideline: 100% */}
+      <div className="absolute left-0 right-0 pointer-events-none"
+        style={{ top: 2, height: 1, backgroundColor: 'rgba(255,255,255,0.06)' }}
+      />
+
+      {/* Velocity bars — one per note */}
+      {bars}
 
       {/* Lane label */}
       <div className="absolute top-1 right-2 text-[9px] font-mono text-gray-700 pointer-events-none uppercase tracking-widest">

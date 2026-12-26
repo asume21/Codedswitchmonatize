@@ -1,10 +1,25 @@
-import React, { useCallback, useMemo, forwardRef, CSSProperties, useState, useRef, memo } from 'react';
+import React, { useCallback, useEffect, useMemo, forwardRef, CSSProperties, useState, useRef, memo } from 'react';
 import { Note, Track, PianoKey } from './types/pianoRollTypes';
 import type { TimeSignature } from '@/contexts/TransportContext';
 import { cn } from "@/lib/utils";
 
 const KEY_COLUMN_WIDTH = 112; // Matches PianoKeys w-28
 const GRID_SEPARATOR_COLOR = 'rgba(148, 163, 184, 0.35)';
+
+/** Steps drawn beyond each side of the screen, so scrolling stays smooth. */
+const WINDOW_STEPS = 64;
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+function groupByKey(notes: Note[]): Map<string, Note[]> {
+  const byKey = new Map<string, Note[]>();
+  for (const note of notes) {
+    const key = `${note.note}${note.octave}`;
+    const row = byKey.get(key);
+    if (row) row.push(note); else byKey.set(key, [note]);
+  }
+  return byKey;
+}
 
 type PianoRollTool = 'draw' | 'select' | 'erase' | 'slice';
 
@@ -106,7 +121,8 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     const note = selectedTrack.notes.find(
       n => n?.note === key.note && 
            n?.octave === key.octave && 
-           n?.step === step
+           // A played note sits a little off the grid; its cell is still its own.
+           Math.floor(n.step) === step
     );
 
     switch (tool) {
@@ -140,9 +156,54 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     }
   }, [selectedTrack, pianoKeys, onStepClick, onChordAdd, onNoteRemove, chordMode, tool, onNoteSelect]);
 
+  // Only what is on screen is drawn: a whole song is thousands of steps and notes.
+  const cellWidth = stepWidth * zoom;
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState({ from: 0, to: WINDOW_STEPS });
+  const measureVisible = useCallback(() => {
+    const el = localRef.current;
+    if (!el) return;
+    const from = Math.floor(el.scrollLeft / cellWidth);
+    const to = Math.ceil((el.scrollLeft + el.clientWidth) / cellWidth);
+    setVisible((prev) => {
+      const covered = from >= prev.from && to <= prev.to;
+      const snug = prev.to - prev.from <= to - from + WINDOW_STEPS * 2;
+      if (covered && snug) return prev;
+      return { from: Math.max(0, from - WINDOW_STEPS / 2), to: to + WINDOW_STEPS / 2 };
+    });
+  }, [cellWidth]);
+  useEffect(() => {
+    measureVisible();
+    window.addEventListener('resize', measureVisible);
+    return () => window.removeEventListener('resize', measureVisible);
+  }, [measureVisible, steps]);
+  const setScroller = useCallback((el: HTMLDivElement | null) => {
+    localRef.current = el;
+    const outer = scrollRef ?? ref;
+    if (typeof outer === 'function') outer(el);
+    else if (outer) (outer as React.MutableRefObject<HTMLDivElement | null>).current = el;
+  }, [scrollRef, ref]);
+
+  const inView = useCallback((note: Note) => (note.step || 0) < visible.to && (note.step || 0) + (note.length || 1) > visible.from, [visible]);
+  const notesByKey = useMemo(() => groupByKey((selectedTrack?.notes ?? []).filter((n) => n && inView(n))), [selectedTrack?.notes, inView]);
+  const ghostsByKey = useMemo(() => groupByKey(
+    showGhostNotes ? (tracks ?? []).flatMap((t, i) => (i === selectedTrackIndex ? [] : (t?.notes ?? []).filter((n) => n && inView(n)))) : [],
+  ), [showGhostNotes, tracks, selectedTrackIndex, inView]);
+
+  const stepAt = (e: React.MouseEvent<HTMLDivElement>) =>
+    clamp(Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / cellWidth), 0, steps - 1);
+  // The grid lines are painted, not one element per cell.
+  const gridLines = useMemo(() => {
+    const line = (every: number, alpha: number) =>
+      `repeating-linear-gradient(90deg, rgba(6,182,212,${alpha}) 0 1px, transparent 1px ${every * cellWidth}px)`;
+    return [line(stepsPerBarTotal, 0.6), line(stepsPerBeat, 0.3), line(1, 0.1)].join(', ');
+  }, [cellWidth, stepsPerBarTotal, stepsPerBeat]);
+
   const renderStepHeaders = useMemo(() => {
     const headers = [];
-    for (let step = 0; step < steps; step++) {
+    const from = Math.min(visible.from, steps);
+    headers.push(<div key="before" style={{ width: `${from * cellWidth}px`, flexShrink: 0 }} />);
+    for (let step = from; step < Math.min(steps, visible.to); step++) {
       const isCurrentStep = currentStep === step;
       const isBeatStart = step % stepsPerBeat === 0;
       const isBarStart = step % stepsPerBarTotal === 0;
@@ -171,7 +232,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
       );
     }
     return headers;
-  }, [steps, currentStep, stepWidth, zoom, onPlayheadClick, stepsPerBeat, stepsPerBarTotal]);
+  }, [steps, visible, cellWidth, currentStep, stepWidth, zoom, onPlayheadClick, stepsPerBeat, stepsPerBarTotal]);
 
   const gridBackdropStyle = {
     backgroundImage: `linear-gradient(180deg, rgba(15,23,42,0.95), rgba(15,23,42,0.75)), linear-gradient(180deg, rgba(59,130,246,0.08) 1px, transparent 1px)`,
@@ -210,8 +271,6 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
   const throttleMove = useRafThrottle();
   const throttleResize = useRafThrottle();
 
-  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-
   const getResizeDeltaSteps = (deltaX: number) => {
     const baseSteps = deltaX / (stepWidth * zoom);
     const snap = snapEnabled ? (snapValue || 1) : 1;
@@ -222,9 +281,9 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
 
   return (
     <div 
-      ref={scrollRef || ref}
+      ref={setScroller}
       className="flex-1 min-w-0 min-h-0 overflow-auto astutely-scrollbar"
-      onScroll={onScroll}
+      onScroll={(e) => { measureVisible(); onScroll?.(e); }}
     >
       <div className="relative bg-black" style={{...gridBackdropStyle, borderTop: 'none', width: `${steps * stepWidth * zoom}px`}}>
         {/* Step Headers */}
@@ -233,7 +292,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
         </div>
 
         {/* Grid - draw each row at the EXACT position of each piano key */}
-        <div className="relative" style={{ height: `${pianoKeys.length * keyHeight}px` }}>
+        <div className="relative" style={{ height: `${pianoKeys.length * keyHeight}px`, backgroundImage: gridLines }}>
           {/* ═══ PLAYHEAD LINE — bright vertical cursor that moves across the grid ═══ */}
           <div
             style={{
@@ -264,8 +323,12 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
             return (
             <div
               key={key.key}
-              className={cn("flex group/row transition-colors", key.isBlack ? "bg-white/[0.02]" : "bg-transparent")}
+              className={cn("cursor-pointer transition-colors hover:bg-cyan-500/5", key.isBlack ? "bg-white/[0.02]" : "bg-transparent")}
               style={thisRowStyle}
+              onClick={(e) => handleCellClick(keyIndex, stepAt(e))}
+              onMouseDown={(e) => {
+                if (tool === 'select' && e.button === 0) onSelectionStart?.(e, keyIndex, stepAt(e));
+              }}
             >
               {/* Horizontal separator line */}
               <div style={{
@@ -279,60 +342,25 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                 zIndex: 1
               }} />
               
-              {/* Grid cells */}
-              {Array.from({ length: steps }, (_, step) => {
-                const isBeatStart = step % stepsPerBeat === 0;
-                const isBarStart = step % stepsPerBarTotal === 0;
-                return (
+              {/* Ghost notes from other tracks */}
+              {ghostsByKey.get(`${key.note}${key.octave}`)?.map((note, i) => (
                 <div
-                  key={`${key.key}-${step}`}
-                  className={cn(
-                    "cursor-pointer transition-colors border-r border-cyan-500/10",
-                    currentStep === step ? "bg-cyan-500/10" : "hover:bg-cyan-500/5",
-                    isBeatStart && "border-r-cyan-500/30",
-                    isBarStart && "border-r-cyan-400/60"
-                  )}
+                  key={`ghost-${note.id}-${i}`}
+                  className="absolute rounded-sm opacity-20 pointer-events-none border border-white/10"
                   style={{
-                    width: `${stepWidth * zoom}px`,
-                    height: '100%',
-                    boxSizing: 'border-box',
-                  }}
-                  onClick={() => handleCellClick(keyIndex, step)}
-                  onMouseDown={(e) => {
-                    if (tool === 'select' && e.button === 0 && onSelectionStart) {
-                      onSelectionStart(e, keyIndex, step);
-                    }
+                    left: `${(note.step || 0) * cellWidth}px`,
+                    width: `${Math.max(2, (note.length || 1) * cellWidth - 2)}px`,
+                    height: `${keyHeight - 6}px`,
+                    top: '3px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                    zIndex: 2
                   }}
                 />
-                );
-              })}
-              
-              {/* Ghost Notes from other tracks - memoized */}
-              {showGhostNotes && tracks && tracks.map((track, trackIdx) => {
-                if (trackIdx === selectedTrackIndex || !track?.notes) return null;
-                const ghostNotes = track.notes.filter(note => note?.note === key.note && note?.octave === key.octave);
-                if (ghostNotes.length === 0) return null;
-                
-                return ghostNotes.map((note) => (
-                  <div
-                    key={`ghost-${track.id}-${note.id}`}
-                    className="absolute rounded-sm opacity-20 pointer-events-none border border-white/10"
-                    style={{
-                      left: `${(note.step || 0) * stepWidth * zoom}px`,
-                      width: `${(note.length || 1) * stepWidth * zoom - 2}px`,
-                      height: `${keyHeight - 6}px`,
-                      top: '3px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                      zIndex: 2
-                    }}
-                  />
-                ));
-              })}
+              ))}
 
               {/* Render notes as overlays - optimized */}
-              {selectedTrack?.notes && selectedTrack.notes
-                .filter(note => note?.note === key.note && note?.octave === key.octave)
-                .map((note) => {
+              {notesByKey.get(`${key.note}${key.octave}`)
+                ?.map((note) => {
                   const isSelected = selectedNoteIds?.has(note.id);
                   return (
                   <div
@@ -345,7 +373,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                     )}
                     style={{
                       left: `${note.step * stepWidth * zoom}px`,
-                      width: `${(note.length || 1) * stepWidth * zoom - 2}px`,
+                      width: `${Math.max(4, (note.length || 1) * stepWidth * zoom - 2)}px`,
                       height: `${keyHeight - 6}px`,
                       top: '3px',
                     }}
@@ -353,6 +381,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                     onClick={(e) => {
                       e.stopPropagation();
                       if (justDraggedRef.current) return;
+                      if (tool === 'erase') { onNoteRemove(note.id); return; }
                       const multiSelect = e.ctrlKey || e.metaKey || e.shiftKey;
                       if (multiSelect) {
                         onNoteSelect?.(note.id, true);

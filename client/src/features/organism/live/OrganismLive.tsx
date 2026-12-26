@@ -8,6 +8,8 @@ import { persistAudioUrl } from '@/lib/uploadAudio'
 import { getConductor } from '../../../organism/conductor/Conductor'
 import { OState } from '../../../organism/state/types'
 import { recentNotes, subscribe, type PerfRole } from '../../../organism/performance/performanceStream'
+import { bridgeOrganismToStore } from '../../../stores/organismToStudioBridge'
+import { takeRunId } from '../../../lib/organismImport'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 import { useOrganismPhysics } from '../OrganismContext'
 import { LIVE_TOKENS } from './liveTokens'
@@ -34,6 +36,7 @@ import {
   type LiveScene,
   type ModeKey,
   type ScaleKey,
+  type StyleOption,
 } from './liveModel'
 import {
   applyLiveSettings,
@@ -44,14 +47,30 @@ import {
   type LiveSettings,
 } from './liveSession'
 import { LiveVisualizer } from './LiveVisualizer'
+import { LiveMicMonitor } from './LiveMicMonitor'
 import { LiveMixer } from './LiveMixer'
 import { LiveLowerBand } from './LiveLowerBand'
 import { LiveArchitecture } from './LiveArchitecture'
+import { LiveFiveFingers } from './LiveFiveFingers'
+import { useFiveFingers } from './fiveFingers'
 
 export interface OrganismLiveProps {
   startMode?: ModeKey
   showArchitecture?: boolean
 }
+
+const headerToggle = (on: boolean): React.CSSProperties => ({
+  minWidth: 120,
+  padding: '14px 20px',
+  border: 'none',
+  borderLeft: LIVE_TOKENS.border,
+  borderRadius: 0,
+  background: on ? LIVE_TOKENS.ink : 'transparent',
+  color: on ? LIVE_TOKENS.onFill : LIVE_TOKENS.ink,
+  fontSize: 15,
+  fontWeight: 600,
+  textAlign: 'left',
+})
 
 export function OrganismLive({ startMode = 'heat', showArchitecture = true }: OrganismLiveProps) {
   const organism = useOrganismSafe()
@@ -339,6 +358,28 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     [root, safeEngine],
   )
 
+  // A challenge round: the beat is lined up now, the tempo follows on the downbeat.
+  const playFinger = useCallback(
+    (next: StyleOption) => {
+      setStyle(next.id)
+      setScale(next.scale)
+      setSwing(next.swing)
+      setActiveScene(null)
+      safeEngine.setKeyScale(root, next.scale)
+      safeEngine.setSwing(next.swing)
+      safeEngine.setStyle(next.id)
+    },
+    [root, safeEngine],
+  )
+
+  const fiveFingers = useFiveFingers({
+    isRunning,
+    playStyle: playFinger,
+    setTempo: handleBpmChange,
+    wake,
+    onFinished: () => toast({ title: 'You made it through Five Fingers of Death', description: 'The last beat keeps playing.' }),
+  })
+
   const handleModeClick = useCallback(
     (nextMode: ModeKey) => {
       const spec = MODE_CELLS[nextMode]
@@ -548,17 +589,26 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     if (!organism || !session) return
     setSendingToMix(true)
     try {
-      const label = `Organism Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      const runId = takeRunId(session.sessionId)
+      const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      const parts = session.take && session.dna
+        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label }, { ...session.take, ofRun: session.dna.runId })
+        : null
+      // The recordings start where Record was pressed, inside the parts' first bar.
+      const startBar = parts && session.take ? (session.take.startStep - (parts.originStep ?? 0)) / 16 : 0
+      const placement = { bpm: parts?.bpm ?? bpm, startBar, bars: (session.durationMs / 1000) * ((parts?.bpm ?? bpm) / 240) }
       if (session.beatBlob) {
         const tempBeatUrl = URL.createObjectURL(session.beatBlob)
         try {
           const beatUrl = await persistAudioUrl(tempBeatUrl, `${label}-beat`)
           sendToProject({
             kind: 'audio',
-            trackId: `organism-take-${session.sessionId}-beat`,
+            trackId: `${runId}-beat`,
             name: `${label} — Beat`,
             audioUrl: beatUrl,
-            bpm,
+            ...placement,
+            // The editable parts are the same beat; both at once would double it.
+            muted: Boolean(parts),
             color: LIVE_TOKENS.accent,
             source: 'organism-live',
           })
@@ -572,10 +622,10 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           const vocalUrl = await persistAudioUrl(tempVocalUrl, `${label}-vocal`)
           sendToProject({
             kind: 'audio',
-            trackId: `organism-take-${session.sessionId}-vocal`,
+            trackId: `${runId}-vocal`,
             name: `${label} — Vocal`,
             audioUrl: vocalUrl,
-            bpm,
+            ...placement,
             color: LIVE_TOKENS.ink,
             source: 'organism-live',
           })
@@ -583,16 +633,9 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           URL.revokeObjectURL(tempVocalUrl)
         }
       }
-      // capture() itself bridges the editable MIDI parts into MIX
-      // (bridgeOrganismToStore) — sending a snapshot here too would double them.
-      const dna = await organism.capture()
-      const hasParts = Boolean(dna?.generatorEvents?.length)
-      toast({
-        title: 'Sent to MIX',
-        description: hasParts
-          ? 'Your Organism take and editable MIDI parts are waiting in MIX.'
-          : 'Your Organism take is waiting in MIX.',
-      })
+      const sent = [session.vocalBlob && 'your voice', session.beatBlob && 'the beat recording', parts && 'the editable parts']
+        .filter(Boolean).join(', ')
+      toast({ title: 'Sent to MIX', description: `On their own tracks in MIX: ${sent}.` })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       toast({
@@ -745,6 +788,11 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             {micOn ? 'Listening' : 'Listen'}
           </button>
 
+          <LiveMicMonitor
+            style={headerToggle}
+            onError={(description) => toast({ title: 'No microphone', description, variant: 'destructive' })}
+          />
+
           <button
             type="button"
             aria-pressed={isRecording}
@@ -763,6 +811,17 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             }}
           >
             {isRecording ? 'Stop rec' : 'Record'}
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={Boolean(organism?.isPatternLocked)}
+            disabled={!isRunning}
+            title="Keep the drum pattern exactly as it is while everything else moves"
+            onClick={() => organism?.toggleStoryMode()}
+            style={{ ...headerToggle(Boolean(organism?.isPatternLocked)), opacity: isRunning ? 1 : 0.45 }}
+          >
+            {organism?.isPatternLocked ? 'Groove held' : 'Hold groove'}
           </button>
 
           <button
@@ -940,6 +999,13 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           )
         })}
       </div>
+
+      <LiveFiveFingers
+        view={fiveFingers.view}
+        disabled={!organism || Boolean(organism.isStarting && !fiveFingers.view)}
+        onStart={() => void fiveFingers.start()}
+        onStop={fiveFingers.stop}
+      />
 
       {/* 5. Main band: Visualizer + Right column */}
       <div

@@ -85,7 +85,7 @@ vi.mock('../../../organism/generators/GeneratorOrchestrator', () => ({
     setTextureEnabled = vi.fn()
     setMelodicLoopPlayer = vi.fn()
     setAceStemLayer = vi.fn()
-    onGeneratorEvent = vi.fn().mockReturnValue(noop)
+    getBeatName = vi.fn().mockReturnValue('Nas')
   },
 }))
 

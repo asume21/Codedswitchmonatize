@@ -1,5 +1,6 @@
 import React from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { organismInstrumentLabel } from '@/lib/organismInstruments';
 import { Track, AVAILABLE_INSTRUMENTS } from './types/pianoRollTypes';
 import { AstutelyKnob, AstutelyLedButton } from '@/components/astutely/AstutelyControls';
 
@@ -35,6 +36,7 @@ export const TrackControls: React.FC<TrackControlsProps> = ({
   if (!track) {
     return null;
   }
+  const organismSound = organismInstrumentLabel(track.instrument);
 
   return (
     <div className="p-2 bg-gray-800 rounded border border-gray-600">
@@ -52,6 +54,9 @@ export const TrackControls: React.FC<TrackControlsProps> = ({
                 <SelectValue placeholder="Select Instrument" />
               </SelectTrigger>
               <SelectContent className="max-h-[300px]">
+                {organismSound && (
+                  <SelectItem value={track.instrument} className="text-xs pl-4">{organismSound}</SelectItem>
+                )}
                 {Object.entries(instrumentsByCategory).map(([category, instruments]) => (
                   <div key={category}>
                     <div className="px-2 py-1.5 text-xs font-semibold text-gray-400 bg-gray-800/50">

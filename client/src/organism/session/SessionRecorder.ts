@@ -16,6 +16,9 @@ export class SessionRecorder {
   private stateTimeline:    StateSnapshot[]     = []
   private generatorEvents:  GeneratorEvent[]    = []
   private transitions:      TransitionSnapshot[] = []
+  private runId = 0
+  private runEnded = true
+  private furthestStep = 0
 
   private sessionStartMs:   number = -1
   private frameCounter:     number = 0
@@ -90,7 +93,21 @@ export class SessionRecorder {
     })
   }
 
+  /** The band went to sleep. Its notes stay until the next run's first one. */
+  endRun(): void {
+    this.runEnded = true
+  }
+
   recordGeneratorEvent(event: GeneratorEvent): void {
+    // The Transport going back more than a bar is a restart too.
+    const step = event.step ?? this.furthestStep
+    if (this.runEnded || step < this.furthestStep - 16) {
+      this.generatorEvents = []
+      this.runEnded = false
+      this.runId++
+      this.furthestStep = step
+    }
+    this.furthestStep = Math.max(this.furthestStep, step)
     if (this.generatorEvents.length >= this.config.maxGeneratorEvents) {
       this.generatorEvents.shift()
     }
@@ -104,14 +121,18 @@ export class SessionRecorder {
     transitions:      TransitionSnapshot[]
     sessionStartMs:   number
     currentMs:        number
+    runId:            string
   } {
+    const currentMs = performance.now()
     return {
       physicsTimeline:  [...this.physicsTimeline],
       stateTimeline:    [...this.stateTimeline],
-      generatorEvents:  [...this.generatorEvents],
+      // Notes are streamed as they are scheduled, ahead of being heard.
+      generatorEvents:  this.generatorEvents.filter((e) => e.timestamp <= currentMs),
       transitions:      [...this.transitions],
       sessionStartMs:   this.sessionStartMs,
-      currentMs:        performance.now(),
+      currentMs,
+      runId:            `${Math.round(this.sessionStartMs)}-${this.runId}`,
     }
   }
 
@@ -127,5 +148,6 @@ export class SessionRecorder {
     this.transitions      = []
     this.sessionStartMs   = -1
     this.frameCounter     = 0
+    this.runEnded         = true
   }
 }

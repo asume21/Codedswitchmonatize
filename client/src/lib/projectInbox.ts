@@ -38,6 +38,7 @@ export type InboxItem =
       startBar?: number;
       /** Stable id so re-sending the same take doesn't duplicate the track. */
       trackId: string;
+      muted?: boolean;
       color?: string;
       source: string;
     };
@@ -51,6 +52,29 @@ interface ProjectInboxState {
 }
 
 const MAX_ITEMS = 50;
+/** Every Sleep sends one, so a long practice must not bury the project or
+ *  outgrow browser storage. The newest beat always fits. */
+const MAX_BEATS = 5;
+const MAX_BEAT_NOTES = 12_000;
+
+const noteCount = (i: InboxItem) =>
+  i.kind === 'snapshot' ? Object.values(i.snapshot.tracks).reduce((sum, notes) => sum + notes.length, 0) : 0;
+
+const runOf = (i: InboxItem) => (i.kind === 'snapshot' ? i.snapshot.runId : undefined);
+
+/** The newest beats, one per run: a beat sent again replaces its earlier copy. */
+function trimBeats(items: InboxEntry[]): InboxEntry[] {
+  const beats = items.filter((i) => i.kind === 'snapshot');
+  const latest = beats.filter((b, n) => !runOf(b) || !beats.slice(n + 1).some((later) => runOf(later) === runOf(b)));
+  const keep = new Set<InboxEntry>();
+  let total = 0;
+  for (const beat of latest.reverse()) {
+    total += noteCount(beat);
+    if (keep.size === MAX_BEATS || (keep.size > 0 && total > MAX_BEAT_NOTES)) break;
+    keep.add(beat);
+  }
+  return items.filter((i) => i.kind !== 'snapshot' || keep.has(i));
+}
 
 export const useProjectInbox = create<ProjectInboxState>()(
   persist(
@@ -58,14 +82,14 @@ export const useProjectInbox = create<ProjectInboxState>()(
       items: [],
       send: (item) =>
         set((state) => ({
-          items: [
+          items: trimBeats([
             ...state.items,
             {
               ...item,
               inboxId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
               sentAt: Date.now(),
             } as InboxEntry,
-          ].slice(-MAX_ITEMS),
+          ]).slice(-MAX_ITEMS),
         })),
       remove: (inboxIds) =>
         set((state) => ({ items: state.items.filter((i) => !inboxIds.includes(i.inboxId)) })),

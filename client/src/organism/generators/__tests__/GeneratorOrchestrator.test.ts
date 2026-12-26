@@ -589,27 +589,6 @@ describe('GeneratorOrchestrator — loop pack', () => {
     expect(tone.getTransport().bpm.value).toBe(144)
     expect(useStudioStore.getState().bpm).toBe(144)
   })
-
-  it('emits generator note events when a generated drum pattern is loaded', async () => {
-    const orch = new GeneratorOrchestrator()
-    const events: import('../../session/types').GeneratorEvent[] = []
-    orch.onGeneratorEvent((event) => events.push(event))
-
-    orch.loadGeneratedDrumPattern([
-      { instrument: 'kick' as any, time: '0:0:0', velocity: 0.8 },
-      { instrument: 'snare' as any, time: '0:1:0', velocity: 0.7 },
-    ], true)
-    // force=true defers the rebuild through setTimeout(0) (the TANK BUILD yield
-    // in DrumGenerator.loadGeneratedPattern) — let it run before asserting.
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
-
-    expect(events).toHaveLength(2)
-    expect(events[0]).toMatchObject({
-      generator: 'drum',
-      eventType: 'note_on',
-      pitch: 36,
-    })
-  })
 })
 
 // ── Hybrid: per-row source switches (switches, not modes) ────────────

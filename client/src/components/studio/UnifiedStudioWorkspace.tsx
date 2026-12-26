@@ -32,7 +32,10 @@ import { useMIDI } from '@/hooks/use-midi';
 import { useInstrumentOptional } from '@/contexts/InstrumentContext';
 import { AVAILABLE_INSTRUMENTS } from './types/pianoRollTypes';
 import { realisticAudio } from '@/lib/realisticAudio';
-import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum } from '@/lib/editorInstrumentPlayer';
+import { importOrganismBeat } from '@/lib/organismImport';
+import { generalMidiFor, isKitId } from '@/lib/organismInstruments';
+import { arrangementScheduler } from '@/lib/arrangementScheduler';
+import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum, drumForNote } from '@/lib/editorInstrumentPlayer';
 import { getAudioContext } from '@/lib/audioContext';
 import { AudioPremixCache } from '@/lib/audioPremix';
 import { duplicateTrackData } from '@/lib/trackClone';
@@ -59,7 +62,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Package } from 'lucide-react';
 import { useTransport } from '@/contexts/TransportContext';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
-import { createTrackPayload } from '@/types/studioTracks';
+import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { UndoManager } from '@/lib/UndoManager';
 import 'react-resizable/css/styles.css';
 import { getTimelineRecorder, type RecorderState } from '@/lib/timelineRecorder';
@@ -830,6 +833,7 @@ export default function UnifiedStudioWorkspace() {
   const setCloudProject = useStudioStore((s) => s.setCloudProject);
   const [showProjectsDialog, setShowProjectsDialog] = useState(false);
   const lastCloudSaveRef = useRef<string | null>(null);
+  const audioTracksRef = useRef<Set<string>>(new Set());
   const inboxHandlersRef = useRef<Partial<Record<'notes' | 'snapshot' | 'audio', (e: Event) => void>>>({});
   const cloudAutosaveFailedRef = useRef(false);
   const storeKey = useStudioStore((s) => s.key);
@@ -1454,80 +1458,23 @@ export default function UnifiedStudioWorkspace() {
       const snapshot = (event as CustomEvent).detail as import('@/stores/useStudioStore').OrganismSnapshot | undefined;
       if (!snapshot) return;
 
-      const generatorToTrackType: Record<string, string> = {
-        drum: 'beat', bass: 'midi', melody: 'midi', texture: 'midi', chord: 'midi',
-      };
-      const generatorToName: Record<string, string> = {
-        drum: 'Organism Drums', bass: 'Organism Bass', melody: 'Organism Melody', texture: 'Organism Synth Pads', chord: 'Organism Chords',
-      };
-      const generatorToInstrument: Record<string, string> = {
-        drum: 'drums', bass: 'bass', melody: 'piano', texture: 'synth', chord: 'keys',
-      };
-
-      setTracks((prev: StudioTrack[]) => {
-        let updated = [...prev];
-        for (const gen of ['drum', 'bass', 'melody', 'texture', 'chord'] as const) {
-          const notes = snapshot.tracks[gen];
-          if (!notes || notes.length === 0) continue;
-
-          const existingIdx = updated.findIndex(t => t.name === generatorToName[gen]);
-          const trackData: StudioTrack = {
-            id: existingIdx >= 0 ? updated[existingIdx].id : `organism-${gen}-${Date.now()}`,
-            name: generatorToName[gen],
-            kind: gen === 'drum' ? 'beat' : 'midi',
-            type: generatorToTrackType[gen] as any,
-            // Prefer the voice the Organism ACTUALLY played through; the
-            // role→GM map is only a fallback for older snapshots.
-            instrument: snapshot.instruments?.[gen] ?? generatorToInstrument[gen],
-            notes: notes as any[],
-            volume: 0.8,
-            pan: 0,
-            muted: false,
-            solo: false,
-            lengthBars: Math.max(4, Math.ceil(Math.max(...notes.map(n => n.step + n.length)) / 16)),
-            startBar: 0,
-            source: 'organism',
-            bpm: snapshot.bpm,
-            payload: createTrackPayload({ type: generatorToTrackType[gen] as any }),
-            data: { organismSnapshotId: snapshot.id },
-            sendA: -60,
-            sendB: -60,
-          };
-
-          if (existingIdx >= 0) {
-            updated[existingIdx] = trackData;
-          } else {
-            updated.push(trackData);
-          }
-        }
-        return updated;
+      const result = importOrganismBeat(tracks as StudioTrack[], snapshot);
+      if (result.added.length === 0) return;
+      setTracks(result.tracks);
+      const lead = result.added.find((t) => t.type === 'midi') ?? result.added[0];
+      setSelectedTrack(lead.id);
+      toast({
+        title: `🎹 ${result.beatName} is ready to edit`,
+        description: `${result.added.length} tracks in the piano roll, drums included.${result.mutedBeats ? ' Your other Organism beats are muted, not changed.' : ''}`,
+        onClick: () => { setActiveView('piano-roll'); setPianoRollExpanded(true); },
       });
-
-      const totalNotes = Object.values(snapshot.tracks).reduce((sum, arr) => sum + arr.length, 0);
-      const drumCount = snapshot.tracks.drum.length;
-      const melodicCount = totalNotes - drumCount;
-
-      if (melodicCount > 0) {
-        toast({
-          title: '🎹 Organism → Piano Roll',
-          description: `${melodicCount} melodic notes loaded from ${snapshot.source}`,
-          onClick: () => { setActiveView('piano-roll'); setPianoRollExpanded(true); },
-        });
-      }
-      if (drumCount > 0) {
-        toast({
-          title: '🥁 Organism → Beat Lab',
-          description: `${drumCount} drum hits loaded from ${snapshot.source}`,
-          onClick: () => setActiveView('beat-lab'),
-        });
-      }
     };
 
     inboxHandlersRef.current.snapshot = handleSnapshotReady;
     return () => {
       inboxHandlersRef.current.snapshot = undefined;
     };
-  }, [setTracks, toast]);
+  }, [tracks, setTracks, setActiveView, toast]);
 
   // Organism multi-take producer: receives a finished recording and adds it to the arrangement
   useEffect(() => {
@@ -1541,6 +1488,7 @@ export default function UnifiedStudioWorkspace() {
         color?: string
         source?: string
         startBar?: number
+        muted?: boolean
       };
 
       const newTrack: StudioTrack = {
@@ -1552,7 +1500,7 @@ export default function UnifiedStudioWorkspace() {
         notes: [],
         volume: 0.85,
         pan: 0,
-        muted: false,
+        muted: detail.muted ?? false,
         solo: false,
         lengthBars: Math.max(1, detail.bars ?? 4),
         startBar: Math.max(0, detail.startBar ?? 0),
@@ -1561,7 +1509,7 @@ export default function UnifiedStudioWorkspace() {
         audioUrl: detail.audioUrl,
         payload: createTrackPayload({ type: 'audio', audioUrl: detail.audioUrl, bpm: detail.bpm ?? useStudioStore.getState().bpm ?? 120, source: detail.source ?? 'recording' }),
         color: detail.color ?? '#38bdf8',
-        data: { sessionId: detail.sessionId },
+        data: { sessionId: detail.sessionId, lengthUnknown: detail.bars === undefined },
         sendA: -60,
         sendB: -60,
       };
@@ -1571,11 +1519,12 @@ export default function UnifiedStudioWorkspace() {
         if (prev.some((t) => t.id === newTrack.id)) return prev;
         return [...prev, newTrack];
       });
-      setSelectedTrack(newTrack.id);
+      // A take comes with its editable parts; those stay selected.
+      if (detail.source !== 'organism-live') setSelectedTrack(newTrack.id);
 
       toast({
         title: '🎛️ Added to Arrangement',
-        description: detail.bars ? `"${newTrack.name}" — ${detail.bars} bars` : `"${newTrack.name}"`,
+        description: detail.bars ? `"${newTrack.name}" — ${Math.ceil(detail.bars)} bars` : `"${newTrack.name}"`,
         onClick: () => setActiveView('arrangement'),
       });
     };
@@ -1586,31 +1535,69 @@ export default function UnifiedStudioWorkspace() {
     };
   }, [setTracks, setSelectedTrack, toast]);
 
+  // Audio tracks (vocals, takes, samples) play with the transport.
+  useEffect(() => {
+    const inProject = new Set<string>();
+    let current = true;
+    for (const track of tracks as StudioTrack[]) {
+      const audioUrl = track.audioUrl || (track.payload as { audioUrl?: string } | undefined)?.audioUrl;
+      if (!audioUrl) continue;
+      inProject.add(track.id);
+      const startBeat = (track.startBar ?? 0) * 4;
+      const register = (beats: number) => {
+        const clips = track.clips?.filter((c) => c.type === 'audio' && c.audioUrl) ?? [];
+        arrangementScheduler.setClips(
+          track.id,
+          (clips.length ? clips : [createArrangementClip({
+            id: `track-audio-${track.id}`, name: track.name, type: 'audio', audioUrl, startBeat, endBeat: startBeat + beats,
+          })]).map((c) => ({ ...c, gain: c.gain * (track.volume ?? 0.8) })),
+          !!track.muted,
+          !!track.solo,
+        );
+      };
+      register((track.lengthBars ?? 4) * 4);
+      void arrangementScheduler.loadAudioBuffer(audioUrl).then((buffer) => {
+        if (current && buffer && track.data?.lengthUnknown) register((buffer.duration * storeBpm) / 60);
+      });
+    }
+    for (const id of audioTracksRef.current) if (!inProject.has(id)) arrangementScheduler.removeTrack(id);
+    audioTracksRef.current = inProject;
+    return () => { current = false; };
+  }, [tracks, storeBpm]);
+  useEffect(() => () => arrangementScheduler.clearAll(), []);
+
   // ── Project inbox: everything other surfaces send into MIX ──────────────
   // Drained on mount and whenever items arrive while MIX is open. Each item
   // runs through the same importer the old window events used; the importer's
   // toast is the arrival confirmation. See lib/projectInbox.ts.
   const inboxItems = useProjectInbox((st) => st.items);
+  // The inbox store re-renders before the new tracks do. So an item counts as
+  // imported through React state, which arrives together with its tracks: the
+  // next beat then sees this one, and an emptied inbox never looks like an
+  // empty project.
+  const [importedIds, setImportedIds] = useState<ReadonlySet<string>>(new Set());
+  const startedImportsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (inboxItems.length === 0) return;
-    const done: string[] = [];
-    for (const item of inboxItems) {
-      const handler = inboxHandlersRef.current[item.kind];
-      if (!handler) continue;
-      const detail =
-        item.kind === 'snapshot' ? item.snapshot
-        : item.kind === 'audio' ? { ...item, sessionId: item.trackId }
-        : { notes: item.notes, bpm: item.bpm, key: item.key };
-      try {
-        handler(new CustomEvent(`inbox:${item.kind}`, { detail }));
-      } catch (err) {
-        console.error('[projectInbox] import failed', item, err);
-        toast({ title: 'Could not add to project', description: String((err as Error)?.message ?? err), variant: 'destructive' });
-      }
-      done.push(item.inboxId);
+    const arrived = inboxItems.filter((i) => importedIds.has(i.inboxId));
+    if (arrived.length) useProjectInbox.getState().remove(arrived.map((i) => i.inboxId));
+
+    const waiting = inboxItems.filter((i) => !importedIds.has(i.inboxId));
+    if (waiting.some((i) => startedImportsRef.current.has(i.inboxId))) return;
+    const item = waiting.find((i) => inboxHandlersRef.current[i.kind]);
+    if (!item) return;
+    startedImportsRef.current.add(item.inboxId);
+    const detail =
+      item.kind === 'snapshot' ? item.snapshot
+      : item.kind === 'audio' ? { ...item, sessionId: item.trackId }
+      : { notes: item.notes, bpm: item.bpm, key: item.key };
+    try {
+      inboxHandlersRef.current[item.kind]!(new CustomEvent(`inbox:${item.kind}`, { detail }));
+    } catch (err) {
+      console.error('[projectInbox] import failed', item, err);
+      toast({ title: 'Could not add to project', description: String((err as Error)?.message ?? err), variant: 'destructive' });
     }
-    if (done.length) useProjectInbox.getState().remove(done);
-  }, [inboxItems, toast]);
+    setImportedIds((prev) => new Set(prev).add(item.inboxId));
+  }, [inboxItems, importedIds, toast]);
 
   const [isBouncing, setIsBouncing] = useState(false);
 
@@ -1695,7 +1682,8 @@ export default function UnifiedStudioWorkspace() {
   }, [tracks, setTracks, trackHistory, trackFuture]);
 
   const ensureDefaultTrack = useCallback(() => {
-    if (tracks.length === 0) {
+    // Something is arriving: no empty track on top of it.
+    if (tracks.length === 0 && inboxItems.length === 0) {
       const defaultTrack: StudioTrack = {
         id: 'track-1',
         name: 'Piano 1',
@@ -1719,7 +1707,7 @@ export default function UnifiedStudioWorkspace() {
       setTracks([defaultTrack]);
       setSelectedTrack(defaultTrack.id);
     }
-  }, [setTracks, tracks, setSelectedTrack]);
+  }, [setTracks, tracks, setSelectedTrack, inboxItems.length]);
   
   useEffect(() => {
     ensureDefaultTrack();
@@ -2135,7 +2123,7 @@ export default function UnifiedStudioWorkspace() {
         : (Math.min(127, Math.max(0, velocity127)) / 127) * trackVolume;
 
       const drumMap: Record<string, string> = { Kick: 'kick', Snare: 'snare', 'Hi-Hat': 'hihat', Tom: 'tom', Cymbal: 'crash', 'Full Kit': 'kick' };
-      const drumType = drumMap[uiInstrument] ?? (currentTrack?.kind === 'beat' ? note.toLowerCase() : undefined);
+      const drumType = drumMap[uiInstrument] ?? (isKitId(uiInstrument) || currentTrack?.kind === 'beat' ? drumForNote(note, octave) : undefined);
       if (drumType) {
         // The Organism's sampled kit first — the same samples the performance
         // used. realisticAudio's synth drum set is the fallback.
@@ -2150,7 +2138,8 @@ export default function UnifiedStudioWorkspace() {
       // For melodic instruments, use the RealisticAudioEngine with General MIDI soundfonts.
       // If we were given an internal/soundfont key (e.g. electric_bass_pick), pass it through.
       const looksLikeSoundfontKey = /^[a-z0-9_-]+$/.test(uiInstrument);
-      const midiInstrument = looksLikeSoundfontKey ? uiInstrument : mapInstrumentName(uiInstrument);
+      const standIn = generalMidiFor(uiInstrument);
+      const midiInstrument = standIn !== uiInstrument ? standIn : looksLikeSoundfontKey ? uiInstrument : mapInstrumentName(uiInstrument);
       
       console.log(`🎹 Playing ${note}${octave} with instrument: ${uiInstrument} → ${midiInstrument}`);
       
@@ -2183,7 +2172,8 @@ export default function UnifiedStudioWorkspace() {
       const currentTrack = tracks.find(t => t.id === selectedTrack);
       const uiInstrument = instrument || currentTrack?.instrument || 'Grand Piano';
       const looksLikeSoundfontKey = /^[a-z0-9_-]+$/.test(uiInstrument);
-      const midiInstrument = looksLikeSoundfontKey ? uiInstrument : mapInstrumentName(uiInstrument);
+      const standIn = generalMidiFor(uiInstrument);
+      const midiInstrument = standIn !== uiInstrument ? standIn : looksLikeSoundfontKey ? uiInstrument : mapInstrumentName(uiInstrument);
       realisticAudio.noteOff(note, octave, midiInstrument, releaseSeconds);
     } catch (error) {
       console.error('Error stopping note:', error);
@@ -3347,6 +3337,7 @@ export default function UnifiedStudioWorkspace() {
               onPlayNote={pianoRollPlayNote}
               onPlayNoteOff={pianoRollPlayNoteOff}
               onNotesChange={pianoRollNotesChange}
+              onSelectTrack={setSelectedTrack}
             />
           )}
           {activeView === 'beat-lab' && <BeatLab isActive={true} />}
@@ -4534,6 +4525,7 @@ export default function UnifiedStudioWorkspace() {
                   onPlayNote={pianoRollPlayNote}
                   onPlayNoteOff={pianoRollPlayNoteOff}
                   onNotesChange={pianoRollNotesChange}
+                  onSelectTrack={setSelectedTrack}
                 />
               );
             })()}

@@ -50,6 +50,10 @@ export class CaptureEngine {
     this.recorder.recordGeneratorEvent(event)
   }
 
+  endRun(): void {
+    this.recorder.endRun()
+  }
+
   // ── Capture trigger ───────────────────────────────────────────────
 
   async capture(): Promise<SessionDNA> {
@@ -69,7 +73,7 @@ export class CaptureEngine {
     return exportToMidi(
       this.lastDNA.generatorEvents,
       this.lastDNA.sessionId,
-      this.lastDNA.avgPulse
+      this.lastDNA.generatorEvents[this.lastDNA.generatorEvents.length - 1]?.bpm ?? this.lastDNA.avgPulse
     )
   }
 
@@ -122,7 +126,8 @@ export class CaptureEngine {
       const response = await fetch('/api/organism/sessions', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify(dna),
+        // Every note of a long session is megabytes nothing reads back.
+        body:    JSON.stringify({ ...dna, generatorEvents: [] }),
       })
       if (!response.ok) {
         if (response.status >= 500) throw new Error(`Session sync failed: ${response.status}`)

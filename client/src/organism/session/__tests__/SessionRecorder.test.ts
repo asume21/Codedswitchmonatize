@@ -100,4 +100,28 @@ describe('SessionRecorder', () => {
     expect(data.physicsTimeline).toHaveLength(0)
     expect(data.sessionStartMs).toBe(-1)
   })
+
+  it('a new run starts clean, but the last one can still be sent after Sleep', () => {
+    const rec = new SessionRecorder(DEFAULT_CAPTURE_CONFIG)
+    rec.start()
+    const hit = (step: number) => rec.recordGeneratorEvent({
+      frameIndex: 0, timestamp: 0, generator: 'drum', eventType: 'note_on', pitch: 36, step,
+    })
+    hit(0); hit(40)
+    const first = rec.getData()
+    rec.endRun()
+    expect(rec.getData().generatorEvents).toHaveLength(2)
+    hit(48)
+    expect(rec.getData().generatorEvents).toHaveLength(1)
+    expect(rec.getData().runId).not.toBe(first.runId)
+    hit(0) // the Transport went back: a restart
+    expect(rec.getData().generatorEvents.map((e) => e.step)).toEqual([0])
+  })
+
+  it('leaves out notes that are scheduled but not heard yet', () => {
+    const rec = new SessionRecorder(DEFAULT_CAPTURE_CONFIG)
+    rec.start()
+    rec.recordGeneratorEvent({ frameIndex: 0, timestamp: Number.MAX_SAFE_INTEGER, generator: 'drum', eventType: 'note_on', pitch: 36, step: 0 })
+    expect(rec.getData().generatorEvents).toEqual([])
+  })
 })

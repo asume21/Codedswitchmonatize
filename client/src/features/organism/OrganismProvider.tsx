@@ -72,6 +72,8 @@ import * as Tone from 'tone'
 import { useStudioStore } from '../../stores/useStudioStore'
 import type { MusicalKey, KeyMode } from '../../stores/useStudioStore'
 import { bridgeOrganismToStore } from '../../stores/organismToStudioBridge'
+import { subscribe as subscribePerformance } from '../../organism/performance/performanceStream'
+import { toGeneratorEvents } from '../../organism/session/performanceEvents'
 import { orgLog, orgPhase, startOrgHeartbeat } from '../../lib/perf/organismLog'
 import { interpretVibeRuleBased, type VibeParams } from './ArtistReferenceBank'
 import { registerAudioDebugSource } from '../../lib/audioDebugBridge'
@@ -769,6 +771,16 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     const unsubCaptureTransition = machine.onTransition((event) => {
       if (event.to === OState.Flow && holdSettingsRef.current) machine.setStateFloor(OState.Flow)
       capture.recordTransition(event)
+    })
+    const unsubCaptureNotes = subscribePerformance((note) => {
+      const transport = Tone.getTransport()
+      const ticksPerStep = transport.PPQ / 4
+      toGeneratorEvents(note, {
+        stepAt: (t) => transport.getTicksAtTime(t) / ticksPerStep,
+        bpm: transport.bpm.value,
+        heardSec: Tone.immediate(),
+        nowMs: performance.now(),
+      }).forEach((event) => capture.recordGeneratorEvent(event))
     })
     const unsubCaptureEvent = capture.onCapture((dna) => {
       setLastSessionDNA(dna)
@@ -1500,6 +1512,15 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
   }, [inputSource, transcriptionEnabled, scheduleSilentStartRecovery, applyStablePlaybackDefaults, seedSongRamp, waitForStartupParts])
 
+  /** The beat just played, into MIX as editable parts. */
+  const sendBeatToMix = useCallback((dna: SessionDNA) => {
+    bridgeOrganismToStore(dna.generatorEvents ?? [], {
+      runId: dna.runId,
+      label: orchestrRef.current?.getBeatName(),
+      mutedParts: mixRef.current?.getMutedRoles(),
+    })
+  }, [])
+
   const stop = useCallback(() => {
     startTokenRef.current += 1
     swapPresetTokenRef.current += 1
@@ -1550,12 +1571,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     // so they appear in Beat Lab / Piano Roll even when the user just hits Stop
     // without explicitly capturing a session.
     if (captureRef.current) {
-      captureRef.current.capture().then((dna) => {
-        if (dna && dna.generatorEvents && dna.generatorEvents.length > 0) {
-          const bpm = useStudioStore.getState().bpm
-          bridgeOrganismToStore(dna.generatorEvents, bpm, 'organism')
-        }
-      }).catch(() => { /* capture failed — no-op */ })
+      captureRef.current.capture()
+        .then(sendBeatToMix)
+        .catch(() => { /* capture failed — no-op */ })
+      captureRef.current.endRun()
     }
 
     window.dispatchEvent(new CustomEvent('organism:stopped'))
@@ -1569,10 +1588,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       window.dispatchEvent(new CustomEvent('organism:session-captured', { detail: dna }))
 
       // Bridge captured generator events into the store
-      if (dna.generatorEvents && dna.generatorEvents.length > 0) {
-        const sessionBpm = useStudioStore.getState().bpm
-        bridgeOrganismToStore(dna.generatorEvents, sessionBpm, 'organism')
-      }
+      sendBeatToMix(dna)
     }
     return dna
   }, [])
@@ -2244,6 +2260,15 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // stopRecording stops the tracks at end-of-session.
   const ownsVocalStreamRef = useRef(false)
 
+  // Where the performer was in the beat when the recorder started. They rap to
+  // what they hear, which trails the audio clock by the output delay.
+  const takeStartStepRef = useRef<number | null>(null)
+  const heardStep = () => {
+    const transport = Tone.getTransport()
+    const delay = (Tone.getContext().rawContext as AudioContext).outputLatency || 0
+    return Math.max(0, transport.getTicksAtTime(Math.max(0, Tone.immediate() - delay)) / (transport.PPQ / 4))
+  }
+
   const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
     if (isRecording) return
     const endPhase = orgPhase('recording:start', 500)
@@ -2295,6 +2320,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       }
 
       vocalStreamRef.current = micStream
+      takeStartStepRef.current = null
       const vocalRecorder = new MediaRecorder(micStream, {
         mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus' : 'audio/webm',
@@ -2302,6 +2328,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       vocalRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) vocalChunksRef.current.push(e.data)
       }
+      vocalRecorder.onstart = () => { takeStartStepRef.current = heardStep() }
       vocalRecorderRef.current = vocalRecorder
       vocalRecorder.start(1000)
     } catch (err) {
@@ -2327,6 +2354,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       beatRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) beatChunksRef.current.push(e.data)
       }
+      // No mic: the beat recording is the whole take.
+      beatRecorder.onstart = () => { takeStartStepRef.current ??= heardStep() }
       beatRecorderRef.current = beatRecorder
       beatRecorder.start(1000)
     } catch (err) {
@@ -2344,6 +2373,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     if (!isRecordingLiveRef.current) return null
     const endPhase = orgPhase('recording:stop', 700)
 
+    const takeStartStep = takeStartStepRef.current
+    takeStartStepRef.current = null
+    const takeEndStep = heardStep()
     const durationMs = Date.now() - recordingStartRef.current
     const sessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -2403,6 +2435,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       beatBlob,
       vocalBlob,
       lyrics: lyrics && lyrics.length > 0 ? lyrics : null,
+      take: takeStartStep !== null && takeEndStep > takeStartStep
+        ? { startStep: takeStartStep, endStep: takeEndStep } : undefined,
     }
 
     // Persist DNA to server so profile can learn from this session
@@ -2412,7 +2446,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
           const response = await fetch('/api/organism/sessions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...dna, userId: userIdRef.current }),
+            body: JSON.stringify({ ...dna, generatorEvents: [], userId: userIdRef.current }),
           })
           if (!response.ok) {
             if (response.status >= 500) throw new Error(`Session sync failed: ${response.status}`)
@@ -2443,13 +2477,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       } catch { /* storage full — ok */ }
       return next
     })
-
-    // Bridge generator events into the global store so Piano Roll / Beat Maker
-    // can display the notes the user just freestyled over.
-    if (dna && dna.generatorEvents && dna.generatorEvents.length > 0) {
-      const sessionBpm = useStudioStore.getState().bpm
-      bridgeOrganismToStore(dna.generatorEvents, sessionBpm, 'organism')
-    }
 
     setIsRecording(false)
     setLastSessionDNA(dna)

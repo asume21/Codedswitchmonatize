@@ -46,4 +46,14 @@ describe('MidiExporter', () => {
     expect(result.blob.size).toBeGreaterThan(0)
     expect(result.filename).toBe('organism-session-sess-4.mid')
   })
+
+  it('writes notes where they were played, not one after another', async () => {
+    const at = (step: number) => ({ ...makeNoteOn('bass', 40, 0), step, lengthSteps: 1, bpm: 90 })
+    const { blob } = exportToMidi([at(16), at(24)], 's', 90)
+    const bytes = new Uint8Array(await new Response(blob).arrayBuffer())
+    // Starts at bar 1; the second note-on comes 8 steps later: 7 after the first ends = 224 ticks (0x81 0x60).
+    const text = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ')
+    expect(text).toContain('00 90 28')
+    expect(text).toContain('81 60 90 28')
+  })
 })

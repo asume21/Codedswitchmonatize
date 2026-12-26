@@ -42,7 +42,15 @@ export interface GeneratorEvent {
    * long-standing "it doesn't sound like the generation" complaint.
    */
   instrument?:  string
+  /** Position on the Transport in 16ths; fractions are the feel. */
+  step?:        number
+  lengthSteps?: number
+  /** Tempo it was played at. */
+  bpm?:         number
 }
+
+/** Voice id of the recorded 808 the bass plays through in 808 styles. */
+export const ORGANISM_808_VOICE = 'organism-808'
 
 export interface TransitionSnapshot {
   frameIndex: number
@@ -90,6 +98,8 @@ export interface SessionDNA {
 
   // Generator events (for MIDI export)
   generatorEvents:    GeneratorEvent[]
+  /** Which wake-to-sleep run the events belong to. */
+  runId?:             string
 }
 
 // ── Capture config ────────────────────────────────────────────────────

@@ -59,6 +59,15 @@ export interface OrganismSnapshot {
    * sound instead of guessing a GM instrument from the role name.
    */
   instruments?: Partial<Record<GeneratorType, string>>
+  /** Same id = the same beat sent again. */
+  runId?: string
+  /** What to call it, e.g. the artist whose style it plays. */
+  label?: string
+  bars?: number
+  /** Where bar 1 sat on the Organism's Transport, in 16ths. */
+  originStep?: number
+  /** Parts the performer had muted. */
+  mutedParts?: GeneratorType[]
 }
 
 export type PlayMode = 'current' | 'all'

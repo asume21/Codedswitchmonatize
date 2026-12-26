@@ -21,6 +21,12 @@ export interface PerfNote {
   vel: number
   /** Drum voice classification when role === 'drum'. */
   drum?: 'kick' | 'snare' | 'hat' | 'perc'
+  /** An open hat, when drum is 'hat'. */
+  open?: boolean
+  /** Every pitch of a pad chord, which streams as one note with midi null. */
+  pitches?: readonly number[]
+  /** The instrument that sounded it, so an editor can play the same one. */
+  voice?: string
 }
 
 const MAX_BUFFER_SIZE = 2048
