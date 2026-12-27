@@ -1,20 +1,19 @@
 import { Router, type Request, type Response } from "express";
 import type { IStorage } from "../storage";
+import type { Song } from "@shared/schema";
 import ffmpeg from "fluent-ffmpeg";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, copyFileSync, statSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { join, resolve, sep } from "path";
 import { tmpdir } from "os";
 import { createReadStream } from "fs";
 import { parseFile } from "music-metadata";
-import fetch from "node-fetch";
 import { unlink, writeFile } from "fs/promises";
 import { randomUUID } from "crypto";
 import { isWorkerReady, submitGeneration, generateAndWait, pollJob } from "../services/aceStepService";
 import { aceTaskId, isAceTaskId, rawAceJobId, aceJobToSunoTracks, aceJobToSunoStatusData } from "../services/aceSunoBridge";
 import { stemSeparationService } from "../services/stemSeparation";
 import { getGuestUserId } from "../guestUser";
-import { isIP } from "net";
-import { sanitizePath, isAllowedUrl } from "../utils/security";
+import { sanitizePath } from "../utils/security";
 import { analysisLimiter } from "../middleware/rateLimiting";
 import { deductCredits, refundFailedRender, requireCredits } from "../middleware/requireCredits";
 import { CREDIT_COSTS } from "../services/credits";
@@ -335,15 +334,11 @@ export function createSongRoutes(storage: IStorage) {
       }
       const songName = song.name;
 
-      // Download the audio file temporarily for analysis
-      let source: AnalysisSource;
-      try {
-        source = await openForAnalysis([song.accessibleUrl, song.originalUrl]);
-      } catch (downloadError) {
-        console.error('❌ Download failed:', downloadError);
-        throw new Error(`Failed to download audio file: ${downloadError instanceof Error ? downloadError.message : 'Unknown error'}`);
+      const source = await openForAnalysis(song);
+      if (!source) {
+        return res.status(404).json({ error: "This song's audio is not on the server. Upload it again to analyze it." });
       }
-      
+
       try {
         // Extract metadata using music-metadata
         console.log('📊 Extracting metadata...');
@@ -965,31 +960,6 @@ export function createSongRoutes(storage: IStorage) {
   return router;
 }
 
-// Basic SSRF guardrails for external fetches
-function isBlockedHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (!hostname) return true;
-  if (lower === "localhost" || lower === "127.0.0.1" || lower === "::1") return true;
-  if (lower.endsWith(".local")) return true;
-
-  // Block common private ranges
-  if (isIP(hostname)) {
-    if (hostname.startsWith("10.") || hostname.startsWith("127.") || hostname.startsWith("192.168.")) return true;
-    if (hostname.startsWith("169.254.")) return true; // link-local
-    const parts = hostname.split(".");
-    if (parts.length >= 2) {
-      const [a, b] = parts.map(Number);
-      if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-    }
-  }
-  // Basic IPv6 private ranges
-  if (lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80") || lower.startsWith("::ffff:127.")) {
-    return true;
-  }
-
-  return false;
-}
-
 /** Where a saved song's file belongs on this server, or null when its address is not one of ours. */
 function songFilePath(url: string | null): string | null {
   const ours = /\/(?:api\/internal\/uploads|api\/songs\/converted|objects)\/[^?]+/.exec(url ?? '');
@@ -1001,23 +971,16 @@ interface AnalysisSource {
   done: () => Promise<void>;
 }
 
-/** A song on this server is read where it is; anything else is downloaded to a file with a name of ours. */
-async function openForAnalysis(urls: Array<string | null>): Promise<AnalysisSource> {
-  for (const url of urls) {
-    const local = resolveLocalAudioPath(url);
-    if (local) return { path: local, done: async () => {} };
+/** Only audio kept here: an address elsewhere is never fetched, since it could lead into our own network. */
+async function openForAnalysis(song: Pick<Song, 'accessibleUrl' | 'originalUrl' | 'audioData'>): Promise<AnalysisSource | null> {
+  for (const url of [song.accessibleUrl, song.originalUrl]) {
+    const path = songFilePath(url);
+    if (path && existsSync(path) && statSync(path).isFile()) return { path, done: async () => {} };
   }
-  const remote = urls.find((url) => url && /^https?:/i.test(url));
-  if (!remote) throw new Error('Audio file not found');
-
-  const check = isAllowedUrl(remote);
-  if (!check.valid || !check.parsed) throw new Error(check.error || "URL not allowed");
-  const response = await fetch(check.parsed.toString());
-  if (!response.ok) throw new Error(`Failed to download audio file: ${response.statusText}`);
-
+  if (!song.audioData) return null;
   const tempDir = join(tmpdir(), 'codedswitch-analysis');
   mkdirSync(tempDir, { recursive: true });
   const path = join(tempDir, randomUUID());
-  await writeFile(path, await response.buffer());
+  await writeFile(path, Buffer.from(song.audioData, 'base64'));
   return { path, done: () => unlink(path).catch(() => {}) };
 }

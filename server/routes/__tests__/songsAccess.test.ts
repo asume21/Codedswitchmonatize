@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -98,6 +98,23 @@ describe("one person's songs", () => {
     const res = await post("/analyze", { songId: "mine", songURL: "http://169.254.169.254/", songName: "y" });
     expect(res.status).toBe(200);
     expect(analyzeSong.mock.calls[0][0]).toMatchObject({ path: join(objects, "songs", "a.mp3"), name: "../../x" });
+  });
+  it("never fetches a song kept somewhere else", async () => {
+    const calls: string[] = [];
+    const outside: any = await new Promise((r) => {
+      const s = express().use((req, res) => { calls.push(req.url); res.end("x"); }).listen(0, () => r(s));
+    });
+    add("mine", "me", `http://localtest.me:${outside.address().port}/a.mp3`);
+    expect((await post("/analyze", { songId: "mine" })).status).toBe(404);
+    expect(calls).toEqual([]);
+    outside.close();
+  });
+  it("uses the saved copy when the file is gone", async () => {
+    let heard = "";
+    analyzeSong.mockImplementation(async ({ path }: any) => { heard = readFileSync(path, "utf8"); return {}; });
+    add("mine", "me", "/objects/songs/gone.mp3", { audioData: Buffer.from("SAVED").toString("base64") });
+    expect((await post("/analyze", { songId: "mine" })).status).toBe(200);
+    expect(heard).toBe("SAVED");
   });
   it.each([[undefined], [{ $ne: "" }], [["mine"]]])("refuses a song id that is not text: %j", async (songId) => {
     expect((await post("/analyze", { songId })).status).toBe(400);
