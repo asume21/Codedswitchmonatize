@@ -87,8 +87,38 @@ export function setTakeOwner(next: string | null): void {
   listeners.forEach((l) => l());
 }
 
+/** Every change of hands so far, so a recording can tell what became of the person who started it. */
+const handovers: { keep: string | null; adopt: string | null }[] = [];
+
+/** Take one when a recording STARTS: a take belongs to whoever began it, not whoever is here when it ends. */
+export interface TakeTicket { owner: string | null; turn: number }
+
+export function takeTicket(): TakeTicket {
+  return { owner, turn: handovers.length };
+}
+
+/** Everyone but `keep` is out for good; `adopt`'s recordings become `keep`'s. */
+export function handOverTakes(keep: string | null, adopt: string | null = null): void {
+  handovers.push({ keep, adopt });
+}
+
+/** Whose a ticket's recording is now; null when that person signed out or was replaced. */
+function ticketOwner(ticket: TakeTicket): string | null {
+  let whose = ticket.owner;
+  for (const { keep, adopt } of handovers.slice(ticket.turn)) {
+    if (whose !== null && whose !== keep) whose = whose === adopt ? keep : null;
+  }
+  return whose;
+}
+
+/** May the person signed in now see and hear this recording? */
+export function ticketIsMine(ticket: TakeTicket): boolean {
+  return ticket.owner === null ? owner === null : ticketOwner(ticket) === owner && owner !== null;
+}
+
 /** Erase every take that is not `keep`'s (null: all). `adopt`: rows that become `keep`'s. */
 export function eraseOtherTakes(keep: string | null, adopt: string | null = null): Promise<void> {
+  handOverTakes(keep, adopt);
   return inLine(async () => {
     const found = await rows.all();
     await rows.remove(found.filter((r) => r.owner !== keep && r.owner !== adopt).map((r) => r.id));
@@ -107,8 +137,8 @@ const sizeOf = (value: unknown): number =>
       : 0;
 
 /** Save one take. False when this browser could not keep it. */
-export async function keepTake(shelf: string, id: string, value: unknown): Promise<boolean> {
-  const mine = owner; // whoever is signed in now, not when its turn comes
+export async function keepTake(shelf: string, id: string, value: unknown, ticket = takeTicket()): Promise<boolean> {
+  const mine = ticketOwner(ticket); // settled now, not when its turn comes
   if (mine === null) return false;
   const row: TakeRow = { id: `${mine}/${shelf}/${id}`, owner: mine, shelf, savedAt: Date.now(), bytes: sizeOf(value), value };
   try {
@@ -150,5 +180,6 @@ export async function readTakes(shelf: string): Promise<unknown[]> {
 export function swapTakeRowsForTest(next: TakeRows): void {
   rows = next;
   owner = null;
+  handovers.length = 0;
   line = Promise.resolve();
 }

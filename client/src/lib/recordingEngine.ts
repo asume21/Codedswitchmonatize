@@ -52,7 +52,8 @@ let sourceNode: MediaStreamAudioSourceNode | null = null;
 let monitorGain: GainNode | null = null;
 let isRecording = false;
 let isPaused = false;
-let recordedChunks: Blob[] = [];
+/** Goes up when the account changes: a recording begun before that is nobody's here. */
+let forgotten = 0;
 let recordingStartTime = 0;
 let currentConfig: RecordingConfig = { ...DEFAULT_CONFIG };
 let takes: RecordingTake[] = [];
@@ -160,6 +161,7 @@ export async function startRecording(
   startBeat: number,
   config?: Partial<RecordingConfig>,
 ): Promise<void> {
+  const begun = forgotten;
   if (config) setRecordingConfig(config);
 
   if (!audioContext) {
@@ -181,7 +183,8 @@ export async function startRecording(
     monitorGain.connect(audioContext.destination);
   }
 
-  recordedChunks = [];
+  if (begun !== forgotten) { stopMonitoring(); return; }
+  const chunks: Blob[] = []; // this recording's own: a late stop must not pick up the next one's
   const recorder = new MediaRecorder(mediaStream, {
     ...recorderFormat(),
     audioBitsPerSecond: 256000,
@@ -190,12 +193,13 @@ export async function startRecording(
 
   mediaRecorder.ondataavailable = (e) => {
     if (e.data.size > 0) {
-      recordedChunks.push(e.data);
+      chunks.push(e.data);
     }
   };
 
   mediaRecorder.onstop = () => {
-    const blob = new Blob(recordedChunks, { type: recorder.mimeType });
+    if (begun !== forgotten) return; // the account changed
+    const blob = new Blob(chunks, { type: recorder.mimeType });
     const audioUrl = URL.createObjectURL(blob);
     const durationMs = Date.now() - recordingStartTime;
 
@@ -239,6 +243,16 @@ export function stopRecording(): void {
     stopMonitoring();
   }
 
+  notify({});
+}
+
+/** Drop every take and any recording under way (sign-out / account switch). */
+export function forgetRecordings(): void {
+  forgotten++;
+  if (isRecording) stopRecording();
+  stopMonitoring(); // closes the mic
+  for (const take of takes) URL.revokeObjectURL(take.audioUrl);
+  takes = [];
   notify({});
 }
 

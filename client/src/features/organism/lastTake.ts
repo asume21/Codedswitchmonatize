@@ -1,5 +1,5 @@
 /** The last recorded take, kept in the browser so a refresh doesn't lose it. */
-import { dropTakes, keepTake, readTakes } from '@/lib/takeVault'
+import { dropTakes, keepTake, readTakes, takeTicket, ticketIsMine } from '@/lib/takeVault'
 import type { SavedSession } from './OrganismContext'
 
 const SHELF = 'last-take'
@@ -26,8 +26,9 @@ export async function readLastTake(): Promise<SavedSession | null> {
 /** Replaces the one before it: this shelf holds a single take. */
 export async function keepLastTake(session: SavedSession): Promise<boolean> {
   if (!session.beatBlob && !session.vocalBlob) return false
+  const ticket = takeTicket() // before anything slow: the caller has just checked whose this is
   const older = (await readTakes(SHELF)).map((v) => readSession(v)?.sessionId).filter((id): id is string => Boolean(id) && id !== session.sessionId)
-  const kept = await keepTake(SHELF, session.sessionId, session)
-  if (kept) dropTakes(SHELF, older)
+  const kept = await keepTake(SHELF, session.sessionId, session, ticket)
+  if (kept && ticketIsMine(ticket)) dropTakes(SHELF, older)
   return kept
 }

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { toast } from '@/hooks/use-toast';
-import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner } from '@/lib/takeVault';
+import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner, ticketIsMine, type TakeTicket } from '@/lib/takeVault';
 import type { VocalTake } from './StudioVocalRecorder';
 
 interface BoothTakesState {
@@ -49,6 +49,30 @@ export function readVocalTake(value: unknown): VocalTake | null {
   };
 }
 
+function putTakes(trackId: string, next: VocalTake[]): void {
+  const store = useBoothTakesStore.getState();
+  const prev = store.byTrack[trackId] ?? EMPTY;
+  store.set(trackId, next);
+  save(trackId, prev, next);
+}
+
+/**
+ * Add a finished recording, with the ticket from when it started. If someone
+ * else is here by now they never see it: it waits in the vault for a login that
+ * expired, and is dropped after a sign-out. Returns the track's takes, or null.
+ */
+export function addBoothTake(trackId: string, take: VocalTake, ticket: TakeTicket): VocalTake[] | null {
+  if (!ticketIsMine(ticket)) {
+    URL.revokeObjectURL(take.url);
+    const { url: _url, ...kept } = take;
+    void keepTake(shelfOf(trackId), take.id, kept, ticket);
+    return null;
+  }
+  const next = [...(useBoothTakesStore.getState().byTrack[trackId] ?? EMPTY), take];
+  putTakes(trackId, next);
+  return next;
+}
+
 /** Which account's takes each track has been filled with. */
 const filledFor = new Map<string, string>();
 
@@ -72,11 +96,8 @@ export function useBoothTakes(trackId: string) {
   useEffect(() => { if (owner !== null) void fill(trackId, owner); }, [trackId, owner]);
   const setTakes = useCallback(
     (next: VocalTake[] | ((prev: VocalTake[]) => VocalTake[])) => {
-      const store = useBoothTakesStore.getState();
-      const prev = store.byTrack[trackId] ?? EMPTY;
-      const takesNow = typeof next === 'function' ? next(prev) : next;
-      store.set(trackId, takesNow);
-      save(trackId, prev, takesNow);
+      const prev = useBoothTakesStore.getState().byTrack[trackId] ?? EMPTY;
+      putTakes(trackId, typeof next === 'function' ? next(prev) : next);
     },
     [trackId],
   );

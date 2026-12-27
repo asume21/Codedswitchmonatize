@@ -30,7 +30,8 @@ import { getAudioContext } from '@/lib/audioContext';
 import { recorderFormat } from '@/lib/micRecording';
 import { openMic, RAW_VOICE } from '@/lib/micChoice';
 import { MicPicker } from './MicPicker';
-import { useBoothTakes } from './boothTakesStore';
+import { addBoothTake, useBoothTakes } from './boothTakesStore';
+import { takeTicket } from '@/lib/takeVault';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
 
@@ -455,11 +456,13 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   }, [stopMeterLoop]);
 
   // ── Start recording (after count-in) ──────────────────────────────────────
+  const ticketRef = useRef(takeTicket()); // renewed when Record is pressed
   const beginCapture = useCallback(() => {
     if (!streamRef.current) return;
     chunksRef.current = [];
     const mr = new MediaRecorder(streamRef.current, { ...recorderFormat(), audioBitsPerSecond: 320000 });
     mediaRecorderRef.current = mr;
+    const ticket = ticketRef.current;
 
     mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     mr.onstop = async () => {
@@ -469,11 +472,9 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       const take = await makeVocalTake(blob, duration, latencyMs);
       const { peakDb } = take;
 
-      setTakes(prev => {
-        const next = [...prev, take];
-        onTakesChange?.(next);
-        return next;
-      });
+      const next = addBoothTake(trackId, take, ticket);
+      if (!next) return; // the account changed meanwhile
+      onTakesChange?.(next);
       setSelectedTakeId(take.id);
 
       toast({
@@ -489,7 +490,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     timerRef.current = setInterval(() => {
       setElapsedMs(Date.now() - recStartMsRef.current);
     }, 50);
-  }, [latencyMs, onTakesChange, toast]);
+  }, [trackId, latencyMs, onTakesChange, toast]);
 
   // ── Record button ─────────────────────────────────────────────────────────
   const handleRecord = useCallback(async () => {
@@ -505,6 +506,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
 
     if (isCountingIn) return; // Already counting in
 
+    ticketRef.current = takeTicket();
     const ok = await setupMic();
     if (!ok) return;
 

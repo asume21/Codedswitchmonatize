@@ -4,7 +4,7 @@ import React, {
 import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
 import { keepLastTake, readLastTake } from './lastTake'
-import { onTakeOwner, takeOwner } from '../../lib/takeVault'
+import { onTakeOwner, takeOwner, takeTicket, ticketIsMine } from '../../lib/takeVault'
 import { openMic, RAW_VOICE } from '../../lib/micChoice'
 import type {
   OrganismContextValue,
@@ -2278,8 +2278,11 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   }
 
   const recordingOwnerRef = useRef(userId)
+  const recordingTicketRef = useRef(takeTicket())
   const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
     if (isRecording) return
+    recordingOwnerRef.current = userIdRef.current
+    recordingTicketRef.current = takeTicket()
     const endPhase = orgPhase('recording:start', 500)
 
     // If organism isn't running yet, start it first
@@ -2287,7 +2290,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       await start()
     }
 
-    recordingOwnerRef.current = userIdRef.current
     recordingStartRef.current = Date.now()
     vocalChunksRef.current = []
     beatChunksRef.current = []
@@ -2411,14 +2413,17 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     beatRecorderRef.current = null
 
     // The account changed mid-take: it is not the new person's to keep or hear.
-    if (recordingOwnerRef.current !== userIdRef.current) {
+    const notTheirs = () => recordingOwnerRef.current !== userIdRef.current || !ticketIsMine(recordingTicketRef.current)
+    const discard = () => {
       setIsRecording(false)
       endPhase({ discarded: true })
       return null
     }
+    if (notTheirs()) return discard()
 
     // Capture session DNA + MIDI
     const dna = captureRef.current ? await captureRef.current.capture() : null
+    if (notTheirs()) return discard() // again: that took a while
     const midiResult = captureRef.current?.exportMidi()
     const midiBlob = midiResult?.blob ?? null
 

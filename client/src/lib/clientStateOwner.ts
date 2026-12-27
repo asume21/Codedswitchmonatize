@@ -19,11 +19,12 @@
 import { useProjectInbox } from '@/lib/projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { clearBoothTakes } from '@/components/studio/boothTakesStore';
+import { forgetRecordings } from '@/lib/recordingEngine';
 import { setCopiedClip } from '@/lib/copiedClip';
 import { loadMixMaster } from '@/lib/mixMaster';
 import { setPlayingBeat } from '@/organism/generators/playingBeat';
 import { forgetPlayedBeats } from '@/features/organism/live/playedBeats';
-import { eraseOtherTakes, setTakeOwner } from '@/lib/takeVault';
+import { eraseOtherTakes, handOverTakes, setTakeOwner } from '@/lib/takeVault';
 import {
   migrateLegacyStudioBackupStateForUser,
   removeLegacyStudioBackupState,
@@ -61,6 +62,7 @@ function clearMemory(): void {
   useProjectInbox.setState({ items: [] });
   useStudioStore.getState().resetUserContent();
   clearBoothTakes();
+  forgetRecordings();
   setCopiedClip(null);
   loadMixMaster(null);
   setPlayingBeat(null); // or the next save would write it into the new account
@@ -117,6 +119,8 @@ function followStorage(owner: string | null): void {
     void useProjectInbox.persist.rehydrate();
     void useStudioStore.persist.rehydrate();
   });
+  // That tab dealt with the saved ones; this is for a recording still running here.
+  handOverTakes(owner, memoryOwner === null ? GUEST_CLIENT_STATE_OWNER : null);
   memoryOwner = owner;
   setTakeOwner(owner ?? GUEST_CLIENT_STATE_OWNER);
 }

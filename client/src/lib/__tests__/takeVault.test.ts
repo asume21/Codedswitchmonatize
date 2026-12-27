@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  MAX_TAKES, dropTakes, eraseOtherTakes, keepTake, readTakes, setTakeOwner, swapTakeRowsForTest, takeOwner, type TakeRow,
+  MAX_TAKES, dropTakes, eraseOtherTakes, keepTake, readTakes, setTakeOwner, swapTakeRowsForTest, takeOwner, takeTicket, ticketIsMine, type TakeRow,
 } from '../takeVault';
 import { GUEST_CLIENT_STATE_OWNER as GUEST, bindClientStateToUser, clearStateOnSignOut } from '../clientStateOwner';
-import { readVocalTake } from '@/components/studio/boothTakesStore';
+import { addBoothTake, clearBoothTakes, readVocalTake } from '@/components/studio/boothTakesStore';
+import { subscribeRecording, startRecording, stopRecording, type RecordingTake } from '../recordingEngine';
 import { readSession } from '@/features/organism/lastTake';
+
+vi.mock('../audioContext', () => ({ getAudioContext: () => ({ sampleRate: 48000 }), resumeAudioContext: async () => {} }));
+const micStop = vi.hoisted(() => vi.fn());
+vi.mock('../micChoice', async (real) => ({ ...(await real<object>()), openMic: async () => ({ getTracks: () => [{ stop: micStop }] }) }));
 
 let table: Map<string, TakeRow>;
 const everything = () => JSON.stringify([...table.values()]);
@@ -86,5 +91,84 @@ describe('recordings kept in the browser', () => {
     for (const bad of [null, 'x', {}, { id: 1, blob: 'no' }, { id: 'a', blob: { size: 9 } }]) expect(readVocalTake(bad)).toBeNull();
     for (const bad of [null, {}, { sessionId: 's', beatBlob: '<script>' }]) expect(readSession(bad)).toBeNull();
     expect(readSession({ sessionId: 's', beatBlob: new Blob(['b']), vocalBlob: 7 })?.vocalBlob).toBeNull();
+  });
+});
+
+describe('a recording still finishing when the account changes', () => {
+  const take = (id: string) => ({ id, name: id, blob: new Blob(['ann-secret']), url: 'blob:x', durationMs: 1, createdAt: 1, waveformPoints: [] }) as unknown as Parameters<typeof addBoothTake>[1];
+  beforeEach(() => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    clearBoothTakes();
+  });
+  afterEach(() => { clearBoothTakes(); vi.unstubAllGlobals(); });
+
+  it('is never shown to or saved for the next person', async () => {
+    bindClientStateToUser('ann');
+    const ticket = takeTicket();
+    bindClientStateToUser('bob');
+    expect(addBoothTake('t', take('1'), ticket)).toBeNull();
+    await readTakes('booth:t');
+    expect(table.size).toBe(0);
+    expect(addBoothTake('t', take('2'), takeTicket())?.map((t) => t.id)).toEqual(['2']);
+  });
+
+  it('is dropped after Sign out, even if the same person signs back in', async () => {
+    bindClientStateToUser('ann');
+    const ticket = takeTicket();
+    clearStateOnSignOut();
+    bindClientStateToUser(null);
+    expect(addBoothTake('t', take('1'), ticket)).toBeNull();
+    bindClientStateToUser('ann');
+    expect(ticketIsMine(ticket)).toBe(false);
+    await readTakes('booth:t');
+    expect(table.size).toBe(0);
+  });
+
+  it('waits for its owner when the login only expired', async () => {
+    bindClientStateToUser('ann');
+    const ticket = takeTicket();
+    bindClientStateToUser(null);
+    expect(addBoothTake('t', take('1'), ticket)).toBeNull();
+    expect(await readTakes('booth:t')).toEqual([]);
+    bindClientStateToUser('ann');
+    expect(await readTakes('booth:t')).toHaveLength(1);
+  });
+
+  it("follows a guest into the account they sign in to, and nobody else's", async () => {
+    bindClientStateToUser(null);
+    const ticket = takeTicket();
+    bindClientStateToUser('bob');
+    expect(addBoothTake('t', take('1'), ticket)).toHaveLength(1);
+    expect(await readTakes('booth:t')).toHaveLength(1);
+    bindClientStateToUser('cat');
+    expect(ticketIsMine(ticket)).toBe(false);
+  });
+
+  it('in the MIX recording window is dropped too, with every earlier take', async () => {
+    const recorders: { onstop?: () => void; ondataavailable?: (e: { data: Blob }) => void }[] = [];
+    vi.stubGlobal('MediaRecorder', class {
+      static isTypeSupported = () => true;
+      state = 'recording'; mimeType = 'audio/webm';
+      constructor() { recorders.push(this as never); }
+      start() {}
+      stop() { this.state = 'inactive'; } // the browser reports the end later
+    });
+    let seen: RecordingTake[] = [];
+    const off = subscribeRecording((s) => { seen = s.takes; });
+    const finish = (n: number) => { recorders[n].ondataavailable?.({ data: new Blob([`take ${n}`]) }); recorders[n].onstop?.(); };
+    bindClientStateToUser('ann');
+    await startRecording('t', 0);
+    stopRecording();
+    await startRecording('t', 0); // pressed again before the first one reported its end
+    finish(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].audioBlob.size).toBe(6);
+    micStop.mockClear();
+    bindClientStateToUser('bob');
+    expect(seen).toEqual([]);
+    expect(micStop).toHaveBeenCalled();
+    finish(1);
+    expect(seen).toEqual([]);
+    off();
   });
 });

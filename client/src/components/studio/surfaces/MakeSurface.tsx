@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 
 import StudioVocalRecorder, { makeVocalTake, type VocalTake } from '@/components/studio/StudioVocalRecorder';
-import { useBoothTakes } from '@/components/studio/boothTakesStore';
+import { addBoothTake, useBoothTakes } from '@/components/studio/boothTakesStore';
+import { takeTicket } from '@/lib/takeVault';
 import type { SavedSession } from '@/features/organism/OrganismContext';
 import { OrganismLive } from '@/features/organism/live/OrganismLive';
 import {
@@ -42,19 +43,20 @@ function formatDuration(ms: number) {
 
 export default function MakeSurface() {
   const { tempo, isPlaying, play, pause, stop } = useTransport();
-  const [takes, setTakes] = useBoothTakes(BOOTH_TRACK_ID);
+  const [takes] = useBoothTakes(BOOTH_TRACK_ID);
 
   // The Record button up top is the recorder; its voice is kept in the booth's list.
   useEffect(() => {
     const keepVoice = async (e: Event) => {
       const session = (e as CustomEvent<SavedSession>).detail;
       if (!session?.vocalBlob) return;
+      const ticket = takeTicket(); // the band just checked it is theirs; reading the audio takes a while
       const take = await makeVocalTake(session.vocalBlob, session.durationMs);
-      setTakes((prev) => [...prev, take]);
+      addBoothTake(BOOTH_TRACK_ID, take, ticket);
     };
     window.addEventListener('organism:recording-stopped', keepVoice);
     return () => window.removeEventListener('organism:recording-stopped', keepVoice);
-  }, [setTakes]);
+  }, []);
   const [showLyrics, setShowLyrics] = useState(
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('panel') === 'lyrics',
   );
