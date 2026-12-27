@@ -3,6 +3,9 @@
 export const BAND_ROLES = ['lead', 'bass', 'chord', 'texture'] as const
 export type BandRole = (typeof BAND_ROLES)[number]
 
+export const LOOP_ROWS = ['drums', 'bass', 'melody', 'chords', 'texture'] as const
+export type LoopRow = (typeof LOOP_ROWS)[number]
+
 export interface BeatRecipe {
   /** Decides every part's notes, the kicks and the chords. */
   seed: number
@@ -12,6 +15,8 @@ export interface BeatRecipe {
   band: Partial<Record<BandRole, string>>
   /** How many times each part was rolled again. */
   rolls: Record<string, number>
+  /** The recorded loops it was built on, and which parts played them. */
+  loops?: { pack: string; rows: LoopRow[] }
 }
 
 // Asked for when it is needed: the band can change instruments mid-beat.

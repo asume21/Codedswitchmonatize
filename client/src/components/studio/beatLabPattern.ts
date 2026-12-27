@@ -84,13 +84,13 @@ export function patternForMix(
   const notes: DrumNote[] = [];
   for (let step = 0; step < length; step++) {
     for (const h of patternHits(rows, step, feel)) {
-      notes.push(noteAt(keyOfRow(h.row.id), step + h.at, h.velocity, crypto.randomUUID()));
+      notes.push({ ...noteAt(keyOfRow(h.row.id), step + h.at, h.velocity, crypto.randomUUID()), ...(h.pitch ? { tune: h.pitch } : {}) });
     }
   }
   const keys: Record<string, DrumSound> = {};
   for (const row of rows) {
     const url = soundOf(row.id);
-    if (url) keys[keyOfRow(row.id)] = { url, rate: 1, gain: (row.volume / 100) * (masterVol / 100) };
+    if (url) keys[keyOfRow(row.id)] = { url, rate: 1, gain: (row.volume / 100) * (masterVol / 100), ...(row.pan ? { pan: Math.max(-1, Math.min(1, row.pan / 50)) } : {}) };
   }
   return { notes, kit: { keys } };
 }

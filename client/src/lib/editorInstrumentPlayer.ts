@@ -3,7 +3,7 @@ import { loadRealInstruments, realInstrumentsReady } from '@/organism/instrument
 import { createMultisampleSampler, type LoadableSampler } from '@/organism/instruments/SamplerUtils'
 import { loadOrganismKits, type OrganismKitRole } from '@/organism/instruments/OrganismKitCache'
 import { CLAP_LAYER_GAIN, DRUM_FADE_SEC, velocityToGain, VOICE_DURATION, VOICE_TRIM_DB } from '@/organism/generators/SampledDrumKit'
-import { readDrumSound, readSlide, type DrumSound, type DrumVoice } from '@/organism/performance/noteSound'
+import { readDrumSound, readSlide, tuneRate, type DrumSound, type DrumVoice } from '@/organism/performance/noteSound'
 import { findBass808Sample, Real808BassSampler, RELEASE_SEC as RELEASE_808_SEC, type Real808Gesture } from '@/organism/instruments/Real808BassSampler'
 import { ORGANISM_808_VOICE } from '@/organism/session/types'
 import { getAudioContext } from './audioContext'
@@ -191,14 +191,18 @@ export async function prepareBeatKits(kits: unknown[]): Promise<void> {
   ].flatMap((sound) => (sound ? [sound.url, sound.clapUrl].filter((u): u is string => !!u).map(loadBeatRecording) : []))))
 }
 
-interface DrumHit { buffer: AudioBuffer; gain: number; rate: number; sec: number }
+interface DrumHit { buffer: AudioBuffer; gain: number; rate: number; sec: number; pan?: number }
 
 /** What a drum hit plays: the beat's own recordings when it has them, else the kit's. */
-async function kitSample(drumType: string, velocity01: number, kit?: unknown, key?: number): Promise<DrumHit[] | null> {
+async function kitSample(drumType: string, velocity01: number, kit?: unknown, key?: number, tune?: unknown): Promise<DrumHit[] | null> {
   const mine = keySound(kit, key)
   const keyed = mine && await loadBeatRecording(mine.url)
   // As Beat Lab plays it: straight velocity, the row's own level, ringing to its end.
-  if (keyed) return [{ buffer: keyed, gain: velocity01 * (mine.gain ?? 1), rate: mine.rate, sec: keyed.duration }]
+  const tuned = tuneRate(tune)
+  if (keyed) {
+    const rate = mine.rate * tuned
+    return [{ buffer: keyed, gain: velocity01 * (mine.gain ?? 1), rate, sec: keyed.duration / rate, ...(mine.pan ? { pan: mine.pan } : {}) }]
+  }
   const role = DRUM_ROLE[String(drumType).toLowerCase()]
   if (!role) return null
   const level = velocityToGain(velocity01) * Tone.dbToGain(DRUM_TRIM_DB[role])
@@ -208,14 +212,14 @@ async function kitSample(drumType: string, velocity01: number, kit?: unknown, ke
   if (recording) {
     const clap = own.clapUrl ? await loadBeatRecording(own.clapUrl) : null
     return [
-      { buffer: recording, gain: level, rate: own.rate, sec },
-      ...(clap ? [{ buffer: clap, gain: level * CLAP_LAYER_GAIN, rate: 1, sec }] : []),
+      { buffer: recording, gain: level, rate: own.rate * tuned, sec },
+      ...(clap ? [{ buffer: clap, gain: level * CLAP_LAYER_GAIN, rate: tuned, sec }] : []),
     ]
   }
   await ensureKit()
   const buffer = drumBuffers.get(role) ?? (role === 'tom' ? drumBuffers.get('perc') : undefined)
   // Same velocity curve the Organism uses, so a captured hit keeps its weight.
-  return buffer ? [{ buffer, gain: level, rate: 1, sec }] : null
+  return buffer ? [{ buffer, gain: level, rate: tuned, sec }] : null
 }
 
 /** Play one drum hit on the Organism's kit. False when unavailable. */
@@ -226,8 +230,9 @@ export async function playEditorDrum(
   when?: number,
   kit?: unknown,
   key?: number,
+  tune?: unknown,
 ): Promise<boolean> {
-  const hits = await kitSample(drumType, velocity01, kit, key)
+  const hits = await kitSample(drumType, velocity01, kit, key, tune)
   if (!hits) return false
 
   const ctx = getAudioContext()
@@ -243,7 +248,12 @@ export async function playEditorDrum(
     gain.gain.setValueAtTime(hit.gain, at + hit.sec)
     gain.gain.linearRampToValueAtTime(0, at + hit.sec + DRUM_FADE_SEC)
     src.connect(gain)
-    gain.connect(targetNode ?? ctx.destination)
+    const out = targetNode ?? ctx.destination
+    if (hit.pan) {
+      const panner = ctx.createStereoPanner()
+      panner.pan.value = hit.pan
+      gain.connect(panner).connect(out)
+    } else gain.connect(out)
     src.start(at)
     src.stop(at + hit.sec + DRUM_FADE_SEC)
   }
@@ -314,7 +324,7 @@ export async function playEditorNote(
 
 /** A track's note during playback, on the Organism's own sound when it has one. */
 export async function playTrackNote(
-  note: { note: string; octave: number; slide?: unknown },
+  note: { note: string; octave: number; slide?: unknown; tune?: unknown },
   durationSec: number,
   instrument: string,
   level01: number,
@@ -325,7 +335,7 @@ export async function playTrackNote(
 ): Promise<void> {
   if (isKitId(instrument)) {
     const drum = drumForNote(note.note, note.octave)
-    if (!await playEditorDrum(drum, level01, targetNode, when, kit, drumKey(note.note, note.octave))) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode, when)
+    if (!await playEditorDrum(drum, level01, targetNode, when, kit, drumKey(note.note, note.octave), note.tune)) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode, when)
     return
   }
   if (await playEditorNote(note.note, note.octave, durationSec, instrument, level01, when, note.slide, targetNode)) return
@@ -343,6 +353,8 @@ export interface NoteVoice {
   oneShot?: boolean
   /** ...but no longer than this. */
   maxSec?: number
+  /** -1 left to 1 right. */
+  pan?: number
   /** Sounds together with this one (the clap under a snare). */
   layer?: NoteVoice
   /** A new note cuts the one still ringing (808). */
@@ -363,7 +375,7 @@ function nearestRecording(sampler: LoadableSampler, midi: number): { buffer: Aud
 
 /** Null only when no sound for it could be loaded at all. */
 export async function voiceForNote(
-  note: { note: string; octave: number },
+  note: { note: string; octave: number; tune?: unknown },
   instrument: string,
   level01: number,
   kit?: unknown,
@@ -371,7 +383,7 @@ export async function voiceForNote(
   const drums = isKitId(instrument)
   if (drums || instrument.toLowerCase() === 'drums') {
     const drum = drums ? drumForNote(note.note, note.octave) : realisticAudio.drumForPitch(note.note, note.octave)
-    const hits = drums ? await kitSample(drum, level01, kit, drumKey(note.note, note.octave)) : null
+    const hits = drums ? await kitSample(drum, level01, kit, drumKey(note.note, note.octave), note.tune) : null
     if (hits) {
       const [hit, layer] = hits.map(({ sec, ...h }): NoteVoice => ({ ...h, fadeIn: 0, fadeOut: DRUM_FADE_SEC, oneShot: true, maxSec: sec }))
       return layer ? { ...hit, layer } : hit

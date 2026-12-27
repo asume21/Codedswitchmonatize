@@ -64,7 +64,8 @@ import { useTransport } from '@/contexts/TransportContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { saveAutosave, saveCheckpoints, saveUndoTimeline, studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
 import { recordTrackEdits, useTracks, type StudioTrack } from '@/hooks/useTracks';
-import { loadMixMaster, useMixMaster } from '@/lib/mixMaster';
+import { loadMixMaster, recordMasterEdits, useMixMaster } from '@/lib/mixMaster';
+import type { MixMaster } from '@/lib/mixStrip';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { useNotePlayback } from '@/lib/useNotePlayback';
 import { pasteClip, trackAudioUrl, type TrackEdit } from '@/lib/trackClips';
@@ -640,18 +641,29 @@ export default function UnifiedStudioWorkspace() {
 
   // Faders, mutes, automation, names: one drag of one control is one undo step.
   const lastEditRef = useRef({ what: '', at: 0, n: 0 });
+  /** The master controls as they were when each undo step was left. */
+  const masterAtRef = useRef(new WeakMap<StudioTrack[], MixMaster>());
   useEffect(() => {
-    recordTrackEdits((id, updates) => {
+    const editNumber = (what: string) => {
       const last = lastEditRef.current;
-      const what = `${id}:${Object.keys(updates).sort().join()}`;
       const now = Date.now();
       const n = what === last.what && now - last.at < SAME_DRAG_MS ? last.n : last.n + 1;
       lastEditRef.current = { what, at: now, n };
+      return n;
+    };
+    recordMasterEdits((what) => {
+      const before = tracksRef.current;
+      const n = editNumber(`master:${what}`);
+      if (lastGestureRef.current !== `edit-${n}`) masterAtRef.current.set(before, useMixMaster.getState());
+      setTracks((prev) => [...prev], `edit-${n}`);
+    });
+    recordTrackEdits((id, updates) => {
+      const n = editNumber(`${id}:${Object.keys(updates).sort().join()}`);
       setTracks((prev) => prev.map((t) => (t.id !== id ? t : {
         ...t, ...updates, ...(updates.payload ? { payload: { ...t.payload, ...updates.payload } } : {}),
       })), `edit-${n}`);
     });
-    return () => recordTrackEdits(null);
+    return () => { recordTrackEdits(null); recordMasterEdits(null); };
   }, [setTracks]);
 
   const timelineAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -1740,6 +1752,9 @@ export default function UnifiedStudioWorkspace() {
       setTrackFuture((prev) => prev.slice(1));
       setTrackHistory((prev) => [...prev, current].slice(-STUDIO_MAX_UNDO_ENTRIES));
     }
+    masterAtRef.current.set(current, useMixMaster.getState());
+    const master = masterAtRef.current.get(snapshot);
+    if (master) loadMixMaster(master);
     isRestoringTracksRef.current = true;
     setTracks(snapshot);
   }, [setTracks, trackHistory, trackFuture]);

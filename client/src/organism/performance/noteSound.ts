@@ -1,7 +1,7 @@
 /** How a note sounded beyond its pitch, so MIX can play it the way the band did. */
 
 /** The recording a drum plays all beat, and the clap layered on it, if any. */
-export interface DrumSound { url: string; rate: number; clapUrl?: string; gain?: number }
+export interface DrumSound { url: string; rate: number; clapUrl?: string; gain?: number; /** -1 left to 1 right. */ pan?: number }
 export type DrumVoice = 'kick' | 'snare' | 'hat' | 'hatOpen' | 'perc'
 /** `keys`: a piano-roll key (MIDI number) with a recording of its own, for beats made in Beat Lab. */
 export type BeatKit = Partial<Record<DrumVoice, DrumSound>> & { keys?: Record<string, DrumSound> }
@@ -30,7 +30,13 @@ export function readDrumSound(value: unknown): DrumSound | undefined {
   const rate = Number(sound!.rate)
   const clapUrl = ownRecording(sound!.clapUrl)
   const gain = Number(sound!.gain)
-  return { url, rate: rate >= 0.5 && rate <= 2 ? rate : 1, ...(clapUrl ? { clapUrl } : {}), ...(gain >= 0 && gain <= 1 ? { gain } : {}) }
+  const pan = Number(sound!.pan)
+  return { url, rate: rate >= 0.5 && rate <= 2 ? rate : 1, ...(clapUrl ? { clapUrl } : {}), ...(gain >= 0 && gain <= 1 ? { gain } : {}), ...(pan && pan >= -1 && pan <= 1 ? { pan } : {}) }
+}
+
+/** Semitones a single drum hit is moved by, as a playback speed. */
+export function tuneRate(value: unknown): number {
+  return typeof value === 'number' && value >= -12 && value <= 12 ? 2 ** (value / 12) : 1
 }
 
 export function readSlide(value: unknown): NoteSlide | undefined {

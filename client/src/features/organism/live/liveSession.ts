@@ -300,11 +300,13 @@ export function useReplayBeat(): { ready: boolean; replay: () => Promise<void> }
     applyLiveSettings(organism, settings)
     if (isRunning) {
       organism.orchestrator?.playBeat?.(played.beat)
+      organism.playPackLoops?.(played.beat.loops ?? null)
       return
     }
     queueBeat(played.beat)
     try {
       await organism.start({ bpm: settings.bpm })
+      organism.playPackLoops?.(played.beat.loops ?? null)
     } finally {
       queueBeat(null) // a start that failed must not surprise the next Wake
     }

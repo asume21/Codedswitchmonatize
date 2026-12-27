@@ -6,7 +6,7 @@ import {
   cellNotes, emptyStep, gridKeys, keyOf, packBeatLab, patternForMix, patternHits, toggleCell, unpackBeatLab, type BeatLabState, type DrumTrack,
 } from '../beatLabPattern';
 import { drumForNote } from '@/lib/editorInstrumentPlayer';
-import { readDrumSound } from '@/organism/performance/noteSound';
+import { readDrumSound, tuneRate } from '@/organism/performance/noteSound';
 
 const row = (id: string, on: number[], extra: Partial<DrumTrack> = {}): DrumTrack => ({
   id, name: id, color: 'c', volume: 80, pan: 0, muted: false, solo: false,
@@ -40,6 +40,16 @@ describe('a Beat Lab pattern', () => {
     expect(notes.map((n) => [keyOf(n), n.step])).toEqual([[36, 0], [39, 4], [42, 6], [36, 8]]);
     expect(notes.map((n) => drumForNote(n.note, n.octave))).toEqual(['kick', 'snare', 'hihat', 'kick']);
     expect(readDrumSound(kit.keys!['39'])).toEqual({ url: url('clap'), rate: 1, gain: 0.4 });
+  });
+
+  it('takes each step\'s pitch and each row\'s pan along', () => {
+    const r = row('snare', [4, 12], { pan: -25 });
+    r.pattern[12] = { ...r.pattern[12], pitch: 12 };
+    const { notes, kit } = patternForMix([r], 16, feel, 100, url);
+    expect(notes.map((n) => n.tune)).toEqual([undefined, 12]);
+    expect(readDrumSound(kit.keys!['38'])!.pan).toBe(-0.5);
+    expect([tuneRate(12), tuneRate(-12), tuneRate(undefined), tuneRate(500), tuneRate('12')]).toEqual([2, 0.5, 1, 1, 1]);
+    expect(readDrumSound({ url: url('kick'), rate: 1, pan: 40 })!.pan).toBeUndefined();
   });
 
   it('a project file cannot point a drum key at another site', () => {

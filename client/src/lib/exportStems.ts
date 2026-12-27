@@ -1,5 +1,5 @@
 /**
- * Export stems: one WAV per audible track, instruments included, all the same
+ * Export stems: the finished song, then one WAV per audible track, instruments included, all the same
  * length and starting at bar 1, plus each instrument's notes as MIDI. One zip,
  * so the browser doesn't block a burst of downloads.
  */
@@ -7,6 +7,7 @@ import { zipSync } from 'fflate';
 import type { StudioTrack } from '@/hooks/useTracks';
 import { exportTracksToMidi } from '@/lib/midiExport';
 import { applyGain, gainToPeak, planCurrentProject, renderPlan } from '@/lib/renderProject';
+import { DEFAULT_MASTER, isMastered } from '@/lib/mixStrip';
 import { audioBufferToWav } from '@/lib/stemExport';
 
 export interface StemSource {
@@ -47,14 +48,21 @@ export async function exportStemsZip(tracks: StudioTrack[], bpm: number): Promis
   const stems = plan.trackIds.map((id) => tracks.find((t) => t.id === id)!);
 
   // One gain for all of them, so playing the stems together gives the mix back.
-  const gain = gainToPeak((await renderPlan(plan)).buffer);
+  // The compressor and limiter react to the whole song, so stems stay clean and
+  // the finished song goes in beside them.
+  const song = (await renderPlan(plan)).buffer;
+  const clean = { ...plan, master: { ...DEFAULT_MASTER, returns: plan.master.returns } };
+  const gain = gainToPeak(isMastered(plan.master) ? (await renderPlan(clean)).buffer : song);
   const missing = new Set<string>();
   const names = stemFileNames(stems.map((t) => ({ name: t.name, ext: 'wav' as const })));
-  const files: Array<{ fileName: string; data: Uint8Array }> = [];
+  applyGain(song, gainToPeak(song));
+  const files: Array<{ fileName: string; data: Uint8Array }> = [
+    { fileName: `${'0'.repeat(Math.max(2, String(stems.length).length))} Full song.wav`, data: new Uint8Array(await audioBufferToWav(song).arrayBuffer()) },
+  ];
   for (let i = 0; i < stems.length; i++) {
     const track = stems[i];
     // One at a time: every stem is as long as the song, and phones have little memory.
-    const stem = await renderPlan(plan, track.id);
+    const stem = await renderPlan(clean, track.id);
     stem.missing.forEach((name) => missing.add(name));
     applyGain(stem.buffer, gain);
     files.push({ fileName: names[i], data: new Uint8Array(await audioBufferToWav(stem.buffer).arrayBuffer()) });

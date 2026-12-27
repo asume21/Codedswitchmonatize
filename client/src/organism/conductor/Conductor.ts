@@ -22,17 +22,19 @@
 
 import {
   pickProgression as pickProgressionFromBank,
+  progressionForBeat,
   type ChordEvent,
   type ParsedProgression,
 } from '../generators/patterns/ChordProgressionBank'
 import {
   chordFromRoman,
+  isMinorTonic,
   keyToPitchClass,
   type ArrangementPlan,
 } from '@shared/arrangement'
 import { setActiveArrangementTemplate, setArrangementFromPlan } from '../state/ProducerArrangement'
 import { voiceChord, type Voicing, type VoicingStyle } from './voicing'
-import { getRapStyle, type RapStyle } from '../generators/rap/rapStyles'
+import { getRapStyle, getStyleTake, type RapStyle } from '../generators/rap/rapStyles'
 import { getSessionSalt } from '../generators/freeplay/utils'
 
 // ── Music-theory primitives ──────────────────────────────────────────
@@ -359,7 +361,7 @@ export class Conductor {
   setUserScale(intervals: number[] | null): void {
     if (JSON.stringify(intervals) === JSON.stringify(this.userScale)) return
     this.userScale = intervals ? [...intervals] : null
-    if (getRapStyle(this.subGenre)) this.pickNewProgression()
+    if (getRapStyle(this.subGenre) || getStyleTake() !== null) this.pickNewProgression()
   }
 
   /** Switch style AND its harmony now. setSubGenre() alone loads the generic default. */
@@ -690,10 +692,17 @@ export class Conductor {
     const mode = this.scoreContext.mode || 'smoke'
     const keyPC = this.getKeyPitchClass()
     let chosen: ParsedProgression | null = null
+    // A beat keeps one loop, chosen by its seed: every section comes home to the
+    // same chords, and the beat can be played again exactly.
+    const beat = getStyleTake()
+    if (beat !== null) {
+      chosen = progressionForBeat(beat, this.subGenre, this.userScale ?? (this.scale === 'major' ? [0, 2, 4, 5, 7, 9, 11] : [0, 2, 3, 5, 7, 8, 10]))
+      this.lastBankSignature = progressionSignature(chosen)
+    }
     // Re-roll up to 12 times to find a progression NOT in the recent buffer.
     // 12 attempts × ~30 high-scoring candidates per mode is enough to almost
     // always land on a fresh pick without falling back to the same handful.
-    for (let attempt = 0; attempt < 12; attempt++) {
+    for (let attempt = 0; !chosen && attempt < 12; attempt++) {
       const candidate = pickProgressionFromBank(mode)
       const sig = progressionSignature(candidate)
       if (!this.recentBankSignatures.includes(sig)) {
@@ -703,7 +712,6 @@ export class Conductor {
         if (this.recentBankSignatures.length > Conductor.RECENT_PROGRESSION_HISTORY) {
           this.recentBankSignatures.shift()
         }
-        break
       }
     }
     // Fallback — couldn't avoid history, take whatever the picker returns.
@@ -766,8 +774,9 @@ export class Conductor {
     // contract matches Conductor's internal ParsedChord (same fields), so
     // the cast is safe — kept narrow to avoid leaking the shared type
     // into the rest of Conductor's API surface.
+    const minorKey = this.activePlan.sections.some((s) => s.progression.some(isMinorTonic))
     this.progression = section.progression.map(
-      (numeral) => chordFromRoman(numeral, keyPC) as unknown as ParsedChord,
+      (numeral) => chordFromRoman(numeral, keyPC, undefined, minorKey) as unknown as ParsedChord,
     )
     this.chordIndex = 0
     this.progressionVersion++

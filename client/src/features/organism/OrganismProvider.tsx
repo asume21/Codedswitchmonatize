@@ -378,7 +378,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   const loadLoops = useCallback(async (
     enabled: boolean,
-    preset: QuickStartPreset | null,
+    preset: Pick<QuickStartPreset, 'loopPackId'> & { id?: string } | null,
     loopRows?: Array<'drums' | 'bass' | 'melody' | 'chords' | 'texture'>,
   ) => {
     setLoopsModeEnabledState(enabled)
@@ -3961,6 +3961,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     loopsModeEnabled,
     isLoopsLoading,
     setLoopsModeEnabled: (enabled: boolean) => loadLoops(enabled, currentPresetRef.current),
+    playPackLoops: (loops) => {
+      if (loops) void loadLoops(true, { loopPackId: loops.pack }, loops.rows)
+      else if (loopsModeEnabledRef.current) void loadLoops(false, null)
+    },
 
     // Hybrid: band leads, chosen rows run pack loops as beds. The quick
     // toggle flips texture → loop and keeps drums/bass/melody/chords live

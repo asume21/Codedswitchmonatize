@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   chordFromRoman,
+  isMinorTonic,
   keyToPitchClass,
   validateArrangementPlan,
   type ArrangementPlan,
 } from '../arrangement'
 
 describe('chordFromRoman', () => {
+  it('reads i-VI-III-VII in a minor key as that key\'s own chords', () => {
+    const roots = (minor: boolean) => ['i', 'VI', 'III', 'VII', 'bVI', 'V'].map((n) => chordFromRoman(n, 0, 4, minor).root)
+    expect(roots(true)).toEqual(['C', 'G#', 'D#', 'A#', 'G#', 'G'])
+    expect(roots(false)).toEqual(['C', 'A', 'E', 'B', 'G#', 'G'])
+    expect(['i', 'i7', 'im9', 'ii', 'iv', 'iii', 'I'].map(isMinorTonic)).toEqual([true, true, true, false, false, false, false])
+  })
+
   it('parses a major-tonic I in C → C major triad', () => {
     const c = chordFromRoman('I', 0)
     expect(c.intervals).toEqual([0, 4, 7])

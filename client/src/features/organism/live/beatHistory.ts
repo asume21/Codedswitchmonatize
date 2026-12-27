@@ -6,7 +6,7 @@
  * checked before the band is given it.
  */
 import type { PerfRole } from '../../../organism/performance/performanceStream'
-import { BAND_ROLES, type BeatRecipe } from '../../../organism/generators/playingBeat'
+import { BAND_ROLES, LOOP_ROWS, type BeatRecipe } from '../../../organism/generators/playingBeat'
 import { readBandMix } from './bandMix'
 import { readScene, type LiveScene } from './liveModel'
 import type { LiveSettings } from './liveSession'
@@ -37,11 +37,16 @@ function read(raw: unknown): PlayedBeat | null {
     const id: unknown = beat.band?.[role] // looked up by name in the band's own list, never used otherwise
     if (typeof id === 'string' && /^[a-z0-9-]{1,40}$/.test(id)) band[role] = id
   }
+  const saved = beat.loops as { pack?: unknown; rows?: unknown } | undefined
+  const rows = LOOP_ROWS.filter((r) => Array.isArray(saved?.rows) && saved.rows.includes(r))
+  // The id goes into a web address: only the shape the server accepts.
+  const loops = typeof saved?.pack === 'string' && /^[a-z0-9_-]{1,60}$/i.test(saved.pack) && rows.length
+    ? { loops: { pack: saved.pack, rows } } : {}
   const { name: _name, ...rest } = scene
   const given = (settings?.muted ?? {}) as Record<string, unknown>
   const muted: LiveSettings['muted'] = {}
   for (const role of ROLES) if (given[role] === true) muted[role] = true
-  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
+  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band, ...loops }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
 }
 
 function load(): PlayedBeat[] {

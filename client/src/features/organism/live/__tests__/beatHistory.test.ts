@@ -71,3 +71,14 @@ describe('playing a beat again', () => {
     expect(localStorage.getItem(BEAT_HISTORY_KEY)).toBeNull()
   })
 })
+
+describe('a beat built on recorded loops', () => {
+  it('remembers which loops, and trusts only ids and parts it knows', () => {
+    localStorage.clear(); reloadBeatHistory()
+    const save = (loops: unknown) => { recordBeat({ ...recipe(1), loops } as never, defaultLiveSettings()); reloadBeatHistory(); return beatToReplay(usePlayedBeats.getState(), false)!.beat.loops }
+    expect(save({ pack: 'cymatics-trap-150', rows: ['texture', 'drums'] })).toEqual({ pack: 'cymatics-trap-150', rows: ['drums', 'texture'] })
+    for (const bad of [{ pack: '../../evil', rows: ['drums'] }, { pack: 'a?x=1', rows: ['drums'] }, { pack: 'ok', rows: ['<img>'] }, { pack: 'ok', rows: 'drums' }, 'x', null]) {
+      expect(save(bad)).toBeUndefined()
+    }
+  })
+})

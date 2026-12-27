@@ -216,18 +216,20 @@ export default function ProfessionalMixer() {
                 onChange={(v) => changeMixMaster({ returns: { ...master.returns, [id]: v } })} />
             ))}
           </section>
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold text-gray-300">Chorus</h3>
-            <div className="grid max-w-3xl gap-4 md:grid-cols-3">
-              {tracks.map((track) => {
-                const chorus = stripSettings(track).sends.chorus;
-                return (
-                  <LabeledSlider key={track.id} label={track.name} text={`${Math.round(chorus * 100)}%`} value={chorus} min={0} max={1} step={0.01}
-                    onChange={(v) => updateTrack(track.id, { sendLevels: { ...track.sendLevels, chorus: v } })} />
-                );
-              })}
-            </div>
-          </section>
+          {(['chorus', 'room'] as const).map((send) => (
+            <section key={send} className="space-y-3">
+              <h3 className="text-sm font-semibold text-gray-300">{SENDS.find((s) => s.id === send)!.name}</h3>
+              <div className="grid max-w-3xl gap-4 md:grid-cols-3">
+                {tracks.map((track) => {
+                  const level = stripSettings(track).sends[send];
+                  return (
+                    <LabeledSlider key={track.id} label={track.name} text={`${Math.round(level * 100)}%`} value={level} min={0} max={1} step={0.01}
+                      onChange={(v) => updateTrack(track.id, { sendLevels: { ...track.sendLevels, [send]: v } })} />
+                  );
+                })}
+              </div>
+            </section>
+          ))}
           <section className="space-y-3">
             <h3 className="text-sm font-semibold text-gray-300">Make room for the drums</h3>
             <p className="text-sm text-gray-400">Dips a track for a moment each time the kick or snare hits.</p>

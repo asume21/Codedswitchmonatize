@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { changeMixMaster, recordMasterEdits, useMixMaster } from '../mixMaster';
+import { isMastered } from '../mixStrip';
 import { describe, expect, it, vi } from 'vitest';
 import type { StudioTrack } from '@/hooks/useTracks';
 import { readBandMix, mixForProject } from '@/features/organism/live/bandMix';
@@ -18,7 +20,7 @@ const ctx = (currentTime: number) => ({
   currentTime, createGain: node('gain'), createBiquadFilter: node('eq'), createStereoPanner: node('pan'),
 }) as unknown as BaseAudioContext;
 const out = {} as AudioNode;
-const flat = { pan: 0, eq: { low: 0, lowMid: 0, highMid: 0, high: 0 }, sends: { hall: 0, delay: 0, chorus: 0 }, duck: null };
+const flat = { pan: 0, eq: { low: 0, lowMid: 0, highMid: 0, high: 0 }, sends: { hall: 0, delay: 0, chorus: 0, room: 0 }, duck: null };
 
 describe('a mixer channel', () => {
   it('leaves an untouched track exactly as it is, and asks for no effects', () => {
@@ -36,7 +38,7 @@ describe('a mixer channel', () => {
     const s = stripSettings(wild as never);
     expect(s.pan).toBe(1);
     expect(s.eq).toEqual({ low: 12, lowMid: 0, highMid: 0, high: 0 });
-    expect(s.sends).toEqual({ hall: 1, delay: 0, chorus: 0 });
+    expect(s.sends).toEqual({ hall: 1, delay: 0, chorus: 0, room: 0 });
     expect(s.duck).toMatchObject({ source: 'kick', depthDb: 0 });
     expect(stripSettings({ duck: null })).toEqual(flat);
     expect(readMixMaster({ level: 50, ceiling: 'x', returns: [] })).toEqual({ ...DEFAULT_MASTER, level: 1 });
@@ -71,7 +73,31 @@ describe('the live band in the mixer', () => {
   it('a beat sent to MIX sits where the band had it', () => {
     const mix = mixForProject(defaultLiveSettings());
     expect(mix.chord).toMatchObject({ volume: 0.8, pan: DEFAULT_MIX_CONFIG.channels.chord.pan, lowEq: 0 });
-    expect(stripSettings(mix.chord).sends.hall).toBeCloseTo(0.24, 2);
-    expect(stripSettings(mix.drum).sends.hall).toBe(0);
+    const sends = (role: keyof typeof mix, m = mix) => stripSettings(m[role]).sends;
+    // Reverb beside the dry sound, as each part's generator is wired.
+    expect(sends('chord').room).toBeCloseTo(0.24 / 0.72, 3);
+    expect(sends('melody').room).toBeCloseTo(0.08, 3);
+    expect(sends('drum').room).toBe(0);
+    expect(sends('chord').hall).toBe(0);
+    const settings = defaultLiveSettings();
+    const dry = mixForProject({ ...settings, fx: { ...settings.fx, reverb: 0 } });
+    expect(sends('chord', dry).room).toBe(0);
+    expect(sends('texture', dry).room).toBe(sends('texture').room); // the slider never moves the pad
+  });
+});
+
+describe('the output stage', () => {
+  it('counts as touched only by its own controls', () => {
+    expect(isMastered(DEFAULT_MASTER)).toBe(false);
+    expect(isMastered({ ...DEFAULT_MASTER, returns: { ...DEFAULT_MASTER.returns, hall: 0 } })).toBe(false);
+    expect(isMastered({ ...DEFAULT_MASTER, ratio: 4 })).toBe(true);
+  });
+  it('tells the undo history before it changes', () => {
+    const heard: Array<[string, number]> = [];
+    recordMasterEdits((what) => heard.push([what, useMixMaster.getState().level]));
+    changeMixMaster({ level: 0.5 });
+    recordMasterEdits(null);
+    changeMixMaster({ level: 1 });
+    expect(heard).toEqual([['level', 1]]);
   });
 });

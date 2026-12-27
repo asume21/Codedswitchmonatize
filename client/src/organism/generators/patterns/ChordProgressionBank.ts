@@ -5,6 +5,7 @@
 // progressions for each genre/state.
 
 import { PROGRESSIONS, type RawProgression } from './ChordProgressionData'
+import { hashString, mulberry32 } from '../freeplay/utils'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -228,7 +229,8 @@ let parsedCache: ParsedProgression[] | null = null
 function getParsed(): ParsedProgression[] {
   if (parsedCache) return parsedCache
   parsedCache = PROGRESSIONS.map(raw => ({
-    chords:   raw.numerals.map(parseNumeral),
+    // In a minor key a plain III, VI or VII is the flat one: C minor's VI is Ab, not A.
+    chords:   raw.numerals.map((n) => parseNumeral(raw.category === 'minor' ? n.replace(/^(III|VII?)/, 'b$1') : n)),
     moods:    raw.moods,
     category: raw.category,
   }))
@@ -299,6 +301,33 @@ export function pickProgression(
   }
 
   return pool[pool.length - 1].prog
+}
+
+/** The mood each style without rap rules draws from. */
+const STYLE_MOOD: Record<string, string> = {
+  phonk: 'gravel', 'jersey-club': 'heat', bounce: 'smoke', reggaeton: 'smoke', afrobeat: 'glow', chill: 'ice',
+}
+const outside = (chord: ChordEvent, scale: readonly number[]) =>
+  chord.intervals.some((i) => !scale.includes((chord.rootOffset + i) % 12))
+
+/** The loops a beat in this style and scale can be built on: 2 or 4 chords, so a whole one fits every section. */
+export function loopsForStyle(subGenre: string, scale: readonly number[]): ParsedProgression[] {
+  const mood = STYLE_MOOD[subGenre] ?? 'smoke'
+  const minor = scale.includes(3)
+  const fits = getParsed().filter((p) => (p.chords.length === 2 || p.chords.length === 4)
+    && p.chords[0].rootOffset === 0 // starts at home, so you hear it come round
+    && !p.moods.includes('Cadence') && new Set(p.chords.map((c) => c.rootOffset)).size > 1)
+  const inScale = fits.filter((p) => !p.chords.some((c) => outside(c, scale)))
+  const inMood = (list: ParsedProgression[]) => list.filter((p) => p.moods.some((m) => MOOD_TO_MODES[m]?.includes(mood)))
+  // The narrowest choice that still leaves variety: in scale and mood, in scale, then the right family.
+  const choices = [inMood(inScale), inScale, inMood(fits.filter((p) => (p.category === 'major') !== minor)), fits]
+  return choices.find((list) => list.length >= 5) ?? fits
+}
+
+/** The one loop a beat keeps from its first bar to its last. The same seed always gives the same one. */
+export function progressionForBeat(seed: number, subGenre: string, scale: readonly number[]): ParsedProgression {
+  const loops = loopsForStyle(subGenre, scale)
+  return loops[Math.floor(mulberry32(hashString(`loop:${subGenre}:${seed}`))() * loops.length)]
 }
 
 /**

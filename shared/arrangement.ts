@@ -361,6 +361,9 @@ const ROMAN_PATTERNS = [
   'V', 'v', 'III', 'iii', 'II', 'ii', 'I', 'i',
 ]
 
+/** 'i', 'i7', 'im9'...: the home chord is minor. */
+export const isMinorTonic = (numeral: string): boolean => /^i(?![iv])/.test(numeral)
+
 /**
  * Parse a Roman-numeral chord symbol against a key pitch class into a
  * ParsedChord. Accepts: 'I', 'ii', 'bIII', '#IVdim7', 'Vsus2', 'i7', 'VI69',
@@ -369,14 +372,16 @@ const ROMAN_PATTERNS = [
  * @param numeral     — Roman numeral with optional accidental + quality suffix
  * @param keyPitchClass — tonal center as PC 0..11 (0=C, 1=C#, … 11=B)
  * @param octave      — base octave for voicing (default 4 = middle C area)
+ * @param minorKey    — read plain III, VI and VII as a minor key's (C minor: Eb, Ab, Bb)
  */
 export function chordFromRoman(
   numeral: string,
   keyPitchClass: number,
   octave: number = 4,
+  minorKey = false,
 ): ParsedChord {
   let s = numeral
-  let accidentalShift = 0
+  let accidentalShift = minorKey && /^(III|VII?)/.test(numeral) ? -1 : 0
   while (s.startsWith('b')) { accidentalShift -= 1; s = s.slice(1) }
   while (s.startsWith('#')) { accidentalShift += 1; s = s.slice(1) }
 

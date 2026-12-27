@@ -12,7 +12,7 @@ import type { StudioTrack } from '@/hooks/useTracks';
 import { arrangementScheduler } from './arrangementScheduler';
 import { automationMoves } from './mixAutomation';
 import { useMixMaster } from './mixMaster';
-import { buildReturn, DEFAULT_MASTER, MasterStage, Strip, stripSettings, type EffectReturn, type MixMaster, type SendId, type StripSettings } from './mixStrip';
+import { buildReturn, DEFAULT_MASTER, isMastered, MasterStage, Strip, stripSettings, type EffectReturn, type MixMaster, type SendId, type StripSettings } from './mixStrip';
 import { isKitId } from './organismInstruments';
 import { automatedLevel } from './professionalAudio';
 import type { NoteVoice } from './editorInstrumentPlayer';
@@ -40,6 +40,8 @@ export interface PlannedNote {
   startSec: number;
   durationSec: number;
   slide?: NoteSlide;
+  /** Semitones this one drum hit is moved by. */
+  tune?: number;
   /** The drums the beat was made with. */
   kit?: unknown;
 }
@@ -127,6 +129,7 @@ export function planProject(
           trackId: t.id, note: n.note ?? 'C', octave: n.octave ?? 4, instrument: t.instrument || 'piano',
           level: volume * ((n.velocity ?? 100) / 100), startSec, durationSec,
           ...(slide ? { slide } : {}),
+          ...(typeof (n as { tune?: unknown }).tune === 'number' ? { tune: (n as { tune?: number }).tune } : {}),
           ...(t.data?.kit ? { kit: t.data.kit } : {}),
         });
       }
@@ -139,7 +142,7 @@ export function planProject(
   const mix = Object.fromEntries(kept.map((t): [string, PlannedChannel] => [t.id, {
     settings: stripSettings(t), volume: t.volume ?? 0.8, ...(t.automation ? { automation: t.automation } : {}),
   }]));
-  const effects = Object.values(mix).some((c) => c.settings.sends.hall > 0 || c.settings.sends.delay > 0
+  const effects = Object.values(mix).some((c) => c.settings.sends.hall > 0 || c.settings.sends.room > 0 || c.settings.sends.delay > 0
     || Object.keys(c.automation ?? {}).some((lane) => lane === 'reverb.mix' || lane === 'delay.mix'));
   return {
     bpm,
@@ -194,9 +197,8 @@ export async function renderPlan(plan: ProjectPlan, onlyTrack?: string): Promise
   // Untouched, the output stage only guards against peaks, and the caller sets the level by
   // turning the whole song down instead. Stems never get it: they are for mixing again.
   const raw = context.rawContext as unknown as BaseAudioContext;
-  const { returns: levels, ...stage } = plan.master;
-  const { returns: _untouched, ...plain } = DEFAULT_MASTER;
-  const mastered = onlyTrack === undefined && JSON.stringify(stage) !== JSON.stringify(plain);
+  const levels = plan.master.returns;
+  const mastered = onlyTrack === undefined && isMastered(plan.master);
   const speakers = raw.destination;
   const mixOut: AudioNode = mastered ? new MasterStage(raw, speakers, plan.master).input : speakers;
   const returns = new Map<SendId, EffectReturn>();
@@ -289,6 +291,15 @@ export async function renderPlan(plan: ProjectPlan, onlyTrack?: string): Promise
       choke = new Tone.Gain({ context, gain: 1 }).connect(out);
       nodes.push(choke);
       out = choke;
+    }
+    if (voice.pan) {
+      const into = new Tone.Gain({ context, gain: 1 });
+      const panner = raw.createStereoPanner();
+      panner.pan.value = voice.pan;
+      Tone.connect(into, panner);
+      Tone.connect(panner, out);
+      nodes.push(into);
+      out = into;
     }
     for (const sound of voice.layer ? [voice, voice.layer] : [voice]) {
       const source = new Tone.ToneBufferSource({

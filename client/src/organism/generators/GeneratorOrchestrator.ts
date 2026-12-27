@@ -39,7 +39,7 @@ import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
 import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey, setSessionSalt } from './freeplay/utils'
 import { setStyleTake } from './rap/rapStyles'
-import { peekQueuedBeat, setPlayingBeat, takeQueuedBeat, type BeatRecipe } from './playingBeat'
+import { LOOP_ROWS, peekQueuedBeat, setPlayingBeat, takeQueuedBeat, type BeatRecipe } from './playingBeat'
 import { pickBestLoop, rememberBeat } from './freeplay/loopPicker'
 import { clearMotifs } from './freeplay/motif'
 import { setSampleCell, cellFromOnsetGrid, setSongCellStyle } from './freeplay/songCell'
@@ -708,8 +708,8 @@ export class GeneratorOrchestrator {
     this.publishBeat()
 
     if (this._loopPack) {
-      ;[this.drum, this.bass, this.melody, this.chord, this.texture]
-        .forEach(g => g.setLoopMode(true, this._loopPack!.bpm))
+      // Only the parts that play loops: a texture-only choice stays one after a restart.
+      for (const row of LOOP_ROWS) if (this._rowSources[row] === 'loop') this.generatorFor(row).setLoopMode(true, this._loopPack.bpm)
     }
   }
 
@@ -891,6 +891,8 @@ export class GeneratorOrchestrator {
         chord: this.chord.getPerformerId() ?? undefined,
         texture: this.texture.getPadId(),
       },
+      ...(this._loopPack && this.playsLoops()
+        ? { loops: { pack: this._loopPack.id, rows: LOOP_ROWS.filter((r) => this._rowSources[r] === 'loop') } } : {}),
     }))
   }
 
@@ -3019,10 +3021,10 @@ export class GeneratorOrchestrator {
       }
       if (onLastBar) this.harmonyReadyForBar = barNumber + 1
     } else {
-      const styleBarsPerChord = getRapStyle(this.director.getState().subGenre)?.barsPerChord ?? 4
+      const styleBarsPerChord = getRapStyle(this.director.getState().subGenre)?.barsPerChord ?? 2
       if (sectionBar % styleBarsPerChord === styleBarsPerChord - 1) {
         // Advance on the bar BEFORE the style's barsPerChord boundary (1 or 2 for rap styles,
-        // 4 for non-rap) so generators rebuild on the next processFrame and land on the bar line.
+        // 2 for the rest, so a 4-chord loop fits an 8-bar section) so generators rebuild on the next processFrame and land on the bar line.
         conductor.advanceChord()
       }
     }
@@ -3305,6 +3307,7 @@ export class GeneratorOrchestrator {
       chords:  pack.loops.chords[0]?.id  ?? null,
       texture: pack.loops.texture[0]?.id ?? null,
     }
+    this.publishBeat()
   }
 
   /**
@@ -3338,6 +3341,7 @@ export class GeneratorOrchestrator {
       this.later(() => this.replayStateToGenerator(this.chord), 160)
       this.later(() => this.replayStateToGenerator(this.texture), 80)
     }
+    this.publishBeat()
   }
 
   /**

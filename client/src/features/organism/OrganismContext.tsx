@@ -1,3 +1,4 @@
+import type { BeatRecipe } from '../../organism/generators/playingBeat'
 import type { TakeSpan } from '../../stores/organismToStudioBridge'
 import { createContext, useContext, type RefObject } from 'react'
 import type { AudioAnalysisEngine }    from '../../organism/analysis/AudioAnalysisEngine'
@@ -269,6 +270,8 @@ export interface OrganismContextValue {
   csblActive:             string | null
   loopsModeEnabled:       boolean
   setLoopsModeEnabled:    (enabled: boolean) => void
+  /** Play these recorded loops, as a beat had them; null = the band plays every part. */
+  playPackLoops:          (loops: BeatRecipe['loops'] | null) => void
   isLoopsLoading:         boolean
   // Hybrid (switches, not modes): per-row source — 'band' = live generator,
   // 'loop' = pack clip. Loops Mode is all five on 'loop'; any mix = hybrid.

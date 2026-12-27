@@ -28,8 +28,17 @@ export function readBandMix(raw: unknown): BandMix {
   })) as BandMix
 }
 
-/** How much room each part's own reverb gives it at the default Reverb setting. */
-const OWN_ROOM: Record<PerfRole, number> = { drum: 0, bass: 0, chord: 0.24, melody: 0.08, texture: 0.24 }
+/**
+ * Each part's reverb against its dry sound, as its generator is built: chords
+ * send 0.24 beside a 0.72 dry path, the lead 0.08 beside 1, the pad crossfades
+ * 40% wet. Drums and bass are dry. The Reverb slider moves chords and lead only.
+ */
+const OWN_ROOM: Record<PerfRole, (reverb: number) => number> = {
+  drum: () => 0, bass: () => 0,
+  chord: (r) => Math.min(0.85, 0.24 * r) / 0.72,
+  melody: (r) => Math.min(0.6, 0.08 * r),
+  texture: () => Math.tan(0.4 * Math.PI / 2),
+}
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
 
 /** The band's mix as MIX track settings, so a beat sent there sits the way it did live. */
@@ -39,7 +48,8 @@ export function mixForProject({ levels, fx, mix }: LiveSettings): Record<PerfRol
     pan: clamp(DEFAULT_MIX_CONFIG.channels[role].pan + mix[role].pan, -1, 1),
     lowEq: mix[role].low,
     highEq: mix[role].high,
-    sendA: sendDb(OWN_ROOM[role] * (fx.reverb / DEFAULT_FX.reverb) + mix[role].hall),
+    sendA: sendDb(mix[role].hall),
+    sendLevels: { room: clamp(OWN_ROOM[role](fx.reverb / DEFAULT_FX.reverb), 0, 1) } as Record<string, number>,
     sendB: sendDb(mix[role].echo),
   }])) as Record<PerfRole, TrackMixFields & { volume: number }>
 }

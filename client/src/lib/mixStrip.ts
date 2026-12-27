@@ -10,11 +10,12 @@ export type EqBand = 'low' | 'lowMid' | 'highMid' | 'high';
 export const EQ_BANDS: readonly EqBand[] = ['low', 'lowMid', 'highMid', 'high'];
 export const EQ_RANGE_DB = 12;
 
-export type SendId = 'hall' | 'delay' | 'chorus';
+export type SendId = 'hall' | 'delay' | 'chorus' | 'room';
 export const SENDS: ReadonlyArray<{ id: SendId; name: string }> = [
   { id: 'hall', name: 'Hall reverb' },
   { id: 'delay', name: 'Echo' },
   { id: 'chorus', name: 'Chorus' },
+  { id: 'room', name: 'Band room' },
 ];
 
 /** Turn a track down for a moment whenever this drum hits. */
@@ -65,7 +66,7 @@ export function stripSettings(track: TrackMixFields): StripSettings {
   return {
     pan: within(track.pan, -1, 1, 0),
     eq: { low: eq('low'), lowMid: eq('lowMid'), highMid: eq('highMid'), high: eq('high') },
-    sends: { hall: sendGain(track.sendA), delay: sendGain(track.sendB), chorus: within(track.sendLevels?.chorus, 0, 1, 0) },
+    sends: { hall: sendGain(track.sendA), delay: sendGain(track.sendB), chorus: within(track.sendLevels?.chorus, 0, 1, 0), room: within(track.sendLevels?.room, 0, 1, 0) },
     duck: d && typeof d === 'object' ? {
       source: d.source === 'snare' ? 'snare' : 'kick',
       depthDb: within(d.depthDb, -24, 0, DEFAULT_DUCK.depthDb),
@@ -189,6 +190,23 @@ function hallImpulse(ctx: BaseAudioContext): AudioBuffer {
   return impulse;
 }
 
+/** The live band's own reverb (Tone.Reverb, decay 1.2 s), so a beat keeps its room in MIX. */
+const ROOM_DECAY_SEC = 1.2;
+const ROOM_PRE_DELAY_SEC = 0.01;
+function roomImpulse(ctx: BaseAudioContext): AudioBuffer {
+  const length = Math.round(ctx.sampleRate * (ROOM_DECAY_SEC + ROOM_PRE_DELAY_SEC));
+  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+  const fall = Math.log(ROOM_DECAY_SEC + 1) / Math.log(200); // the curve Tone.Reverb fades by
+  for (let channel = 0; channel < 2; channel++) {
+    const data = new Float32Array(length);
+    for (let i = Math.round(ROOM_PRE_DELAY_SEC * ctx.sampleRate); i < length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-(i / ctx.sampleRate - ROOM_PRE_DELAY_SEC) / fall);
+    }
+    impulse.copyToChannel(data, channel);
+  }
+  return impulse;
+}
+
 export interface EffectReturn { input: GainNode; output: GainNode; stop(): void }
 
 /** One shared effect, wet only: the dry sound already went out through the strip. */
@@ -203,9 +221,9 @@ export function buildReturn(ctx: BaseAudioContext, id: SendId, out: AudioNode, l
   input.connect(lowCut);
   const sources: OscillatorNode[] = [];
 
-  if (id === 'hall') {
+  if (id === 'hall' || id === 'room') {
     const room = ctx.createConvolver();
-    room.buffer = hallImpulse(ctx);
+    room.buffer = id === 'hall' ? hallImpulse(ctx) : roomImpulse(ctx);
     lowCut.connect(room);
     room.connect(output);
   } else {
@@ -255,7 +273,13 @@ export interface MixMaster {
   ceiling: number;
   returns: Record<SendId, number>;
 }
-export const DEFAULT_MASTER: MixMaster = { level: 1, threshold: -18, ratio: 1, ceiling: -1, returns: { hall: 0.8, delay: 0.8, chorus: 0.8 } };
+export const DEFAULT_MASTER: MixMaster = { level: 1, threshold: -18, ratio: 1, ceiling: -1, returns: { hall: 0.8, delay: 0.8, chorus: 0.8, room: 1 } };
+
+/** Has the output stage been touched? The shared effects' levels are not part of it. */
+export function isMastered({ level, threshold, ratio, ceiling }: MixMaster): boolean {
+  const d = DEFAULT_MASTER;
+  return level !== d.level || threshold !== d.threshold || ratio !== d.ratio || ceiling !== d.ceiling;
+}
 
 export function readMixMaster(raw: unknown): MixMaster {
   const m = (raw && typeof raw === 'object' ? raw : {}) as Partial<MixMaster>;
@@ -270,6 +294,7 @@ export function readMixMaster(raw: unknown): MixMaster {
       hall: within(r.hall, 0, 1, d.returns.hall),
       delay: within(r.delay, 0, 1, d.returns.delay),
       chorus: within(r.chorus, 0, 1, d.returns.chorus),
+      room: within(r.room, 0, 1, d.returns.room),
     },
   };
 }

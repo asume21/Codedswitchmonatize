@@ -1,3 +1,6 @@
+import { afterEach } from 'vitest'
+import { loopsForStyle, progressionForBeat } from '../../generators/patterns/ChordProgressionBank'
+import { setStyleTake } from '../../generators/rap/rapStyles'
 import { describe, expect, it } from 'vitest'
 import { Conductor } from '../Conductor'
 import type { ArrangementPlan } from '@shared/arrangement'
@@ -289,6 +292,37 @@ describe('Conductor', () => {
     for (const p of [...chord0PCs].filter((x) => chord1PCs.has(x))) {
       const held = v0.inner.find((n) => pcOf(n) === p)
       if (held !== undefined) expect(v1.inner).toContain(held)
+    }
+  })
+})
+
+describe('a beat in a style without rap rules', () => {
+  const MINOR = [0, 2, 3, 5, 7, 8, 10], MAJOR = [0, 2, 4, 5, 7, 9, 11], PHRYGIAN = [0, 1, 3, 5, 7, 8, 10]
+  const styles: Array<[string, number[]]> = [['phonk', PHRYGIAN], ['bounce', MINOR], ['afrobeat', MINOR], ['jersey-club', MINOR], ['reggaeton', MINOR], ['chill', MAJOR]]
+  afterEach(() => setStyleTake(null))
+
+  it('keeps one chord loop through every section, and the same seed brings it back', () => {
+    for (const [style, scale] of styles) {
+      setStyleTake(1234)
+      const loop = () => conductor.getProgression().map((c) => c.symbol)
+      const conductor = new Conductor({ key: 'C', subGenre: style })
+      conductor.setUserScale(scale)
+      conductor.pickNewProgression()
+      const first = loop()
+      for (const mode of ['heat', 'ice', 'glow']) { conductor.setMode(mode); conductor.pickNewProgression(); expect(loop()).toEqual(first) }
+      setStyleTake(99); conductor.pickNewProgression()
+      setStyleTake(1234); conductor.pickNewProgression()
+      expect(loop()).toEqual(first)
+    }
+  })
+
+  it('has a choice of loops that move, all in key, in whole numbers of sections', () => {
+    for (const [style, scale] of styles) {
+      const loops = loopsForStyle(style, scale)
+      const heard = new Set(Array.from({ length: 200 }, (_, seed) => JSON.stringify(progressionForBeat(seed, style, scale).chords)))
+      expect(loops.every((l) => l.chords.every((c) => c.intervals.every((i) => scale.includes((c.rootOffset + i) % 12))))).toBe(true)
+      expect(heard.size).toBeGreaterThanOrEqual(5)
+      expect(loops.every((l) => [2, 4].includes(l.chords.length))).toBe(true)
     }
   })
 })
