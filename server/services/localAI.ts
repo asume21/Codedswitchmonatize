@@ -47,7 +47,7 @@ export class LocalAIService {
   private readonly availabilityRetryMs = 10_000;
 
   constructor(
-    baseUrl: string = process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    baseUrl: string = process.env.OLLAMA_BASE_URL?.trim() || '',
     defaultModel: string = OLLAMA_DEFAULT_MODEL,
   ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -59,6 +59,11 @@ export class LocalAIService {
    */
   async checkAvailability(): Promise<boolean> {
     this.lastAvailabilityCheckAt = Date.now();
+    // Nobody set one up, so there is nothing to look for (it left Railway in December 2026).
+    if (!this.baseUrl) {
+      this.isAvailable = false;
+      return false;
+    }
     try {
       const response = await fetch(`${this.baseUrl}/api/tags`, {
         method: 'GET',

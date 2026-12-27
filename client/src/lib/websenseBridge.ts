@@ -6,6 +6,7 @@
  * records telemetry over a duration window, and posts the JSON blob back.
  */
 
+import { reportCaptureFailure } from './captureFailure'
 import { peekAudioContext } from './audioContext'
 
 declare global {
@@ -288,11 +289,23 @@ async function collectTelemetry(durationMs: number): Promise<TelemetryData> {
 }
 
 async function doCapture(captureId: string, durationMs: number): Promise<void> {
-  if (isCapturing) { log(`Skipping ${captureId} — already capturing`); return }
+  try {
+    if (isCapturing) throw new Error('The tab is already recording. Try again when it is done.')
+    isCapturing = true
+    lastCaptureId = captureId
+    try {
+      await capture(captureId, durationMs)
+    } finally {
+      isCapturing = false
+    }
+  } catch (err) {
+    log(`Capture ${captureId} failed: ${err}`)
+    await reportCaptureFailure('websense', captureId, err)
+    throw err
+  }
+}
 
-  isCapturing   = true
-  lastCaptureId = captureId
-
+async function capture(captureId: string, durationMs: number): Promise<void> {
   log(`Capturing WebSense telemetry for ${durationMs}ms (id: ${captureId})`)
   
   const report = await collectTelemetry(durationMs)
@@ -300,14 +313,14 @@ async function doCapture(captureId: string, durationMs: number): Promise<void> {
   const payload = JSON.stringify(report, null, 2)
   log(`Uploading WebSense telemetry data ${payload.length} bytes...`)
 
-  await fetch(BLOB_URL(captureId), {
+  const uploadRes = await fetch(BLOB_URL(captureId), {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
     body:    payload,
   })
 
+  if (!uploadRes.ok) throw new Error(`WebSense upload failed (${uploadRes.status})`)
   log(`Delivered WebSense telemetry capture — id: ${captureId}`)
-  isCapturing = false
 }
 
 async function connectSSE() {
@@ -331,7 +344,7 @@ async function connectSSE() {
 
   sseSource.addEventListener('capture', (e: MessageEvent) => {
     const { captureId, durationMs } = JSON.parse(e.data)
-    doCapture(captureId, durationMs ?? 3000)
+    void doCapture(captureId, durationMs ?? 3000).catch(() => {}) // already reported
   })
 
   sseSource.onerror = () => {

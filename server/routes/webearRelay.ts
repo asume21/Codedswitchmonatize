@@ -11,20 +11,55 @@
 import { Router, Request, Response } from 'express';
 import express from 'express';
 import crypto from 'crypto';
-import { spawn } from 'child_process';
 import { db } from '../db';
 import { sql } from 'drizzle-orm';
 import type { IStorage } from '../storage';
 import { analyzePcm } from '../services/mcpAudioAnalysis';
+import { decodeAudio } from '../services/audioDecode';
 import { describeAudio } from '../services/audioDescribe';
 import { describeVideo, compareVideos, createPostFromVideo } from '../services/videoDescribe';
 import { getCreditService } from '../services/credits';
+import { measureGroove } from '../services/rhythm';
+import { CaptureStore, Tabs, type CaptureArchive } from '../services/webearCaptures';
+
+// ── Recordings survive a restart ──────────────────────────────────────────────
+
+const audioArchive: CaptureArchive = {
+  async save(id, capture) {
+    // ISO string, not a Date: drizzle's sql template over postgres-js throws on Dates.
+    await db.execute(sql`
+      INSERT INTO webear_captures (capture_id, content_type, audio_base64, expires_at, user_id)
+      VALUES (${id}, ${capture.contentType}, ${capture.buffer.toString('base64')},
+              ${new Date(capture.expiresAt).toISOString()}, ${capture.userId})
+      ON CONFLICT (capture_id) DO UPDATE SET
+        content_type = EXCLUDED.content_type,
+        audio_base64 = EXCLUDED.audio_base64,
+        expires_at = EXCLUDED.expires_at
+      WHERE webear_captures.user_id IS NOT DISTINCT FROM EXCLUDED.user_id
+    `);
+  },
+  async load(id) {
+    const rows = await db.execute(sql`
+      SELECT content_type AS "contentType", audio_base64 AS "audio", user_id AS "userId",
+             EXTRACT(EPOCH FROM (expires_at - NOW())) * 1000 AS "leftMs"
+      FROM webear_captures
+      WHERE capture_id = ${id} AND expires_at > NOW()
+      LIMIT 1
+    `);
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (typeof row?.audio !== 'string') return null;
+    return {
+      buffer: Buffer.from(row.audio, 'base64'),
+      contentType: String(row.contentType || 'audio/webm'),
+      expiresAt: Date.now() + Number(row.leftMs),
+      userId: typeof row.userId === 'string' ? row.userId : null,
+    };
+  },
+};
 
 // ── In-memory stores ──────────────────────────────────────────────────────────
 
-interface BlobEntry { buffer: Buffer; contentType: string; expiresAt: number; }
 interface McpSession { res: Response; userId: string; rawKey: string; }
-interface PendingCapture { resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; }
 
 interface WebNerveReport {
   captureId: string;
@@ -114,23 +149,19 @@ interface TelemetryData {
   };
 }
 
-const audioBlobs              = new Map<string, BlobEntry>();
-const videoBlobs              = new Map<string, BlobEntry>();
-const telemetryBlobs          = new Map<string, BlobEntry>();
-const nerveBlobs              = new Map<string, BlobEntry>();
-const shieldBlobs             = new Map<string, BlobEntry>();
-const logBlobs                = new Map<string, BlobEntry>();
-
-const browserSessions         = new Map<string, Response>();      // userId → webear browser SSE
-const webeyeBrowserSessions   = new Map<string, Response>();      // userId → webeye browser SSE
-const websenseBrowserSessions = new Map<string, Response>();      // userId → websense browser SSE
-const webnerveBrowserSessions = new Map<string, Response>();      // userId → webnerve browser SSE
-const webshieldBrowserSessions = new Map<string, Response>();     // userId → webshield browser SSE
-const weblogBrowserSessions   = new Map<string, Response>();      // userId → weblog browser SSE
+const MB = 1024 * 1024;
+/** One store and one list of open tabs for each sense. */
+const senses = {
+  audio:     { captures: new CaptureStore(256 * MB, 64, audioArchive), tabs: new Tabs() },
+  video:     { captures: new CaptureStore(256 * MB, 64), tabs: new Tabs() },
+  telemetry: { captures: new CaptureStore(32 * MB, 128), tabs: new Tabs() },
+  nerve:     { captures: new CaptureStore(32 * MB, 64),  tabs: new Tabs() },
+  shield:    { captures: new CaptureStore(32 * MB, 64),  tabs: new Tabs() },
+  logs:      { captures: new CaptureStore(64 * MB, 64),  tabs: new Tabs() },
+};
+type Sense = keyof typeof senses;
 
 const mcpSessions             = new Map<string, McpSession>();    // sessionId → Claude SSE
-
-const pendingCaptures         = new Map<string, PendingCapture>(); // WebEar captures
 
 // ── Commands (the "hands", spec §14) ────────────────────────────────────────────
 // Same request/response shape as a capture, but the browser answers with JSON
@@ -150,7 +181,7 @@ const MAX_COMMAND_RESULT_BYTES = 64 * 1024;
 async function sendBrowserCommand(
   userId: string, kind: 'csbl.play' | 'csbl.clear' | 'state.read', payload: Record<string, unknown>,
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-  const browserRes = browserSessions.get(userId);
+  const browserRes = senses.audio.tabs.get(userId);
   if (!browserRes) {
     return { ok: false, error: 'No browser tab is connected. Open CodedSwitch in a browser while logged in.' };
   }
@@ -164,236 +195,13 @@ async function sendBrowserCommand(
     pendingCommands.set(commandId, { userId, resolve, timer });
   });
 }
-const pendingWebeyeCaptures   = new Map<string, PendingCapture>(); // WebEye captures
-const pendingWebsenseCaptures = new Map<string, PendingCapture>(); // WebSense captures
-const pendingWebnerveCaptures = new Map<string, PendingCapture>(); // WebNerve captures
-const pendingWebshieldCaptures = new Map<string, PendingCapture>(); // WebShield captures
-const pendingWeblogCaptures   = new Map<string, PendingCapture>(); // WebLog captures
-
-// ── Audio Blob store with a hard memory ceiling ──────────────────────────────────────
-const MAX_TOTAL_AUDIO_BYTES = 256 * 1024 * 1024;
-const MAX_AUDIO_COUNT       = 64;
-let totalAudioBytes = 0;
-
-function deleteAudioBlob(id: string): void {
-  const existing = audioBlobs.get(id);
-  if (existing) {
-    totalAudioBytes -= existing.buffer.byteLength;
-    audioBlobs.delete(id);
-  }
-}
-
-function storeAudioBlob(id: string, entry: BlobEntry): void {
-  deleteAudioBlob(id);
-  audioBlobs.set(id, entry);
-  totalAudioBytes += entry.buffer.byteLength;
-  while ((totalAudioBytes > MAX_TOTAL_AUDIO_BYTES || audioBlobs.size > MAX_AUDIO_COUNT) && audioBlobs.size > 1) {
-    const oldest = audioBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteAudioBlob(oldest);
-  }
-}
-
-async function persistAudioBlob(id: string, entry: BlobEntry): Promise<void> {
-  // ISO string, not a Date object: drizzle's sql-template param serializer over
-  // postgres-js throws ERR_INVALID_ARG_TYPE on Date instances (lands in a
-  // Buffer path expecting a string). Postgres casts the ISO string to timestamp.
-  const expiresAt = new Date(entry.expiresAt).toISOString();
-  const audioBase64 = entry.buffer.toString('base64');
-  await db.execute(sql`
-    INSERT INTO webear_captures (
-      capture_id,
-      content_type,
-      audio_base64,
-      expires_at
-    ) VALUES (
-      ${id},
-      ${entry.contentType},
-      ${audioBase64},
-      ${expiresAt}
-    )
-    ON CONFLICT (capture_id) DO UPDATE SET
-      content_type = EXCLUDED.content_type,
-      audio_base64 = EXCLUDED.audio_base64,
-      expires_at = EXCLUDED.expires_at
-  `);
-}
-
-async function loadPersistedAudioBlob(id: string): Promise<BlobEntry | null> {
-  const rows = await db.execute(sql`
-    SELECT
-      content_type as "contentType",
-      audio_data as "audioData",
-      audio_base64 as "audioBase64",
-      expires_at as "expiresAt"
-    FROM webear_captures
-    WHERE capture_id = ${id}
-      AND expires_at > NOW()
-    LIMIT 1
-  `);
-
-  if (!rows[0]) return null;
-  const row = rows[0] as Record<string, unknown>;
-  const audioData = row.audioData as Buffer | Uint8Array | null;
-  const audioBase64 = typeof row.audioBase64 === 'string' ? row.audioBase64 : '';
-  const expiresAt = row.expiresAt instanceof Date
-    ? row.expiresAt.getTime()
-    : Date.parse(String(row.expiresAt));
-
-  if (!Number.isFinite(expiresAt)) return null;
-  const buffer = audioBase64
-    ? Buffer.from(audioBase64, 'base64')
-    : audioData
-      ? Buffer.isBuffer(audioData) ? audioData : Buffer.from(audioData)
-      : null;
-  if (!buffer) return null;
-
-  return {
-    buffer,
-    contentType: String(row.contentType || 'audio/webm'),
-    expiresAt,
-  };
-}
-
-async function getAudioBlob(captureId: string): Promise<BlobEntry | null> {
-  const inMemory = audioBlobs.get(captureId);
-  if (inMemory && inMemory.expiresAt > Date.now()) return inMemory;
-  const persisted = await loadPersistedAudioBlob(captureId);
-  if (!persisted) return null;
-  storeAudioBlob(captureId, persisted);
-  return persisted;
-}
-
-// ── Video Blob store with a hard memory ceiling ──────────────────────────────────────
-const MAX_TOTAL_VIDEO_BYTES = 256 * 1024 * 1024;
-const MAX_VIDEO_COUNT       = 64;
-let totalVideoBytes = 0;
-
-function deleteVideoBlob(id: string): void {
-  const existing = videoBlobs.get(id);
-  if (existing) {
-    totalVideoBytes -= existing.buffer.byteLength;
-    videoBlobs.delete(id);
-  }
-}
-
-function storeVideoBlob(id: string, entry: BlobEntry): void {
-  deleteVideoBlob(id);
-  videoBlobs.set(id, entry);
-  totalVideoBytes += entry.buffer.byteLength;
-  while ((totalVideoBytes > MAX_TOTAL_VIDEO_BYTES || videoBlobs.size > MAX_VIDEO_COUNT) && videoBlobs.size > 1) {
-    const oldest = videoBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteVideoBlob(oldest);
-  }
-}
-
-// ── Telemetry Blob store with a hard memory ceiling ──────────────────────────────────
-const MAX_TOTAL_TELEMETRY_BYTES = 32 * 1024 * 1024;
-const MAX_TELEMETRY_COUNT       = 128;
-let totalTelemetryBytes = 0;
-
-function deleteTelemetryBlob(id: string): void {
-  const existing = telemetryBlobs.get(id);
-  if (existing) {
-    totalTelemetryBytes -= existing.buffer.byteLength;
-    telemetryBlobs.delete(id);
-  }
-}
-
-function storeTelemetryBlob(id: string, entry: BlobEntry): void {
-  deleteTelemetryBlob(id);
-  telemetryBlobs.set(id, entry);
-  totalTelemetryBytes += entry.buffer.byteLength;
-  while ((totalTelemetryBytes > MAX_TOTAL_TELEMETRY_BYTES || telemetryBlobs.size > MAX_TELEMETRY_COUNT) && telemetryBlobs.size > 1) {
-    const oldest = telemetryBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteTelemetryBlob(oldest);
-  }
-}
-
-// ── WebNerve Blob store with a hard memory ceiling ──────────────────────────────────
-const MAX_TOTAL_NERVE_BYTES = 32 * 1024 * 1024;
-const MAX_NERVE_COUNT       = 64;
-let totalNerveBytes = 0;
-
-function deleteNerveBlob(id: string): void {
-  const existing = nerveBlobs.get(id);
-  if (existing) {
-    totalNerveBytes -= existing.buffer.byteLength;
-    nerveBlobs.delete(id);
-  }
-}
-
-function storeNerveBlob(id: string, entry: BlobEntry): void {
-  deleteNerveBlob(id);
-  nerveBlobs.set(id, entry);
-  totalNerveBytes += entry.buffer.byteLength;
-  while ((totalNerveBytes > MAX_TOTAL_NERVE_BYTES || nerveBlobs.size > MAX_NERVE_COUNT) && nerveBlobs.size > 1) {
-    const oldest = nerveBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteNerveBlob(oldest);
-  }
-}
-
-// ── WebShield Blob store with a hard memory ceiling ──────────────────────────────────
-const MAX_TOTAL_SHIELD_BYTES = 32 * 1024 * 1024;
-const MAX_SHIELD_COUNT       = 64;
-let totalShieldBytes = 0;
-
-function deleteShieldBlob(id: string): void {
-  const existing = shieldBlobs.get(id);
-  if (existing) {
-    totalShieldBytes -= existing.buffer.byteLength;
-    shieldBlobs.delete(id);
-  }
-}
-
-function storeShieldBlob(id: string, entry: BlobEntry): void {
-  deleteShieldBlob(id);
-  shieldBlobs.set(id, entry);
-  totalShieldBytes += entry.buffer.byteLength;
-  while ((totalShieldBytes > MAX_TOTAL_SHIELD_BYTES || shieldBlobs.size > MAX_SHIELD_COUNT) && shieldBlobs.size > 1) {
-    const oldest = shieldBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteShieldBlob(oldest);
-  }
-}
-
-// ── WebLog Blob store with a hard memory ceiling ───────────────────────────────────
-const MAX_TOTAL_LOG_BYTES = 64 * 1024 * 1024;
-const MAX_LOG_COUNT       = 64;
-let totalLogBytes = 0;
-
-function deleteLogBlob(id: string): void {
-  const existing = logBlobs.get(id);
-  if (existing) {
-    totalLogBytes -= existing.buffer.byteLength;
-    logBlobs.delete(id);
-  }
-}
-
-function storeLogBlob(id: string, entry: BlobEntry): void {
-  deleteLogBlob(id);
-  logBlobs.set(id, entry);
-  totalLogBytes += entry.buffer.byteLength;
-  while ((totalLogBytes > MAX_TOTAL_LOG_BYTES || logBlobs.size > MAX_LOG_COUNT) && logBlobs.size > 1) {
-    const oldest = logBlobs.keys().next().value as string | undefined;
-    if (oldest === undefined || oldest === id) break;
-    deleteLogBlob(oldest);
-  }
-}
-
-// Purge all expired blobs older than 5 minutes
 setInterval(() => {
-  const now = Date.now();
-  for (const [id, b] of audioBlobs) if (b.expiresAt < now) deleteAudioBlob(id);
-  for (const [id, b] of videoBlobs) if (b.expiresAt < now) deleteVideoBlob(id);
-  for (const [id, b] of telemetryBlobs) if (b.expiresAt < now) deleteTelemetryBlob(id);
-  for (const [id, b] of nerveBlobs) if (b.expiresAt < now) deleteNerveBlob(id);
-  for (const [id, b] of shieldBlobs) if (b.expiresAt < now) deleteShieldBlob(id);
-  for (const [id, b] of logBlobs) if (b.expiresAt < now) deleteLogBlob(id);
-}, 60_000);
+  for (const { captures } of Object.values(senses)) captures.purge();
+}, 60_000).unref();
+// Expired recordings used to stay in the database for good.
+setInterval(() => {
+  db.execute(sql`DELETE FROM webear_captures WHERE expires_at < NOW()`).catch(() => {});
+}, 10 * 60_000).unref();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -404,23 +212,9 @@ function mcpErr(id: unknown, message: string) {
   return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `Error: ${message}` }], isError: true } };
 }
 
-async function decodeWebmToPcm(buf: Buffer): Promise<{ samples: Float32Array; sampleRate: number }> {
-  const SR = 44100;
-  return new Promise((resolve, reject) => {
-    const ff = spawn('ffmpeg', ['-i', 'pipe:0', '-f', 'f32le', '-ac', '1', '-ar', String(SR), 'pipe:1']);
-    const chunks: Buffer[] = [];
-    ff.stdout.on('data', (c: Buffer) => chunks.push(c));
-    ff.stderr.on('data', () => {});
-    ff.stdout.on('end', () => {
-      const combined = Buffer.concat(chunks);
-      const aligned = combined.buffer.slice(combined.byteOffset, combined.byteOffset + combined.byteLength);
-      resolve({ samples: new Float32Array(aligned), sampleRate: SR });
-    });
-    ff.on('error', (e) => reject(new Error(`ffmpeg: ${e.message}`)));
-    ff.on('close', (code) => { if (code !== 0 && chunks.length === 0) reject(new Error(`ffmpeg exited ${code}`)); });
-    ff.stdin.write(buf);
-    ff.stdin.end();
-  });
+function captureMs(asked: unknown, usual: number, least: number): number {
+  const ms = Number(asked ?? usual);
+  return Math.min(30000, Math.max(least, Number.isFinite(ms) ? Math.round(ms) : usual));
 }
 
 // ── MCP Protocol ──────────────────────────────────────────────────────────────
@@ -777,25 +571,17 @@ async function handleMcpMessage(
 
     // ── capture_audio ────────────────────────────────────────────────────────
     if (toolName === 'capture_audio') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
-      const browserRes = browserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
+      const browserRes = senses.audio.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No browser tab is connected. Make sure your app is open in a browser and WebEar.init() has been called.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingCaptures.delete(captureId);
-            reject(new Error(`Capture timed out after ${durationMs + 8000}ms. Browser may have stopped recording.`));
-          }, durationMs + 8000);
-          pendingCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.audio.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -810,15 +596,15 @@ async function handleMcpMessage(
     // ── analyze_audio ────────────────────────────────────────────────────────
     if (toolName === 'analyze_audio') {
       const captureId = String(args.capture_id ?? '');
-      const blob = audioBlobs.get(captureId);
+      const blob = await senses.audio.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Capture "${captureId}" not found or expired (5 min TTL). Run capture_audio again.`);
 
       const balance = await creditService.getBalance(session.userId);
       if (balance < 1) return mcpErr(id, `Insufficient credits (have ${balance}, need 1). Buy more at https://www.codedswitch.com/buy-credits`);
 
       try {
-        const decoded = await decodeWebmToPcm(blob.buffer);
-        const report  = analyzePcm(decoded.samples, decoded.sampleRate);
+        const decoded = await decodeAudio(blob.buffer);
+        const report  = await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts);
         await creditService.deductCredits(session.userId, 1, 'webear analyze_audio', { tool: 'analyze_audio' });
         const keyRecord = await storage.getWebearKeyByValue(session.rawKey);
         if (keyRecord) await storage.incrementWebearKeyUsage(keyRecord.id);
@@ -831,7 +617,7 @@ async function handleMcpMessage(
     // ── describe_audio ───────────────────────────────────────────────────────
     if (toolName === 'describe_audio') {
       const captureId = String(args.capture_id ?? '');
-      const blob = audioBlobs.get(captureId);
+      const blob = await senses.audio.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Capture "${captureId}" not found or expired. Run capture_audio again.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -855,8 +641,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = audioBlobs.get(captureIdA);
-      const blobB = audioBlobs.get(captureIdB);
+      const blobA = await senses.audio.captures.get(captureIdA, session.userId);
+      const blobB = await senses.audio.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A "${captureIdA}" not found or expired. Run capture_audio again.`);
       if (!blobB) return mcpErr(id, `Capture B "${captureIdB}" not found or expired. Run capture_audio again.`);
@@ -865,11 +651,11 @@ async function handleMcpMessage(
       if (balance < 1) return mcpErr(id, `Insufficient credits (have ${balance}, need 1). Buy more at https://www.codedswitch.com/buy-credits`);
 
       try {
-        const decodedA = await decodeWebmToPcm(blobA.buffer);
-        const decodedB = await decodeWebmToPcm(blobB.buffer);
+        const decodedA = await decodeAudio(blobA.buffer);
+        const decodedB = await decodeAudio(blobB.buffer);
 
-        const reportA = analyzePcm(decodedA.samples, decodedA.sampleRate);
-        const reportB = analyzePcm(decodedB.samples, decodedB.sampleRate);
+        const reportA = await analyzePcm(decodedA.samples, decodedA.sampleRate, decodedA.facts);
+        const reportB = await analyzePcm(decodedB.samples, decodedB.sampleRate, decodedB.facts);
 
         await creditService.deductCredits(session.userId, 1, 'webear diff_audio', { tool: 'diff_audio' });
         const keyRecord = await storage.getWebearKeyByValue(session.rawKey);
@@ -888,9 +674,9 @@ async function handleMcpMessage(
         };
 
         const dbDeltaStr = (aDb: number, bDb: number) => {
-          if (aDb === -Infinity || bDb === -Infinity) {
+          if (aDb <= -120 || bDb <= -120) {
             if (aDb === bDb) return 'no change';
-            return bDb === -Infinity ? '-∞ dB (silenced)' : '+∞ dB (activated)';
+            return bDb <= -120 ? '-∞ dB (silenced)' : '+∞ dB (activated)';
           }
           const diff = bDb - aDb;
           return `${diff > 0 ? '+' : ''}${diff.toFixed(1)} dB`;
@@ -904,12 +690,12 @@ async function handleMcpMessage(
         lines.push(`| :--- | :--- | :--- | :--- |`);
         lines.push(`| **Duration** | ${reportA.durationSeconds.toFixed(2)}s | ${reportB.durationSeconds.toFixed(2)}s | ${formatDelta(reportB.durationSeconds - reportA.durationSeconds, 's', 2)} |`);
         
-        const rmsAStr = reportA.rmsDb === -Infinity ? '-∞' : reportA.rmsDb.toFixed(1);
-        const rmsBStr = reportB.rmsDb === -Infinity ? '-∞' : reportB.rmsDb.toFixed(1);
+        const rmsAStr = reportA.rmsDb <= -120 ? '-∞' : reportA.rmsDb.toFixed(1);
+        const rmsBStr = reportB.rmsDb <= -120 ? '-∞' : reportB.rmsDb.toFixed(1);
         lines.push(`| **RMS Loudness** | ${rmsAStr} dBFS | ${rmsBStr} dBFS | ${dbDeltaStr(reportA.rmsDb, reportB.rmsDb)} |`);
 
-        const peakAStr = reportA.peakDb === -Infinity ? '-∞' : reportA.peakDb.toFixed(1);
-        const peakBStr = reportB.peakDb === -Infinity ? '-∞' : reportB.peakDb.toFixed(1);
+        const peakAStr = reportA.peakDb <= -120 ? '-∞' : reportA.peakDb.toFixed(1);
+        const peakBStr = reportB.peakDb <= -120 ? '-∞' : reportB.peakDb.toFixed(1);
         lines.push(`| **Peak Level** | ${peakAStr} dBFS | ${peakBStr} dBFS | ${dbDeltaStr(reportA.peakDb, reportB.peakDb)} |`);
         lines.push(`| **Dynamic Range** | ${reportA.dynamicRangeDb.toFixed(1)} dB | ${reportB.dynamicRangeDb.toFixed(1)} dB | ${formatDelta(reportB.dynamicRangeDb - reportA.dynamicRangeDb, ' dB', 1)} |`);
         lines.push(`| **Crest Factor** | ${reportA.crestFactor.toFixed(2)} | ${reportB.crestFactor.toFixed(2)} | ${formatDelta(reportB.crestFactor - reportA.crestFactor, '', 2)} |`);
@@ -1012,176 +798,51 @@ async function handleMcpMessage(
     // ── groove_score ─────────────────────────────────────────────────────────
     if (toolName === 'groove_score') {
       const captureId = String(args.capture_id ?? '');
-      let targetBpm = args.bpm ? Number(args.bpm) : 0;
+      const asked = Number(args.bpm);
+      if (args.bpm !== undefined && !(asked >= 40 && asked <= 300)) return mcpErr(id, 'bpm must be between 40 and 300');
 
-      const blob = audioBlobs.get(captureId);
+      const blob = await senses.audio.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Capture "${captureId}" not found or expired. Run capture_audio again.`);
 
       const balance = await creditService.getBalance(session.userId);
       if (balance < 2) return mcpErr(id, `Insufficient credits (have ${balance}, need 2). Buy more at https://www.codedswitch.com/buy-credits`);
 
       try {
-        const decoded = await decodeWebmToPcm(blob.buffer);
-        const { samples, sampleRate } = decoded;
-
-        // If BPM is not provided, estimate it or fallback to 120
-        if (targetBpm <= 0) {
-          const mainReport = analyzePcm(samples, sampleRate);
-          targetBpm = mainReport.estimatedBpm || 120;
-        }
-
-        // 1. First-order low-pass filter (cutoff ~140Hz at 44.1kHz sample rate)
-        // alpha = 0.02
-        const lowPassed = new Float32Array(samples.length);
-        let y = 0;
-        const alpha = 0.02;
-        for (let i = 0; i < samples.length; i++) {
-          y = y + alpha * (samples[i] - y);
-          lowPassed[i] = y;
-        }
-
-        // 2. energy envelope tracking + onset detection for kick
-        const kickOnsets: number[] = [];
-        let prevEnergy = 0;
-        let lastKickMs = -Infinity;
-        const FRAME_SIZE = 512;
-        const HOP_SIZE = 256;
-        const MIN_GAP_MS = 150; // Kicks don't usually repeat faster than every 150ms
-
-        for (let offset = 0; offset + FRAME_SIZE <= lowPassed.length; offset += HOP_SIZE) {
-          let energy = 0;
-          for (let i = offset; i < offset + FRAME_SIZE; i++) {
-            const s = lowPassed[i];
-            energy += s * s;
-          }
-          energy = Math.sqrt(energy / FRAME_SIZE);
-
-          const delta = energy - prevEnergy;
-          const nowMs = (offset / sampleRate) * 1000;
-
-          // Thresholds for low-frequency transient onset detection
-          if (delta > 0.012 && nowMs - lastKickMs > MIN_GAP_MS && energy > 0.006) {
-            kickOnsets.push(nowMs);
-            lastKickMs = nowMs;
-          }
-          prevEnergy = energy;
+        const decoded = await decodeAudio(blob.buffer);
+        const report = await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts);
+        const kicks = report.kickTimesMs;
+        const targetBpm = asked || report.estimatedBpm;
+        if (!targetBpm || kicks.length < 4) {
+          return mcpErr(id, `There is not enough beat to score: ${kicks.length} kick hits${targetBpm ? '' : ' and no clear tempo'}. ` +
+            'Record 8 seconds or more with the drums playing, or give the bpm. You were not charged.');
         }
 
         await creditService.deductCredits(session.userId, 2, 'webear groove_score', { tool: 'groove_score' });
         const keyRecord = await storage.getWebearKeyByValue(session.rawKey);
         if (keyRecord) await storage.incrementWebearKeyUsage(keyRecord.id);
 
-        if (kickOnsets.length < 3) {
-          return mcpText(id, 
-            `### Groove Score Report\n\n` +
-            `* **Capture ID:** ${captureId}\n` +
-            `* **Estimated/Target BPM:** ${targetBpm.toFixed(1)} BPM\n\n` +
-            `⚠ **Analysis Alert:** Too few low-frequency transients detected (${kickOnsets.length} kick-like events found).\n` +
-            `Rhythmic/groove analysis requires at least 3 kick beats to analyze grid timing. Ensure the loop contains kick drum hits.`
-          );
-        }
-
-        const beatIntervalMs = 60000 / targetBpm;
-        const gridIntervalMs = beatIntervalMs / 4; // 16th note grid
-
-        // 3. Phase Alignment Optimizer
-        // Find best grid phase offset (bestPhi) in ms from 0 to gridIntervalMs
-        let bestPhi = 0;
-        let minError = Infinity;
-        const searchStep = 1; // 1 ms resolution
-        for (let phi = 0; phi < gridIntervalMs; phi += searchStep) {
-          let sumError = 0;
-          for (const t of kickOnsets) {
-            const relative = t - phi;
-            const dist = Math.abs(((relative + gridIntervalMs / 2) % gridIntervalMs) - gridIntervalMs / 2);
-            sumError += dist * dist;
-          }
-          if (sumError < minError) {
-            minError = sumError;
-            bestPhi = phi;
-          }
-        }
-
-        // 4. Calculate deviations and metrics
-        let totalAbsDev = 0;
-        const deviations: number[] = [];
-        const offBeatPhases: number[] = []; // phase relative to beat [0, 1)
-
-        for (const t of kickOnsets) {
-          const relative = t - bestPhi;
-          // Distance to closest 16th note grid line
-          const closestGrid = Math.round(relative / gridIntervalMs) * gridIntervalMs + bestPhi;
-          const dev = t - closestGrid; // between -gridIntervalMs/2 and +gridIntervalMs/2
-          deviations.push(dev);
-          totalAbsDev += Math.abs(dev);
-
-          // Phase relative to the full beat [0, 1)
-          const beatPhase = ((t - bestPhi) % beatIntervalMs + beatIntervalMs) % beatIntervalMs / beatIntervalMs;
-          
-          // Offbeats (16th notes 1 & 3 are at 0.25 and 0.75 in a straight grid)
-          // Look for hits near 0.25 and 0.75 to calculate swing factor
-          const distTo16thOff1 = Math.abs(beatPhase - 0.25);
-          const distTo16thOff3 = Math.abs(beatPhase - 0.75);
-          if (distTo16thOff1 < 0.125 || distTo16thOff3 < 0.125) {
-            offBeatPhases.push(beatPhase);
-          }
-        }
-
-        const meanAbsDeviationMs = totalAbsDev / kickOnsets.length;
-
-        // Calculate standard deviation of the deviations (jitter)
-        const meanDev = deviations.reduce((a, b) => a + b, 0) / deviations.length;
-        const variance = deviations.reduce((s, v) => s + (v - meanDev) ** 2, 0) / deviations.length;
-        const stdDevMs = Math.sqrt(variance);
-
-        // Tightness Consistency Score (0 - 100%)
-        // Excellent: < 5ms mean dev => 90-100%
-        // Tight: < 10ms mean dev => 75-90%
-        // Loose: > 15ms mean dev => < 60%
-        const consistencyScore = Math.max(0, Math.min(100, Math.round(100 * (1 - stdDevMs / 25))));
-
-        // 5. Swing Factor Estimation
-        // Straight = 50%, Triplet = 66.7%, Dotted Eighth = 75%
-        let swingFactorPercent = 50.0;
-        if (offBeatPhases.length >= 2) {
-          let sumShift = 0;
-          let countedOffbeats = 0;
-          for (const ph of offBeatPhases) {
-            if (ph < 0.5) {
-              // Target is 0.25
-              sumShift += ph - 0.25;
-              countedOffbeats++;
-            } else {
-              // Target is 0.75
-              sumShift += ph - 0.75;
-              countedOffbeats++;
-            }
-          }
-          const avgShift = sumShift / countedOffbeats;
-          // Swing factor ratio = (0.25 + avgShift) / 0.5
-          swingFactorPercent = Math.max(50.0, Math.min(80.0, ((0.25 + avgShift) / 0.5) * 100));
-        }
-
-        // Rhythmic timing evaluation
-        let timingRating = 'Loose / Unsteady';
-        if (meanAbsDeviationMs < 6) timingRating = 'In the Pocket (Super Tight)';
-        else if (meanAbsDeviationMs < 12) timingRating = 'Acceptable (Human Groove)';
-        else if (meanAbsDeviationMs < 20) timingRating = 'Loose / Laidback';
+        const groove = measureGroove(kicks, targetBpm);
+        const { consistency, swingPercent } = groove;
+        // Judged on jitter: swing is played on purpose.
+        const timingRating =
+          groove.jitterMs < 6 ? 'In the Pocket (Super Tight)' :
+          groove.jitterMs < 12 ? 'Human Groove' :
+          groove.jitterMs < 20 ? 'Loose / Laidback' : 'Unsteady';
 
         const lines: string[] = [];
         lines.push(`### Groove Score & Timing Report`);
         lines.push(`Analyzed capture **${captureId}** using kick drum transient detection.`);
         lines.push(``);
-        lines.push(`- **Tempo Reference:** ${targetBpm.toFixed(1)} BPM`);
-        lines.push(`- **Kick Drum Hits Detected:** ${kickOnsets.length}`);
-        lines.push(`- **Rhythmic Grid Resolution:** 1/16 Note (${gridIntervalMs.toFixed(1)} ms intervals)`);
+        lines.push(`- **Tempo Reference:** ${groove.bpm.toFixed(1)} BPM`);
+        lines.push(`- **Kick Drum Hits Detected:** ${kicks.length}`);
+        lines.push(`- **Rhythmic Grid Resolution:** 1/16 Note (${groove.stepMs.toFixed(1)} ms intervals)`);
         lines.push(``);
         lines.push(`#### Groove Metrics`);
         lines.push(`- **Groove Rating:** **${timingRating}**`);
-        lines.push(`- **Average Deviation:** ${meanAbsDeviationMs.toFixed(1)} ms`);
-        lines.push(`- **Timing Jitter (StdDev):** ${stdDevMs.toFixed(1)} ms`);
-        lines.push(`- **Tightness Consistency Score:** **${consistencyScore}%**`);
-        lines.push(`- **Estimated Swing Factor:** **${swingFactorPercent.toFixed(1)}%** ${swingFactorPercent > 52 ? '(Swung)' : '(Straight/Even)'}`);
+        lines.push(`- **Average Deviation:** ${groove.meanOffMs.toFixed(1)} ms`);
+        lines.push(`- **Timing Jitter (StdDev):** ${groove.jitterMs.toFixed(1)} ms`);
+        lines.push(`- **Tightness Consistency Score:** **${consistency}%**`);
+        lines.push(`- **Estimated Swing Factor:** ${swingPercent === null ? 'no kicks between the eighths, so none to measure' : `**${swingPercent.toFixed(1)}%** ${swingPercent > 53 ? '(Swung)' : '(Straight/Even)'}`}`);
         lines.push(``);
         
         // Show hit-by-hit details (first 10 hits)
@@ -1189,46 +850,28 @@ async function handleMcpMessage(
         lines.push(`| Hit # | Onset Time | Closest Grid Line | Deviation | Alignment |`);
         lines.push(`| :--- | :--- | :--- | :--- | :--- |`);
         
-        const maxHitsToShow = Math.min(10, kickOnsets.length);
-        for (let i = 0; i < maxHitsToShow; i++) {
-          const t = kickOnsets[i];
-          const relative = t - bestPhi;
-          const gridIdx = Math.round(relative / gridIntervalMs);
-          const closestGrid = gridIdx * gridIntervalMs + bestPhi;
-          const dev = t - closestGrid;
-
-          // Convert gridIdx to bar/beat/sixteenth format (e.g. 1.1.1)
-          const total16ths = gridIdx;
-          const bar = Math.floor(total16ths / 16) + 1;
-          const beat = Math.floor((total16ths % 16) / 4) + 1;
-          const sixteenth = (total16ths % 4) + 1;
-          const positionStr = `${bar}.${beat}.${sixteenth}`;
-
-          const alignmentIndicator = dev < -3 ? '◄ early (rushed)' : dev > 3 ? 'late (laidback) ►' : '✓ ON TIME';
-          
-          lines.push(`| Hit ${i + 1} | ${t.toFixed(0)} ms | ${closestGrid.toFixed(0)} ms (Grid: ${positionStr}) | ${dev > 0 ? '+' : ''}${dev.toFixed(1)} ms | ${alignmentIndicator} |`);
-        }
-
-        if (kickOnsets.length > 10) {
-          lines.push(`*...and ${kickOnsets.length - 10} more kick hits analyzed.*`);
-        }
+        groove.hits.slice(0, 10).forEach((hit, i) => {
+          const where = hit.offMs < -3 ? '◄ early (rushed)' : hit.offMs > 3 ? 'late (laidback) ►' : '✓ ON TIME';
+          lines.push(`| Hit ${i + 1} | ${hit.ms.toFixed(0)} ms | ${hit.gridMs.toFixed(0)} ms (Grid: ${hit.bar}.${hit.beat}.${hit.sixteenth}) | ${hit.offMs > 0 ? '+' : ''}${hit.offMs.toFixed(1)} ms | ${where} |`);
+        });
+        if (kicks.length > 10) lines.push(`*...and ${kicks.length - 10} more kick hits analyzed.*`);
 
         lines.push(``);
         lines.push(`#### Production Insight`);
-        if (consistencyScore > 85) {
+        if (consistency > 85) {
           lines.push(`✓ **Excellent timing consistency.** The beat is locked down and steady. Perfect for driving a high-energy section.`);
-        } else if (consistencyScore > 70) {
+        } else if (consistency > 70) {
           lines.push(`✓ **Solid human groove.** The timing exhibits a natural, acceptable variance. It feels alive without sounding sloppy.`);
         } else {
           lines.push(`⚠ **Timing jitter is high.** The deviation between hits is inconsistent. This can cause the groove to feel unsteady or muddy, especially in the low-end. Consider quantizing key elements or adjusting the trigger envelopes.`);
         }
 
-        if (swingFactorPercent > 53 && swingFactorPercent < 64) {
-          lines.push(`- **Groove Note:** Light swing detected (${swingFactorPercent.toFixed(1)}%). Adds subtle shuffle/bounce.`);
-        } else if (swingFactorPercent >= 64 && swingFactorPercent < 70) {
-          lines.push(`- **Groove Note:** Medium/heavy swing detected (${swingFactorPercent.toFixed(1)}%). Classic hip-hop / MPC triplet style shuffle.`);
-        } else if (swingFactorPercent >= 70) {
-          lines.push(`- **Groove Note:** Extreme swing detected (${swingFactorPercent.toFixed(1)}%). Dotted feel.`);
+        if (swingPercent !== null && swingPercent > 53 && swingPercent < 64) {
+          lines.push(`- **Groove Note:** Light swing detected (${swingPercent.toFixed(1)}%). Adds subtle shuffle/bounce.`);
+        } else if (swingPercent !== null && swingPercent >= 64 && swingPercent < 70) {
+          lines.push(`- **Groove Note:** Medium/heavy swing detected (${swingPercent.toFixed(1)}%). Classic hip-hop / MPC triplet style shuffle.`);
+        } else if (swingPercent !== null && swingPercent >= 70) {
+          lines.push(`- **Groove Note:** Extreme swing detected (${swingPercent.toFixed(1)}%). Dotted feel.`);
         }
 
         return mcpText(id, lines.join('\n'));
@@ -1239,8 +882,8 @@ async function handleMcpMessage(
 
     // ── capture_and_analyze ──────────────────────────────────────────────────
     if (toolName === 'capture_and_analyze') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
-      const browserRes = browserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
+      const browserRes = senses.audio.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
@@ -1250,27 +893,19 @@ async function handleMcpMessage(
       const balance = await creditService.getBalance(session.userId);
       if (balance < 1) return mcpErr(id, `Insufficient credits (have ${balance}, need 1). Buy more at https://www.codedswitch.com/buy-credits`);
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingCaptures.delete(captureId);
-            reject(new Error(`Capture timed out after ${durationMs + 8000}ms. Browser may have stopped recording.`));
-          }, durationMs + 8000);
-          pendingCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.audio.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
 
-      const blob = audioBlobs.get(captureId);
+      const blob = await senses.audio.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Captured audio blob lost or failed to write to server cache.`);
 
       try {
-        const decoded = await decodeWebmToPcm(blob.buffer);
-        const report  = analyzePcm(decoded.samples, decoded.sampleRate);
+        const decoded = await decodeAudio(blob.buffer);
+        const report  = await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts);
         await creditService.deductCredits(session.userId, 1, 'webear capture_and_analyze', { tool: 'capture_and_analyze' });
         const keyRecord = await storage.getWebearKeyByValue(session.rawKey);
         if (keyRecord) await storage.incrementWebearKeyUsage(keyRecord.id);
@@ -1282,8 +917,8 @@ async function handleMcpMessage(
 
     // ── mix_coach ────────────────────────────────────────────────────────────
     if (toolName === 'mix_coach') {
-      const durationMs = Math.min(30000, Math.max(1000, Number(args.duration_ms ?? 5000)));
-      const browserRes = browserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 5000, 1000);
+      const browserRes = senses.audio.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
@@ -1293,98 +928,102 @@ async function handleMcpMessage(
       const balance = await creditService.getBalance(session.userId);
       if (balance < 3) return mcpErr(id, `Insufficient credits (have ${balance}, need 3). Buy more at https://www.codedswitch.com/buy-credits`);
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingCaptures.delete(captureId);
-            reject(new Error(`Capture timed out after ${durationMs + 8000}ms. Browser may have stopped recording.`));
-          }, durationMs + 8000);
-          pendingCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.audio.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
 
-      const blob = audioBlobs.get(captureId);
+      const blob = await senses.audio.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Captured audio blob lost or failed to write to server cache.`);
 
       try {
-        const decoded = await decodeWebmToPcm(blob.buffer);
-        const report  = analyzePcm(decoded.samples, decoded.sampleRate);
-        await creditService.deductCredits(session.userId, 3, 'webear mix_coach', { tool: 'mix_coach' });
+        const decoded = await decodeAudio(blob.buffer);
+        const report  = await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts);
+        if (report.isSilent) return mcpErr(id, 'The recording is silent, so there is no mix to coach. Press play first. You were not charged.');
+
+        // What measuring cannot say is WHICH instrument is in the way. That
+        // takes ears, and ears are what this tool charges for.
+        const heard = await describeAudio(
+          blob.buffer,
+          'You are a mix engineer listening to a short excerpt. Say WHICH instruments ' +
+          'are fighting each other and in what frequency range, whether anything is ' +
+          'masked or buried, and whether the low end is one instrument or several ' +
+          'competing. Name the instruments you actually hear. Be specific and brief — ' +
+          'no general mixing advice, only what you can hear in THIS audio.',
+        ).catch((err: any) => {
+          console.warn('[WebEar] mix_coach could not listen:', err?.message ?? err);
+          return null;
+        });
+        const cost = heard ? 3 : 1;
+        await creditService.deductCredits(session.userId, cost, 'webear mix_coach', { tool: 'mix_coach', listened: !!heard });
         const keyRecord = await storage.getWebearKeyByValue(session.rawKey);
         if (keyRecord) await storage.incrementWebearKeyUsage(keyRecord.id);
 
+        // The limits come from finished hip-hop and trap beats: -9 to -13 LUFS,
+        // crest 4 to 7, 26-47% low end, 28-44% highs.
         const lines: string[] = [];
         lines.push(`### Virtual Mix Coach Report`);
-        lines.push(`Analyzed capture **${captureId}** (${(durationMs / 1000).toFixed(1)}s)`);
+        lines.push(`Analyzed capture **${captureId}** (${report.durationSeconds.toFixed(1)}s)`);
         lines.push(``);
-
         lines.push(`#### 1. Loudness & Headroom`);
-        const rms = report.rmsDb;
-        const peak = report.peakDb;
-        lines.push(`- **RMS Loudness:** ${rms.toFixed(1)} dBFS`);
-        lines.push(`- **Peak Level:** ${peak.toFixed(1)} dBFS`);
-        
-        if (rms > -9) {
-          lines.push(`- **Coach Advice:** ⚠ **Mix is extremely loud/brickwalled.** The RMS is sitting at ${rms.toFixed(1)} dBFS. You have very little dynamic range left, which can make the track feel fatiguing and flat. Consider bringing down individual channel faders and reducing any heavy master bus compression/limiting.`);
-        } else if (rms < -18) {
-          lines.push(`- **Coach Advice:** **Mix is very quiet.** The RMS is sitting at ${rms.toFixed(1)} dBFS. While this preserves great transient dynamics, it is too quiet for modern listening standards. You can safely boost the master gain or add light compression/limiting to bring the average level up to around -14 to -12 dBFS.`);
+        const lufs = report.loudnessLufs ?? report.rmsDb;
+        const peak = report.truePeakDb ?? report.peakDb;
+        lines.push(`- **Streaming loudness:** ${lufs.toFixed(1)} LUFS`);
+        lines.push(`- **True peak:** ${peak.toFixed(1)} dBTP`);
+        if (lufs > -7) {
+          lines.push(`- **Coach Advice:** ⚠ **Louder than it needs to be.** Streaming services turn this down to about -14 LUFS, so the squashing stays and the loudness does not. Ease off the limiter.`);
+        } else if (lufs < -18) {
+          lines.push(`- **Coach Advice:** **Quiet.** Finished beats sit around -9 to -13 LUFS. Raise the master, with a limiter to catch the peaks.`);
         } else {
-          lines.push(`- **Coach Advice:** ✓ **Healthy average loudness.** Sitting at ${rms.toFixed(1)} dBFS RMS is a great sweet spot. It preserves dynamic punch while remaining competitively loud.`);
+          lines.push(`- **Coach Advice:** ✓ **Healthy loudness**, in the range of finished beats.`);
         }
 
         lines.push(``);
-        lines.push(`#### 2. Digital Clipping`);
+        lines.push(`#### 2. Clipping`);
         if (report.hasClipping) {
-          lines.push(`- **Status:** ⚠ **CLIPPING DETECTED** (${report.clippingPercent.toFixed(2)}% of samples clipped)`);
-          lines.push(`- **Coach Advice:** **CRITICAL:** You are exceeding digital maximum headroom (0 dBFS). This causes harsh digital distortion/square-wave clipping. Immediately lower the master output fader or reduce the output gain of your master bus limiter by at least ${Math.max(1, Math.abs(peak) + 0.5).toFixed(1)} dB. Make sure none of your individual instrument channels are clipping their inputs/outputs (gain staging).`);
+          lines.push(`- **Status:** ⚠ **Clipping** (${report.clippingPercent.toFixed(2)}% of the audio is flattened)`);
+          lines.push(`- **Coach Advice:** Turn the master down by about ${(Math.max(0, peak) + 1).toFixed(1)} dB, and check that no single channel is clipping before it.`);
+        } else if (peak > -1) {
+          lines.push(`- **Status:** No clipping here, but the peak is ${peak.toFixed(1)} dBTP. Turning it into an MP3 can push that over. Leave 1 dB.`);
         } else {
-          lines.push(`- **Status:** ✓ **Safe headroom.** No digital clipping detected.`);
-          lines.push(`- **Coach Advice:** Your peak is at ${peak.toFixed(1)} dBFS, leaving a safe headroom of ${(0 - peak).toFixed(1)} dB. Excellent gain staging.`);
+          lines.push(`- **Status:** ✓ **Safe headroom** (${(-peak).toFixed(1)} dB).`);
         }
 
         lines.push(``);
         lines.push(`#### 3. Dynamics & Punch`);
         const crest = report.crestFactor;
-        lines.push(`- **Crest Factor:** ${crest.toFixed(2)} (Peak-to-RMS ratio: ${report.dynamicRangeDb.toFixed(1)} dB)`);
-        if (crest > 3.6) {
-          lines.push(`- **Coach Advice:** **Highly dynamic mix.** The peaks are very high relative to the average body of the sound. This is very punchy, but it might sound disconnected or "loose." Consider using a master compressor with a slow attack (30ms) and fast release to "glue" the elements together and make the mix feel cohesive.`);
-        } else if (crest < 2.0) {
-          lines.push(`- **Coach Advice:** ⚠ **Over-compressed / Lifeless.** A crest factor of ${crest.toFixed(2)} indicates that the transients (drum hits, vocal plosives) have been squashed flat. The mix will sound dense but lack punch. Turn down the threshold or ratio on your compressors, or reduce the drive on your master limiter.`);
+        lines.push(`- **Crest Factor:** ${crest.toFixed(1)} (peaks stand ${report.dynamicRangeDb.toFixed(1)} dB over the average)`);
+        if (crest > 9) {
+          lines.push(`- **Coach Advice:** **Very spiky.** A few hits tower over the rest. Light compression on those tracks pulls the mix together.`);
+        } else if (crest < 3) {
+          lines.push(`- **Coach Advice:** ⚠ **Squashed.** The drum hits barely rise above everything else. Ease the compressors or the limiter.`);
         } else {
-          lines.push(`- **Coach Advice:** ✓ **Excellent dynamic balance.** A crest factor of ${crest.toFixed(2)} represents the ideal commercial balance of transient punch and compressed density.`);
+          lines.push(`- **Coach Advice:** ✓ **Good punch.**`);
         }
 
         lines.push(``);
-        lines.push(`#### 4. Spectral Balance & Tonal Coaching`);
-        lines.push(`- **Spectral Centroid:** ${report.spectralCentroidHz.toFixed(0)} Hz`);
-        
-        const subPct = report.bandEnergy.sub * 100;
-        const bassPct = report.bandEnergy.bass * 100;
-        const lowMidPct = report.bandEnergy.lowMid * 100;
-        const highMidPct = report.bandEnergy.highMid * 100;
-        const highPct = report.bandEnergy.high * 100;
-
-        lines.push(`- **Energy Distribution:** Sub: ${subPct.toFixed(0)}% | Bass: ${bassPct.toFixed(0)}% | Mid: ${lowMidPct.toFixed(0)}% | Hi-Mid: ${highMidPct.toFixed(0)}% | Hi: ${highPct.toFixed(0)}%`);
-
-        if (subPct + bassPct > 45) {
-          lines.push(`- **Coach Advice (Low End):** ⚠ **Heavy/Muddy low-end.** Over 45% of your spectral energy is in the sub and bass region. This will eat up all your master headroom and make the track sound muddy. Ensure you apply a high-pass filter (HPF) on all non-bass elements (vocals, guitars, keys, hi-hats) around 80-120 Hz to clear space for the kick and bass line.`);
-        } else if (subPct + bassPct < 15) {
-          lines.push(`- **Coach Advice (Low End):** **Thin low-end.** Only ${(subPct + bassPct).toFixed(0)}% energy is in the bass register. The track lacks weight and warmth. Check your bass channel volume, or add a sub-oscillator / gentle low shelf boost around 60-80 Hz.`);
+        lines.push(`#### 4. Tone`);
+        const pct = (v: number) => Math.round(v * 100);
+        const { sub, bass, lowMid, highMid, high } = report.bandEnergy;
+        lines.push(`- **Balance:** Sub ${pct(sub)}% | Bass ${pct(bass)}% | Mid ${pct(lowMid)}% | Hi-Mid ${pct(highMid)}% | Hi ${pct(high)}%`);
+        if (sub + bass > 0.55) {
+          lines.push(`- **Low end:** ⚠ **Heavy.** It takes up most of the mix. High-pass everything that is not kick or bass around 80-120 Hz.`);
+        } else if (sub + bass < 0.18) {
+          lines.push(`- **Low end:** **Thin.** Bring up the bass, or add a gentle low shelf around 60-80 Hz.`);
         } else {
-          lines.push(`- **Coach Advice (Low End):** ✓ **Balanced low-end.** The kick and bass are sitting nicely in the mix without overwhelming other elements.`);
+          lines.push(`- **Low end:** ✓ **Balanced.**`);
         }
-
-        if (highMidPct + highPct > 40) {
-          lines.push(`- **Coach Advice (High End):** ⚠ **Harshness detected in highs.** High-mid and high energy is elevated. This can make hats, vocals, or synth leads sound piercing. Consider a subtle high-shelf cut starting at 8 kHz, or use a de-esser / dynamic EQ to tame transients in the 3 kHz to 6 kHz range.`);
-        } else if (highMidPct + highPct < 12) {
-          lines.push(`- **Coach Advice (High End):** **Dull / Dark mix.** The high end lacks air and brightness. Consider a gentle high-shelf boost (+1 to +2 dB) at 10 kHz or higher to add modern commercial "sheen."`);
+        if (highMid + high > 0.55) {
+          lines.push(`- **High end:** ⚠ **Sharp.** Try a small cut from 8 kHz up, or a de-esser between 3 and 6 kHz.`);
+        } else if (highMid + high < 0.18) {
+          lines.push(`- **High end:** **Dark.** A gentle lift above 10 kHz adds air.`);
         } else {
-          lines.push(`- **Coach Advice (High End):** ✓ **Clean high-end.** Brightness is present and crisp without being harsh.`);
+          lines.push(`- **High end:** ✓ **Clear.**`);
+        }
+        if (report.phaseCorrelation !== null && report.phaseCorrelation < 0) {
+          lines.push(`- **Stereo:** ⚠ **Left and right cancel each other.** Parts will vanish on a phone speaker. Check wideners and doubled tracks.`);
         }
 
         if (report.hasDcOffset) {
@@ -1394,32 +1033,9 @@ async function handleMcpMessage(
           lines.push(`- **Coach Advice:** ⚠ **DC Offset is present.** This is a sub-audible constant voltage bias. It reduces headroom and can cause pops during playback/edits. Apply a high-pass filter (HPF) at 10-20 Hz on the master bus or on the offending hardware/synth track to resolve it.`);
         }
 
-        // ── The half a measurement cannot reach ──
-        // Everything above is arithmetic on the numbers: any LLM handed the
-        // report could produce it, which is exactly why the free tier does not
-        // hand over the report. What cannot be derived from numbers is WHAT IS
-        // MAKING them — which instrument owns the muddy band, whether the
-        // masking is the pad or the bass. That needs ears, and ears are what
-        // this tool charges for.
-        try {
-          const heard = await describeAudio(
-            blob.buffer,
-            'You are a mix engineer listening to a short excerpt. Say WHICH instruments ' +
-            'are fighting each other and in what frequency range, whether anything is ' +
-            'masked or buried, and whether the low end is one instrument or several ' +
-            'competing. Name the instruments you actually hear. Be specific and brief — ' +
-            'no general mixing advice, only what you can hear in THIS audio.',
-          );
-          lines.push(``);
-          lines.push(`#### What it actually sounds like`);
-          lines.push(heard.trim());
-        } catch (err: any) {
-          // The measured coaching above stands on its own, so a missing or
-          // failing describe provider must not fail the whole tool.
-          lines.push(``);
-          lines.push(`#### What it actually sounds like`);
-          lines.push(`_Listening unavailable (${err?.message ?? err}). Measured coaching above is unaffected._`);
-        }
+        lines.push(``);
+        lines.push(`#### What it actually sounds like`);
+        lines.push(heard?.trim() ?? '_Listening is unavailable right now, so you were charged 1 credit instead of 3._');
 
         lines.push(``);
         lines.push(`#### Summary Evaluation`);
@@ -1433,26 +1049,18 @@ async function handleMcpMessage(
 
     // ── capture_video ────────────────────────────────────────────────────────
     if (toolName === 'capture_video') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
       const selector   = args.selector ? String(args.selector) : undefined;
-      const browserRes = webeyeBrowserSessions.get(session.userId);
+      const browserRes = senses.video.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No WebEye browser connection found. Make sure your app is open in a browser and WebEye has connected.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs, selector })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingWebeyeCaptures.delete(captureId);
-            reject(new Error(`Video capture timed out after ${durationMs + 8000}ms.`));
-          }, durationMs + 8000);
-          pendingWebeyeCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.video.captures.request(session.userId, browserRes, { durationMs, selector }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -1467,7 +1075,7 @@ async function handleMcpMessage(
     // ── describe_video ───────────────────────────────────────────────────────
     if (toolName === 'describe_video') {
       const captureId = String(args.capture_id ?? '');
-      const blob = videoBlobs.get(captureId);
+      const blob = await senses.video.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Video capture "${captureId}" not found or expired. Run capture_video again.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -1489,8 +1097,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = videoBlobs.get(captureIdA);
-      const blobB = videoBlobs.get(captureIdB);
+      const blobA = await senses.video.captures.get(captureIdA, session.userId);
+      const blobB = await senses.video.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A "${captureIdA}" not found or expired. Run capture_video again.`);
       if (!blobB) return mcpErr(id, `Capture B "${captureIdB}" not found or expired. Run capture_video again.`);
@@ -1515,7 +1123,7 @@ async function handleMcpMessage(
       const postType = (args.post_type as 'devlog' | 'social' | 'bug_report' | 'marketing') ?? 'devlog';
       const context = args.context ? String(args.context) : undefined;
 
-      const blob = videoBlobs.get(captureId);
+      const blob = await senses.video.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Video capture "${captureId}" not found or expired. Run capture_video again.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -1535,25 +1143,17 @@ async function handleMcpMessage(
 
     // ── capture_telemetry ────────────────────────────────────────────────────
     if (toolName === 'capture_telemetry') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
-      const browserRes = websenseBrowserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
+      const browserRes = senses.telemetry.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No WebSense browser connection found. Make sure your app is open in a browser and WebSense has connected.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingWebsenseCaptures.delete(captureId);
-            reject(new Error(`Telemetry capture timed out after ${durationMs + 8000}ms.`));
-          }, durationMs + 8000);
-          pendingWebsenseCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.telemetry.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -1567,7 +1167,7 @@ async function handleMcpMessage(
     // ── analyze_telemetry ────────────────────────────────────────────────────
     if (toolName === 'analyze_telemetry') {
       const captureId = String(args.capture_id ?? '');
-      const blob = telemetryBlobs.get(captureId);
+      const blob = await senses.telemetry.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Telemetry capture "${captureId}" not found or expired. Run capture_telemetry again.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -1654,8 +1254,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = telemetryBlobs.get(captureIdA);
-      const blobB = telemetryBlobs.get(captureIdB);
+      const blobA = await senses.telemetry.captures.get(captureIdA, session.userId);
+      const blobB = await senses.telemetry.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A "${captureIdA}" not found or expired.`);
       if (!blobB) return mcpErr(id, `Capture B "${captureIdB}" not found or expired.`);
@@ -1720,25 +1320,17 @@ async function handleMcpMessage(
 
     // ── capture_nerve ────────────────────────────────────────────────────────
     if (toolName === 'capture_nerve') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
-      const browserRes = webnerveBrowserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
+      const browserRes = senses.nerve.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No WebNerve browser connection found. Make sure your app is open in a browser and WebNerve has connected.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingWebnerveCaptures.delete(captureId);
-            reject(new Error(`Nerve capture timed out after ${durationMs + 8000}ms.`));
-          }, durationMs + 8000);
-          pendingWebnerveCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.nerve.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -1752,7 +1344,7 @@ async function handleMcpMessage(
     // ── analyze_nerve ────────────────────────────────────────────────────────
     if (toolName === 'analyze_nerve') {
       const captureId = String(args.capture_id ?? '');
-      const blob = nerveBlobs.get(captureId);
+      const blob = await senses.nerve.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Nerve capture "${captureId}" not found or expired.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -1833,8 +1425,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = nerveBlobs.get(captureIdA);
-      const blobB = nerveBlobs.get(captureIdB);
+      const blobA = await senses.nerve.captures.get(captureIdA, session.userId);
+      const blobB = await senses.nerve.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A "${captureIdA}" not found or expired.`);
       if (!blobB) return mcpErr(id, `Capture B "${captureIdB}" not found or expired.`);
@@ -1886,24 +1478,16 @@ async function handleMcpMessage(
 
     // ── capture_shield ───────────────────────────────────────────────────────
     if (toolName === 'capture_shield') {
-      const browserRes = webshieldBrowserSessions.get(session.userId);
+      const browserRes = senses.shield.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No WebShield browser connection found. Make sure your app is open in a browser and WebShield has connected.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingWebshieldCaptures.delete(captureId);
-            reject(new Error(`Security scan timed out.`));
-          }, 8000);
-          pendingWebshieldCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.shield.captures.request(session.userId, browserRes, {}, 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -1917,7 +1501,7 @@ async function handleMcpMessage(
     // ── analyze_shield ───────────────────────────────────────────────────────
     if (toolName === 'analyze_shield') {
       const captureId = String(args.capture_id ?? '');
-      const blob = shieldBlobs.get(captureId);
+      const blob = await senses.shield.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Security capture "${captureId}" not found or expired.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -1985,7 +1569,7 @@ async function handleMcpMessage(
             lines.push(`- **Meta CSP:** \`${policy}\``);
           }
         } else {
-          lines.push(`- **Status:** ⚠ **Missing Content Security Policy.** No CSP meta tags were found on the client side. This leaves the app vulnerable to XSS injection attacks. Define a CSP policy header.`);
+          lines.push(`- **Status:** No CSP tag in the page. One sent as a header cannot be seen from here: check the response headers before you worry.`);
         }
 
         return mcpText(id, lines.join('\n'));
@@ -1999,8 +1583,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = shieldBlobs.get(captureIdA);
-      const blobB = shieldBlobs.get(captureIdB);
+      const blobA = await senses.shield.captures.get(captureIdA, session.userId);
+      const blobB = await senses.shield.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A not found.`);
       if (!blobB) return mcpErr(id, `Capture B not found.`);
@@ -2043,25 +1627,17 @@ async function handleMcpMessage(
 
     // ── capture_logs ─────────────────────────────────────────────────────────
     if (toolName === 'capture_logs') {
-      const durationMs = Math.min(30000, Math.max(500, Number(args.duration_ms ?? 3000)));
-      const browserRes = weblogBrowserSessions.get(session.userId);
+      const durationMs = captureMs(args.duration_ms, 3000, 500);
+      const browserRes = senses.logs.tabs.get(session.userId);
 
       if (!browserRes) {
         return mcpErr(id,
           'No WebLog browser connection found. Make sure your app is open in a browser and WebLog has connected.');
       }
 
-      const captureId = crypto.randomBytes(8).toString('hex');
-      browserRes.write(`event: capture\ndata: ${JSON.stringify({ captureId, durationMs })}\n\n`);
-
+      let captureId: string;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            pendingWeblogCaptures.delete(captureId);
-            reject(new Error(`Log capture timed out after ${durationMs + 8000}ms.`));
-          }, durationMs + 8000);
-          pendingWeblogCaptures.set(captureId, { resolve, reject, timer });
-        });
+        captureId = await senses.logs.captures.request(session.userId, browserRes, { durationMs }, durationMs + 8000);
       } catch (err: any) {
         return mcpErr(id, err.message);
       }
@@ -2075,7 +1651,7 @@ async function handleMcpMessage(
     // ── analyze_logs ─────────────────────────────────────────────────────────
     if (toolName === 'analyze_logs') {
       const captureId = String(args.capture_id ?? '');
-      const blob = logBlobs.get(captureId);
+      const blob = await senses.logs.captures.get(captureId, session.userId);
       if (!blob) return mcpErr(id, `Log capture "${captureId}" not found or expired.`);
 
       const balance = await creditService.getBalance(session.userId);
@@ -2141,8 +1717,8 @@ async function handleMcpMessage(
       const captureIdA = String(args.capture_id_a ?? '');
       const captureIdB = String(args.capture_id_b ?? '');
 
-      const blobA = logBlobs.get(captureIdA);
-      const blobB = logBlobs.get(captureIdB);
+      const blobA = await senses.logs.captures.get(captureIdA, session.userId);
+      const blobB = await senses.logs.captures.get(captureIdB, session.userId);
 
       if (!blobA) return mcpErr(id, `Capture A not found.`);
       if (!blobB) return mcpErr(id, `Capture B not found.`);
@@ -2190,13 +1766,33 @@ async function handleMcpMessage(
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown method: ${method}` } };
 }
 
-// ── Route Factory ─────────────────────────────────────────────────────────────
+// ── Routes ────────────────────────────────────────────────────────────────────
 
-export function createWebearRelayRoutes(storage: IStorage): Router {
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+async function resolveKey(storage: IStorage, rawKey: string) {
+  if (!rawKey.startsWith('wbr_')) return null;
+  const keyRecord = await storage.getWebearKeyByValue(rawKey);
+  return keyRecord?.isActive ? keyRecord : null;
+}
+
+function extractApiKey(req: Request): string {
+  const match = req.headers.authorization?.match(/^Bearer\s+(.+)$/i);
+  if (match) return match[1].trim();
+  return typeof req.query.key === 'string' ? req.query.key.trim() : '';
+}
+
+/** The account behind a request: its WebEar key, or whoever is signed in. */
+async function senderOf(storage: IStorage, req: Request): Promise<string | null> {
+  return (await resolveKey(storage, extractApiKey(req)))?.userId ?? req.userId ?? null;
+}
+
+/** What every sense needs: a tab that listens for requests and a place to send captures. */
+function createSenseRoutes(storage: IStorage, sense: Sense, usualType: string, limit: string): Router {
   const router = Router();
-  const creditService = getCreditService(storage);
+  const { captures, tabs } = senses[sense];
 
-  // Shared CORS — browser snippet is cross-origin
+  // The snippet runs on the developer's own site.
   router.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -2205,78 +1801,57 @@ export function createWebearRelayRoutes(storage: IStorage): Router {
     next();
   });
 
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // ── 1. Browser SSE — receives capture commands ────────────────────────────
   router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
+    const keyRecord = await resolveKey(storage, extractApiKey(req));
     if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key. Generate one at https://www.codedswitch.com/developer' });
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
-
-    browserSessions.set(keyRecord.userId, res);
+    tabs.add(keyRecord.userId, res);
     res.write('event: connected\ndata: {"status":"ready"}\n\n');
 
     const ping = setInterval(() => res.write(':\n\n'), 20_000);
     req.on('close', () => {
       clearInterval(ping);
-      if (browserSessions.get(keyRecord.userId) === res) browserSessions.delete(keyRecord.userId);
+      tabs.remove(keyRecord.userId, res);
     });
   });
 
-  // ── 2. Browser POSTs captured blob ────────────────────────────────────────
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '50mb' }), async (req: Request, res: Response) => {
+  // Checked before the body is read, so a stranger cannot fill the memory.
+  router.post('/blob/:captureId', async (req: Request, res: Response, next) => {
+    const owner = captures.ownerOf(req.params.captureId, await senderOf(storage, req), !isProduction());
+    if (owner === false) return void res.status(404).json({ error: 'Unknown capture' });
+    res.locals.owner = owner;
+    next();
+  }, express.raw({ type: '*/*', limit }), async (req: Request, res: Response) => {
     const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'audio/webm';
-
-    const entry: BlobEntry = { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 };
-    storeAudioBlob(captureId, entry);
-    let persisted = true;
-    try {
-      await persistAudioBlob(captureId, entry);
-    } catch (err: any) {
-      // The in-memory copy is already complete and is the source used by the
-      // live analyzer/capture bench. Database durability is best-effort: a
-      // local/dev database outage must not turn a successful audio recording
-      // into an HTTP 500 and strand the pending capture until timeout.
-      persisted = false;
-      console.warn('[WebEar] Capture stored in memory but not persisted:', err?.message ?? err);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      captures.refuse(captureId, null, 'The tab sent an empty capture. Make sure something is playing.');
+      return void res.status(400).json({ error: 'The capture is empty' });
     }
-
-    const pending = pendingCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingCaptures.delete(captureId);
-    }
-
+    const persisted = await captures.receive(captureId, req.body, req.headers['content-type'] || usualType, res.locals.owner);
     res.json({ ok: true, persisted });
   });
+
+  router.post('/capture-failed/:captureId', express.json({ limit: '4kb' }), async (req: Request, res: Response) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 200) : 'The tab could not capture';
+    const known = captures.refuse(req.params.captureId, await senderOf(storage, req), reason);
+    res.status(known ? 200 : 404).json({ ok: known });
+  });
+
+  return router;
+}
+
+export function createWebearRelayRoutes(storage: IStorage): Router {
+  const router = createSenseRoutes(storage, 'audio', 'audio/webm', '50mb');
+  const creditService = getCreditService(storage);
 
   // ── 2a. Browser POSTs the JSON answer to a command (spec §14) ───────────────
   // Keyed AND owner-checked: only the user who issued the command may answer it.
   router.post('/command-result/:commandId', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
-    const keyRecord = await resolveKey(extractApiKey(req));
+    const keyRecord = await resolveKey(storage, extractApiKey(req));
     if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
 
     const pending = pendingCommands.get(req.params.commandId);
@@ -2308,45 +1883,38 @@ export function createWebearRelayRoutes(storage: IStorage): Router {
     res.json({ ok: true });
   });
 
-  // ── 2b. GET raw captured blob (Dev only / Capture script helper) ───────────
-  // Hard-gated out of production: captures are user audio and blobs carry no
-  // owner id, so there is no way to authorize per-user access here.
-  router.get('/blob-raw/:captureId', (req: Request, res: Response) => {
-    if (process.env.NODE_ENV === 'production') return res.status(404).send('Not found');
-    const blob = audioBlobs.get(req.params.captureId);
-    if (!blob) return res.status(404).send('Not found');
-    res.setHeader('Content-Type', blob.contentType || 'audio/webm');
-    // Download-only: never let a captured blob render in-origin (stored XSS).
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(req.params.captureId)}.webm"`);
-    res.send(blob.buffer);
+  // A raw recording, for the local capture scripts only.
+  router.get('/blob-raw/:captureId', async (req: Request, res: Response) => {
+    const capture = isProduction() ? null : await senses.audio.captures.get(req.params.captureId, await senderOf(storage, req));
+    if (!capture) return void res.status(404).send('Not found');
+    // Download-only: a capture must never render as a page of ours.
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment; filename="capture.webm"');
+    res.send(capture.buffer);
   });
 
-  // ── 3. In-app analyze — no auth, no credits; used by mastering card ─────
+  // In-app analysis for the mastering card: free, for your own recording.
   router.get('/analyze-app/:captureId', async (req: Request, res: Response) => {
-    const blob = await getAudioBlob(req.params.captureId);
-    if (!blob) return void res.status(404).json({ error: 'Capture not found or expired (5 min TTL)' });
+    const capture = await senses.audio.captures.get(req.params.captureId, await senderOf(storage, req));
+    if (!capture) return void res.status(404).json({ error: 'Capture not found or expired (5 min TTL)' });
     try {
-      const decoded = await decodeWebmToPcm(blob.buffer);
-      const report  = analyzePcm(decoded.samples, decoded.sampleRate);
-      res.json(report);
+      const decoded = await decodeAudio(capture.buffer);
+      res.json(await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts));
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      res.status(422).json({ error: err.message });
     }
   });
 
-  // Dev-only diagnostics — leaks session/user ids, must never ship enabled.
-  router.get('/debug-sessions', (req: Request, res: Response) => {
-    if (process.env.NODE_ENV === 'production') return void res.status(404).send('Not found');
-    res.json({
-      browserSessions: Array.from(browserSessions.keys()),
-      mcpSessions: Array.from(mcpSessions.keys()).map(id => ({ id, userId: mcpSessions.get(id)?.userId })),
-    });
+  // Dev-only: shows account ids.
+  router.get('/debug-sessions', (_req: Request, res: Response) => {
+    if (isProduction()) return void res.status(404).send('Not found');
+    res.json({ browserSessions: senses.audio.tabs.users(), mcpSessions: mcpSessions.size });
   });
 
   // ── 4. MCP SSE transport — Claude Code connects here ─────────────────────
   router.get('/mcp/sse', async (req: Request, res: Response) => {
     const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
+    const keyRecord = await resolveKey(storage, key);
     if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
 
     const sessionId = crypto.randomBytes(16).toString('hex');
@@ -2372,390 +1940,28 @@ export function createWebearRelayRoutes(storage: IStorage): Router {
     });
   });
 
-  // ── 4. MCP JSON-RPC messages ──────────────────────────────────────────────
   router.post('/mcp/messages', express.json(), async (req: Request, res: Response) => {
-    const sessionId = req.query.sessionId as string;
-    const session   = mcpSessions.get(sessionId);
+    const session = mcpSessions.get(String(req.query.sessionId));
     if (!session) return void res.status(404).json({ error: 'MCP session not found or expired. Reconnect via /api/webear/mcp/sse' });
 
     res.status(202).send(); // Ack immediately; response travels via SSE
 
-    const response = await handleMcpMessage(req.body, session, storage, creditService);
-    if (response !== null) {
-      session.res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
+    let response: object | null;
+    try {
+      response = await handleMcpMessage(req.body ?? {}, session, storage, creditService);
+    } catch (err: any) {
+      // Without an answer the client waits forever.
+      console.error('[WebEar] MCP call failed:', err);
+      response = mcpErr(req.body?.id ?? null, 'Something went wrong on our side. Try again.');
     }
+    if (response !== null) session.res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
   });
 
   return router;
 }
 
-// ── WebEye Relay Routes ───────────────────────────────────────────────────────
-export function createWebeyeRelayRoutes(storage: IStorage): Router {
-  const router = Router();
-
-  // Shared CORS
-  router.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return void res.sendStatus(204);
-    next();
-  });
-
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // 1. Browser SSE — receives capture commands for WebEye
-  router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
-    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    webeyeBrowserSessions.set(keyRecord.userId, res);
-    res.write('event: connected\ndata: {"status":"ready"}\n\n');
-
-    const ping = setInterval(() => res.write(':\n\n'), 20_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      if (webeyeBrowserSessions.get(keyRecord.userId) === res) {
-        webeyeBrowserSessions.delete(keyRecord.userId);
-      }
-    });
-  });
-
-  // 2. Browser POSTs captured video blob
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '50mb' }), (req: Request, res: Response) => {
-    const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'video/webm';
-
-    storeVideoBlob(captureId, { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 });
-
-    const pending = pendingWebeyeCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingWebeyeCaptures.delete(captureId);
-    }
-
-    res.json({ ok: true });
-  });
-
-  return router;
-}
-
-// ── WebSense Relay Routes ─────────────────────────────────────────────────────
-export function createWebsenseRelayRoutes(storage: IStorage): Router {
-  const router = Router();
-
-  // Shared CORS
-  router.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return void res.sendStatus(204);
-    next();
-  });
-
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // 1. Browser SSE — receives capture commands for WebSense
-  router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
-    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    websenseBrowserSessions.set(keyRecord.userId, res);
-    res.write('event: connected\ndata: {"status":"ready"}\n\n');
-
-    const ping = setInterval(() => res.write(':\n\n'), 20_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      if (websenseBrowserSessions.get(keyRecord.userId) === res) {
-        websenseBrowserSessions.delete(keyRecord.userId);
-      }
-    });
-  });
-
-  // 2. Browser POSTs captured telemetry JSON blob
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '10mb' }), (req: Request, res: Response) => {
-    const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'application/json';
-
-    storeTelemetryBlob(captureId, { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 });
-
-    const pending = pendingWebsenseCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingWebsenseCaptures.delete(captureId);
-    }
-
-    res.json({ ok: true });
-  });
-
-  return router;
-}
-
-// ── WebNerve Relay Routes ─────────────────────────────────────────────────────
-export function createWebnerveRelayRoutes(storage: IStorage): Router {
-  const router = Router();
-
-  // Shared CORS
-  router.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return void res.sendStatus(204);
-    next();
-  });
-
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // 1. Browser SSE — receives capture commands for WebNerve
-  router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
-    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    webnerveBrowserSessions.set(keyRecord.userId, res);
-    res.write('event: connected\ndata: {"status":"ready"}\n\n');
-
-    const ping = setInterval(() => res.write(':\n\n'), 20_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      if (webnerveBrowserSessions.get(keyRecord.userId) === res) {
-        webnerveBrowserSessions.delete(keyRecord.userId);
-      }
-    });
-  });
-
-  // 2. Browser POSTs captured nerve report
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '10mb' }), (req: Request, res: Response) => {
-    const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'application/json';
-
-    storeNerveBlob(captureId, { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 });
-
-    const pending = pendingWebnerveCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingWebnerveCaptures.delete(captureId);
-    }
-
-    res.json({ ok: true });
-  });
-
-  return router;
-}
-
-// ── WebShield Relay Routes ────────────────────────────────────────────────────
-export function createWebshieldRelayRoutes(storage: IStorage): Router {
-  const router = Router();
-
-  // Shared CORS
-  router.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return void res.sendStatus(204);
-    next();
-  });
-
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // 1. Browser SSE — receives capture commands for WebShield
-  router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
-    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    webshieldBrowserSessions.set(keyRecord.userId, res);
-    res.write('event: connected\ndata: {"status":"ready"}\n\n');
-
-    const ping = setInterval(() => res.write(':\n\n'), 20_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      if (webshieldBrowserSessions.get(keyRecord.userId) === res) {
-        webshieldBrowserSessions.delete(keyRecord.userId);
-      }
-    });
-  });
-
-  // 2. Browser POSTs captured security scan report
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '10mb' }), (req: Request, res: Response) => {
-    const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'application/json';
-
-    storeShieldBlob(captureId, { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 });
-
-    const pending = pendingWebshieldCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingWebshieldCaptures.delete(captureId);
-    }
-
-    res.json({ ok: true });
-  });
-
-  return router;
-}
-
-// ── WebLog Relay Routes ───────────────────────────────────────────────────────
-export function createWeblogRelayRoutes(storage: IStorage): Router {
-  const router = Router();
-
-  // Shared CORS
-  router.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return void res.sendStatus(204);
-    next();
-  });
-
-  async function resolveKey(rawKey: string) {
-    if (!rawKey?.startsWith('wbr_')) return null;
-    const keyRecord = await storage.getWebearKeyByValue(rawKey);
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return keyRecord;
-  }
-
-  function extractApiKey(req: Request): string {
-    const auth = req.headers['authorization'];
-    if (typeof auth === 'string') {
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (match?.[1]) return match[1].trim();
-    }
-    const queryKey = req.query.key;
-    return typeof queryKey === 'string' ? queryKey.trim() : '';
-  }
-
-  // 1. Browser SSE — receives capture commands for WebLog
-  router.get('/connect', async (req: Request, res: Response) => {
-    const key = extractApiKey(req);
-    const keyRecord = await resolveKey(key);
-    if (!keyRecord) return void res.status(401).json({ error: 'Invalid API key' });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    weblogBrowserSessions.set(keyRecord.userId, res);
-    res.write('event: connected\ndata: {"status":"ready"}\n\n');
-
-    const ping = setInterval(() => res.write(':\n\n'), 20_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      if (weblogBrowserSessions.get(keyRecord.userId) === res) {
-        weblogBrowserSessions.delete(keyRecord.userId);
-      }
-    });
-  });
-
-  // 2. Browser POSTs captured log buffer report
-  router.post('/blob/:captureId', express.raw({ type: '*/*', limit: '10mb' }), (req: Request, res: Response) => {
-    const { captureId } = req.params;
-    const buffer      = req.body as Buffer;
-    const contentType = req.headers['content-type'] || 'application/json';
-
-    storeLogBlob(captureId, { buffer, contentType, expiresAt: Date.now() + 5 * 60_000 });
-
-    const pending = pendingWeblogCaptures.get(captureId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-      pendingWeblogCaptures.delete(captureId);
-    }
-
-    res.json({ ok: true });
-  });
-
-  return router;
-}
-
+export const createWebeyeRelayRoutes    = (storage: IStorage) => createSenseRoutes(storage, 'video', 'video/webm', '50mb');
+export const createWebsenseRelayRoutes  = (storage: IStorage) => createSenseRoutes(storage, 'telemetry', 'application/json', '10mb');
+export const createWebnerveRelayRoutes  = (storage: IStorage) => createSenseRoutes(storage, 'nerve', 'application/json', '10mb');
+export const createWebshieldRelayRoutes = (storage: IStorage) => createSenseRoutes(storage, 'shield', 'application/json', '10mb');
+export const createWeblogRelayRoutes    = (storage: IStorage) => createSenseRoutes(storage, 'logs', 'application/json', '10mb');

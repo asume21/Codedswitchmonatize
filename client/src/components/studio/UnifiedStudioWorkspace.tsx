@@ -28,7 +28,6 @@ const SongUploader = React.lazy(() => import('./SongUploader'));
 import WorkflowSelector from './WorkflowSelector';
 import type { WorkflowPreset } from './WorkflowSelector';
 import { useToast } from '@/hooks/use-toast';
-import { useMIDI } from '@/hooks/use-midi';
 import { useInstrumentOptional } from '@/contexts/InstrumentContext';
 import { AVAILABLE_INSTRUMENTS } from './types/pianoRollTypes';
 import { realisticAudio } from '@/lib/realisticAudio';
@@ -760,24 +759,6 @@ export default function UnifiedStudioWorkspace() {
   useEffect(() => {
     setPlayheadPosition(position);
   }, [position]);
-  // Use the MIDI hook for real MIDI functionality
-  const {
-    isSupported: midiSupported,
-    isConnected: midiConnected,
-    connectedDevices: midiDevices,
-    activeNotes: midiActiveNotesSet,
-    initializeMIDI,
-    refreshDevices: refreshMIDIDevices,
-    settings: midiSettings,
-    updateSettings: updateMIDISettings,
-    setMasterVolume: setMIDIMasterVolume,
-  } = useMIDI();
-
-  const globalInstrument = useInstrumentOptional();
-
-  // Convert Set<number> to Set<string> for display
-  const midiActiveNotes = new Set(Array.from(midiActiveNotesSet).map(n => String(n)));
-  
   const audioContextRef = useRef<AudioContext | null>(null);
   const trackListRef = useRef<HTMLDivElement>(null);
   const waveformCacheRef = useRef<Map<string, any>>(new Map());
@@ -4010,230 +3991,6 @@ export default function UnifiedStudioWorkspace() {
               )}
             </div>
 
-            {/* MIDI Menu */}
-            <div className="relative">
-              <Button variant="ghost" size="sm" className="flex items-center gap-1 astutely-button" onClick={() => setOpenMenu(openMenu === 'midi' ? null : 'midi')}>
-                <Cable className="w-3 h-3" />
-                MIDI ▼
-                {midiConnected && <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>}
-              </Button>
-              {openMenu === 'midi' && (
-              <div className="absolute top-full right-0 bg-black/90 border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-72 z-[9999] p-3 space-y-3 astutely-panel">
-                {/* MIDI Status */}
-                <div className="pb-2 border-b border-cyan-500/30">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-cyan-100">MIDI Controller</span>
-                    <div className={`px-2 py-0.5 rounded text-xs font-semibold ${midiConnected ? 'bg-green-600' : 'bg-cyan-600'}`}>
-                      {midiConnected ? '● Connected' : '○ Disconnected'}
-                    </div>
-                  </div>
-                  {!midiSupported && (
-                    <div className="text-xs text-yellow-400">
-                      ⚠️ Web MIDI not supported in this browser
-                    </div>
-                  )}
-                </div>
-
-                {/* Quick Actions */}
-                <div className="space-y-2">
-                  {!midiConnected ? (
-                    <button
-                      onClick={() => {
-                        initializeMIDI();
-                        toast({ title: "Connecting to MIDI...", description: "Please wait..." });
-                      }}
-                      className="w-full px-3 py-2 bg-cyan-600 hover:bg-cyan-500 rounded text-sm font-medium flex items-center justify-center gap-2 astutely-button"
-                    >
-                      <Cable className="w-4 h-4" />
-                      Connect MIDI Controller
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        refreshMIDIDevices();
-                        toast({ title: "Refreshing MIDI devices...", description: "Scanning for controllers" });
-                      }}
-                      className="w-full px-3 py-2 bg-cyan-700 hover:bg-cyan-600 rounded text-sm font-medium flex items-center justify-center gap-2 astutely-button"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      Refresh Devices
-                    </button>
-                  )}
-                </div>
-
-                {/* Connected Devices */}
-                {midiConnected && midiDevices.length > 0 && (
-                  <div className="pt-2 border-t border-cyan-500/30">
-                    <div className="text-xs text-cyan-400 mb-2">Connected ({midiDevices.length}):</div>
-                    <div className="space-y-1 max-h-32 overflow-y-auto">
-                      {midiDevices.slice(0, 3).map((device) => (
-                        <div key={device.id} className="text-xs bg-cyan-500/10 border border-cyan-500/20 rounded px-2 py-1.5">
-                          <div className="font-medium text-cyan-100 truncate">{device.name}</div>
-                          <div className="text-cyan-400 truncate">{device.manufacturer}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Active Notes Indicator */}
-                {midiConnected && midiActiveNotes.size > 0 && (
-                  <div className="pt-2 border-t border-cyan-500/30">
-                    <div className="text-xs text-green-400 flex items-center gap-2">
-                      <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-                      Playing: {Array.from(midiActiveNotes).join(', ')}
-                    </div>
-                  </div>
-                )}
-
-                {/* MIDI Volume Control */}
-                {midiConnected && (
-                  <div className="pt-2 border-t border-cyan-500/30">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-cyan-300">🔊 MIDI Volume</span>
-                      <span className="text-xs text-cyan-400 font-bold">{Math.round((midiSettings?.midiVolume ?? 0.3) * 100)}%</span>
-                    </div>
-                    <Slider
-                      aria-label="MIDI volume"
-                      value={[(midiSettings?.midiVolume ?? 0.3) * 100]}
-                      onValueChange={(value) => {
-                        const newVolume = value[0] / 100;
-                        updateMIDISettings({ midiVolume: newVolume });
-                      }}
-                      max={100}
-                      min={0}
-                      step={1}
-                      className="w-full astutely-slider"
-                    />
-                    <div className="flex justify-between text-xs text-cyan-400 mt-1">
-                      <span>Silent</span>
-                      <span>Loud</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Current Instrument — synced with Piano Roll */}
-                {midiConnected && (
-                  <div className="pt-2 border-t border-cyan-500/30">
-                    <div className="text-xs text-cyan-400 mb-1">Current Instrument:</div>
-                    <select
-                      value={globalInstrument?.currentInstrument || midiSettings?.currentInstrument || 'piano'}
-                      onChange={(e) => {
-                        const inst = e.target.value;
-                        // Update both the MIDI hook AND the global instrument context
-                        // so Piano Roll, mouse clicks, and keyboard shortcuts all use the same instrument
-                        updateMIDISettings({ currentInstrument: inst });
-                        globalInstrument?.setCurrentInstrument(inst);
-                      }}
-                      className="w-full px-2 py-1 bg-black/60 border border-cyan-500/40 rounded text-sm text-cyan-100 astutely-input"
-                    >
-                      {Object.entries(
-                        AVAILABLE_INSTRUMENTS.reduce((acc, inst) => {
-                          if (!acc[inst.category]) acc[inst.category] = [];
-                          acc[inst.category].push(inst);
-                          return acc;
-                        }, {} as Record<string, typeof AVAILABLE_INSTRUMENTS>)
-                      ).map(([category, instruments]) => (
-                        <optgroup key={category} label={category}>
-                          {instruments.map(inst => (
-                            <option key={inst.value} value={inst.value}>{inst.label}</option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {/* Advanced MIDI Settings */}
-                {midiConnected && (
-                  <div className="pt-2 border-t border-cyan-500/30 space-y-2">
-                    <div className="text-xs font-semibold text-cyan-300 mb-2">⚙️ Advanced Options</div>
-                    
-                    {/* Sustain Pedal */}
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-cyan-100">Sustain Pedal</span>
-                        <span className="text-xs text-cyan-400">(CC 64)</span>
-                      </div>
-                      <Switch
-                        checked={midiSettings?.sustainPedal !== false}
-                        onCheckedChange={(checked) => {
-                          updateMIDISettings({ sustainPedal: checked });
-                          toast({ 
-                            title: checked ? "Sustain Pedal Enabled" : "Sustain Pedal Disabled",
-                            description: checked ? "Pedal will hold notes" : "Pedal has no effect",
-                            duration: 2000 
-                          });
-                        }}
-                      />
-                    </div>
-
-                    {/* Pitch Bend */}
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-cyan-100">Pitch Bend</span>
-                        <span className="text-xs text-cyan-400">(±2 semitones)</span>
-                      </div>
-                      <Switch
-                        checked={midiSettings?.pitchBend !== false}
-                        onCheckedChange={(checked) => {
-                          updateMIDISettings({ pitchBend: checked });
-                          toast({ 
-                            title: checked ? "Pitch Bend Enabled" : "Pitch Bend Disabled",
-                            description: checked ? "Bend wheel affects pitch" : "Bend wheel ignored",
-                            duration: 2000 
-                          });
-                        }}
-                      />
-                    </div>
-
-                    {/* Modulation */}
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-cyan-100">Modulation</span>
-                        <span className="text-xs text-cyan-400">(CC 1)</span>
-                      </div>
-                      <Switch
-                        checked={midiSettings?.modulation !== false}
-                        onCheckedChange={(checked) => {
-                          updateMIDISettings({ modulation: checked });
-                          toast({ 
-                            title: checked ? "Modulation Enabled" : "Modulation Disabled",
-                            description: checked ? "Mod wheel adds vibrato" : "Mod wheel ignored",
-                            duration: 2000 
-                          });
-                        }}
-                      />
-                    </div>
-
-                    {/* Auto-Connect New Devices */}
-                    <div className="flex items-center justify-between astutely-switch">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-cyan-100">Auto-Connect</span>
-                        <span className="text-xs text-cyan-400">(New devices)</span>
-                      </div>
-                      <Switch
-                        checked={midiSettings?.autoConnect !== false}
-                        onCheckedChange={(checked) => {
-                          updateMIDISettings({ autoConnect: checked });
-                          toast({ 
-                            title: checked ? "Auto-Connect Enabled" : "Auto-Connect Disabled",
-                            description: checked ? "New devices will auto-connect" : "Manual connection required",
-                            duration: 2000 
-                          });
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Help Text */}
-                <div className="pt-2 border-t border-cyan-500/30 text-xs text-cyan-400">
-                  💡 MIDI works across all tabs - play Piano Roll, Arrangement, Mixer in real-time!
-                </div>
-              </div>
-              )}
-            </div>
           </div>
         </div>
 
@@ -4547,7 +4304,6 @@ export default function UnifiedStudioWorkspace() {
                 onValueChange={(value) => {
                   const newVolume = value[0] / 100;
                   setMasterVolume(newVolume);
-                  setMIDIMasterVolume(newVolume);
                 }}
                 max={100}
                 min={0}

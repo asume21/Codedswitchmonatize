@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { ApiError, apiRequest } from "@/lib/queryClient";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
 import { useToast } from "@/hooks/use-toast";
 import { useAudio } from "@/hooks/use-audio";
@@ -512,8 +512,7 @@ export default function LyricLab() {
     },
     onError: (error: Error) => {
       if (isAbortError(error)) return;
-      const message = error?.message || "";
-      const statusCode = parseInt(message.split(":")[0], 10);
+      const statusCode = error instanceof ApiError ? error.status : 0;
 
       if (statusCode === 401) {
         setCreditsDialogReason("auth");
@@ -1555,7 +1554,6 @@ export default function LyricLab() {
                     {analysis.themes.map((theme: any, index: number) => (
                       <div key={index} className="bg-gray-600 px-3 py-1 rounded-full text-sm">
                         <span className="text-white capitalize">{theme.theme}</span>
-                        <span className="text-gray-400 ml-2">({Math.round(theme.confidence * 100)}%)</span>
                       </div>
                     ))}
                   </div>

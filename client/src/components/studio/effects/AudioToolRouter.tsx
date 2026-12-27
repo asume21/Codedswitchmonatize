@@ -124,7 +124,7 @@ export function AudioToolRouter({ songUrl, songName, recommendations = [], onAud
     }
   };
 
-  // ISSUE #2: Export processed audio (placeholder - actual export happens in plugins)
+  /** Saves the song as it is. Each tool exports its own processed version. */
   const handleExportAudio = () => {
     if (!songUrl) {
       toast({
@@ -134,10 +134,10 @@ export function AudioToolRouter({ songUrl, songName, recommendations = [], onAud
       });
       return;
     }
-    toast({
-      title: "Export Started",
-      description: "Open a tool and use its export function for processed audio",
-    });
+    const link = document.createElement('a');
+    link.href = songUrl;
+    link.download = songName || 'song';
+    link.click();
   };
 
   const handleAutoFix = async () => {

@@ -170,6 +170,13 @@ export function setLiveLevel(organism: LiveOrganism, role: PerfRole, level01: nu
   applyStripLevel(organism, role, level01)
 }
 
+/** Move the band's master on the screen and in the engine together. */
+export function setLiveMaster(organism: LiveOrganism, master: number): void {
+  const { settings } = useLiveSession.getState()
+  useLiveSession.setState({ settings: { ...settings, master, activeScene: null } })
+  createSafeEngineActions(organism).setMasterLevel(master)
+}
+
 /** Play one part alone, or everything again with null. */
 export function setLiveSolo(organism: LiveOrganism, role: PerfRole | null): void {
   const { settings } = useLiveSession.getState()

@@ -7,6 +7,7 @@
  * Works in dev and production.
  */
 
+import { reportCaptureFailure } from './captureFailure'
 import * as Tone from 'tone'
 import { runWebearCommand } from './webearCommands'
 
@@ -20,6 +21,7 @@ declare global {
       captureSource: () => 'external' | 'app'
       status: () => 'connected' | 'disconnected' | 'capturing'
       webearStatus: () => WebEarBridgeStatus
+      transport: () => { playing: boolean; bpm: number }
     }
     __webearStatus?: WebEarBridgeStatus
   }
@@ -224,9 +226,9 @@ export function registerAudioDebugSource(source: AudioDebugTapSource): () => voi
 export async function captureTapToBlob(durationMs = 4000): Promise<Blob | null> {
   const tap = await ensureTap()
   if (!tap) return null
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-    ? 'audio/webm;codecs=opus'
-    : 'audio/webm'
+  // Safari records mp4, everyone else webm.
+  const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t))
+  if (!mimeType) throw new Error('This browser cannot record audio')
   const chunks: Blob[] = []
   const rec = new MediaRecorder(tap.stream, { mimeType })
   rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
@@ -430,20 +432,28 @@ async function ensureTap(): Promise<MediaStreamAudioDestinationNode | null> {
 }
 
 async function doCapture(captureId: string, durationMs: number): Promise<void> {
-  if (isCapturing) { log(`Skipping ${captureId} — already capturing`); return }
-
-  isCapturing   = true
-  lastCaptureId = captureId
-
-  const stream = await resolveCaptureStream()
-  if (!stream) {
-    log(`Aborting capture ${captureId} — no capture source (no tab stream registered, and Tone.js is not initialized or its context is suspended)`)
-    isCapturing = false
-    return
+  try {
+    if (isCapturing) throw new Error('The tab is already recording. Try again when it is done.')
+    isCapturing = true
+    lastCaptureId = captureId
+    try {
+      await capture(captureId, durationMs)
+    } finally {
+      isCapturing = false
+    }
+  } catch (err) {
+    log(`Capture ${captureId} failed: ${err}`)
+    await reportCaptureFailure('webear', captureId, err)
+    throw err
   }
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-    ? 'audio/webm;codecs=opus'
-    : 'audio/webm'
+}
+
+async function capture(captureId: string, durationMs: number): Promise<void> {
+  const stream = await resolveCaptureStream()
+  if (!stream) throw new Error('No sound to record: start the music in the tab first')
+  // Safari records mp4, everyone else webm.
+  const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t))
+  if (!mimeType) throw new Error('This browser cannot record audio')
 
   const chunks: Blob[] = []
   recorder = new MediaRecorder(stream, { mimeType })
@@ -461,24 +471,18 @@ async function doCapture(captureId: string, durationMs: number): Promise<void> {
   const blob   = new Blob(chunks, { type: mimeType })
   const buffer = await blob.arrayBuffer()
 
-  if (blob.size === 0) {
-    log(`WARNING: Captured 0 bytes — tap stream may be silent (ctx.state=${(Tone.getContext().rawContext as AudioContext).state})`)
-  }
+  if (blob.size === 0) throw new Error('The recording came out empty')
 
   log(`Uploading ${blob.size} bytes (${chunks.length} chunks)...`)
 
   const uploadRes = await fetch(BLOB_URL(captureId), {
     method:  'POST',
-    headers: { 'Content-Type': 'audio/webm' },
+    headers: { 'Content-Type': mimeType },
     body:    buffer,
   })
-  if (!uploadRes.ok) {
-    isCapturing = false
-    throw new Error(`WebEar blob upload failed (${uploadRes.status})`)
-  }
+  if (!uploadRes.ok) throw new Error(`WebEar blob upload failed (${uploadRes.status})`)
 
   log(`Delivered — capture_id: ${captureId}`)
-  isCapturing = false
 }
 
 async function connectSSE() {
@@ -503,7 +507,7 @@ async function connectSSE() {
 
   sseSource.addEventListener('capture', (e: MessageEvent) => {
     const { captureId, durationMs } = JSON.parse(e.data)
-    doCapture(captureId, durationMs ?? 3000)
+    void doCapture(captureId, durationMs ?? 3000).catch(() => {}) // already reported
   })
 
   // MCP "hands" (spec §14): a whitelisted command arrives on the SAME stream, runs
@@ -595,20 +599,25 @@ async function doLocalCapture(captureId: string, durationMs: number): Promise<vo
 
   isCapturing   = true
   lastCaptureId = captureId
+  try {
+    await captureLocally(captureId, durationMs)
+  } catch (err) {
+    log(`Local capture ${captureId} failed: ${err}`)
+  } finally {
+    isCapturing = false
+  }
+}
 
+async function captureLocally(captureId: string, durationMs: number): Promise<void> {
   // Same source resolution as the WebEar path: a registered tab stream wins,
   // otherwise the app's own graph. Without this the local audio-debug MCP would
   // keep recording CodedSwitch while the user had shared a different tab.
   const stream = await resolveCaptureStream()
-  if (!stream) {
-    log(`Aborting local capture ${captureId} — no tab stream registered and Tone.js is not initialized`)
-    isCapturing = false
-    return
-  }
+  if (!stream) throw new Error('no tab stream registered and Tone.js is not initialized')
 
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-    ? 'audio/webm;codecs=opus'
-    : 'audio/webm'
+  // Safari records mp4, everyone else webm.
+  const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t))
+  if (!mimeType) throw new Error('This browser cannot record audio')
 
   const chunks: Blob[] = []
   const localRecorder = new MediaRecorder(stream, { mimeType })
@@ -630,11 +639,9 @@ async function doLocalCapture(captureId: string, durationMs: number): Promise<vo
 
   const uploadRes = await fetch('/api/audio-debug/capture', { method: 'POST', body: form })
   if (!uploadRes.ok) {
-    isCapturing = false
     throw new Error(`Local audio-debug upload failed (${uploadRes.status})`)
   }
   log(`Local capture delivered — id: ${captureId}, bytes: ${blob.size}`)
-  isCapturing = false
 }
 
 export function disposeAudioDebugBridge(): void {
@@ -704,6 +711,7 @@ export function initAudioDebugBridge(): void {
     captureSource: getWebEarCaptureSource,
     status: () => isCapturing ? 'capturing' : isConnected ? 'connected' : 'disconnected',
     webearStatus: () => status,
+    transport: () => ({ playing: Tone.getTransport().state === 'started', bpm: Math.round(Tone.getTransport().bpm.value * 10) / 10 }),
   }
 
   log('Bridge ready. window.__audioDebug available.')

@@ -61,6 +61,15 @@ export function resolveLocalAudioPath(
   options: ResolveOptions = {},
 ): string | null {
   if (!url) return null;
+  try {
+    return resolvePath(url, options);
+  } catch {
+    // A malformed escape ("%zz") or a NUL byte is not a file of ours.
+    return null;
+  }
+}
+
+function resolvePath(url: string, options: ResolveOptions): string | null {
   const root = objectsDir();
 
   // CONTAINMENT. `url` is client-supplied — voice-convert jobs take sourceUrl

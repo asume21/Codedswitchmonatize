@@ -1,5 +1,6 @@
 import type { AnalysisFrame, AnalysisFrameCallback } from '../analysis/types'
 import type { InputSource } from './types'
+import { connectMidi, onMidi, type MidiEvent } from '../../lib/midi/midiInput'
 
 /**
  * Converts live MIDI controller input into AnalysisFrame objects.
@@ -17,7 +18,7 @@ export class MidiInputSource implements InputSource {
   private frameIndex = 0
   private lastFrame: AnalysisFrame | null = null
   private readonly callbacks = new Set<AnalysisFrameCallback>()
-  private midiAccess: MIDIAccess | null = null
+  private stopListening: (() => void) | null = null
   private tickInterval: ReturnType<typeof setInterval> | null = null
 
   // Live state updated by MIDI messages
@@ -52,16 +53,9 @@ export class MidiInputSource implements InputSource {
   async start(): Promise<void> {
     if (this.running) return
 
-    if (!navigator.requestMIDIAccess) {
-      throw new Error('Web MIDI API not supported in this browser')
-    }
-
-    this.midiAccess = await navigator.requestMIDIAccess({ sysex: false })
-    this.bindInputs()
-
-    // Re-bind when devices connect/disconnect
-    this.midiAccess.onstatechange = () => this.bindInputs()
-
+    await connectMidi()
+    this.stopListening?.()
+    this.stopListening = onMidi((event) => this.hear(event))
     this.running = true
     this.frameIndex = 0
 
@@ -77,13 +71,8 @@ export class MidiInputSource implements InputSource {
       this.tickInterval = null
     }
 
-    if (this.midiAccess) {
-      this.midiAccess.inputs.forEach((input) => {
-        input.onmidimessage = null
-      })
-      this.midiAccess.onstatechange = null
-      this.midiAccess = null
-    }
+    this.stopListening?.()
+    this.stopListening = null
 
     this.running = false
     this.frameIndex = 0
@@ -102,54 +91,24 @@ export class MidiInputSource implements InputSource {
   isRunning(): boolean { return this.running }
   getLastFrame(): AnalysisFrame | null { return this.lastFrame }
 
-  private bindInputs(): void {
-    if (!this.midiAccess) return
-    this.midiAccess.inputs.forEach((input) => {
-      input.onmidimessage = (event) => this.onMidiMessage(event)
-    })
-  }
-
-  private onMidiMessage(event: MIDIMessageEvent): void {
-    const data = event.data
-    if (!data || data.length < 2) return
-
-    const status = data[0] & 0xf0
-    const value1 = data[1]
-    const value2 = data.length > 2 ? data[2] : 0
-
-    switch (status) {
-      case 0x90: // Note On
-        if (value2 > 0) {
-          this.currentNote = value1
-          this.currentVelocity = value2 / 127
-          this.noteOnWindow.push(performance.now())
-          // Snapshot energy for latch every time a note plays
-          if (this.latchEnabled) {
-            this.latchedVelocity    = this.currentVelocity
-            this.latchedNote        = this.currentNote
-            this.latchedAftertouch  = this.currentAftertouch
-            this.hasPlayedSinceLatch = true
-          }
-        } else {
-          this.currentVelocity = Math.max(0, this.currentVelocity - 0.3)
-        }
-        break
-      case 0x80: // Note Off
-        this.currentVelocity = Math.max(0, this.currentVelocity - 0.3)
-        break
-      case 0xd0: // Channel Aftertouch
-        this.currentAftertouch = value1 / 127
-        break
-      case 0xa0: // Polyphonic Aftertouch
-        this.currentAftertouch = value2 / 127
-        break
-      case 0xb0: // Control Change — CC 1 (mod wheel) maps to brightness
-        if (value1 === 1) {
-          this.currentAftertouch = value2 / 127
-        }
-        break
-      default:
-        break
+  private hear(event: MidiEvent): void {
+    if (event.type === 'note' && event.on) {
+      this.currentNote = event.note
+      this.currentVelocity = event.velocity / 127
+      this.noteOnWindow.push(performance.now())
+      // Snapshot energy for latch every time a note plays
+      if (this.latchEnabled) {
+        this.latchedVelocity    = this.currentVelocity
+        this.latchedNote        = this.currentNote
+        this.latchedAftertouch  = this.currentAftertouch
+        this.hasPlayedSinceLatch = true
+      }
+    } else if (event.type === 'note') {
+      this.currentVelocity = Math.max(0, this.currentVelocity - 0.3)
+    } else if (event.type === 'pressure') {
+      this.currentAftertouch = event.value
+    } else if (event.type === 'cc' && event.cc === 1) {
+      this.currentAftertouch = event.value / 127 // the mod wheel is brightness
     }
   }
 

@@ -1,5 +1,3 @@
-import fs from "fs";
-import path from "path";
 import type { IStorage } from "../storage";
 import type { VoiceConvertJob } from "@shared/schema";
 import {
@@ -9,7 +7,7 @@ import {
   type PipelineResult,
 } from "./pipelineRunner";
 import { getUserApiKeyService } from "./userApiKeys";
-import { resolveLocalAudioPath } from "./audioPathResolver";
+import { objectsDir, resolveLocalAudioPath } from "./audioPathResolver";
 import { getCreditService, CreditTransactionType } from "./credits";
 
 /**
@@ -38,10 +36,6 @@ export async function refundFailedVoiceJob(
     console.error(`[JobQueue] Could not refund job ${job.id}:`, err);
   }
 }
-
-const LOCAL_OBJECTS_DIR = fs.existsSync("/data")
-  ? path.resolve("/data", "objects")
-  : path.resolve(process.cwd(), "objects");
 
 type JobEventListener = (job: VoiceConvertJob) => void;
 
@@ -153,7 +147,7 @@ class JobQueue {
       stemMode: (job.stemMode === 4 ? 4 : 2) as 2 | 4,
       provider: job.provider === "rvc" ? "rvc" : job.provider === "replicate-rvc" ? "replicate-rvc" : "elevenlabs",
       pitchCorrect: job.pitchCorrect ?? false,
-      objectsDir: LOCAL_OBJECTS_DIR,
+      objectsDir: objectsDir(),
       overrideKeys: {
         elevenlabsApiKey: keys.elevenlabsApiKey ?? undefined,
         replicateApiToken: keys.replicateApiToken ?? undefined,

@@ -6,6 +6,8 @@ import {
 
 interface PerceptionResult {
   bpm: number | null;
+  key: string | null;
+  loudnessLufs: number | null;
   rmsDb: number;
   peakDb: number;
   dynamicRange: number;
@@ -134,9 +136,9 @@ export default function DemoPage() {
 
     try {
       const res = await fetch('/api/demo/perceive', { method: 'POST', body: fd });
-      if (!res.ok) throw new Error(`Server error ${res.status}`);
-      const data: PerceptionResult = await res.json();
-      setResult(data);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.error ?? `Server error ${res.status}`);
+      setResult(data as PerceptionResult);
       setCaptureState('done');
     } catch (e: any) {
       setCaptureState('error');
@@ -178,7 +180,7 @@ export default function DemoPage() {
             <div>
               <h2 className="font-bold text-lg">👂 WebEar — Live Audio Perception</h2>
               <p className="text-zinc-400 text-sm mt-0.5">
-                Play any music in your browser, then click Perceive. Claude will hear it.
+                Play any music in your browser, then click Perceive. The AI will hear it.
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs text-zinc-500">
@@ -204,7 +206,7 @@ export default function DemoPage() {
                 <li>Open CodedSwitch Studio (or any music) in another tab and start it playing.</li>
                 <li>Come back here and click <strong className="text-white">Perceive</strong>.</li>
                 <li>When Chrome asks, pick <em>Share tab audio</em> for the tab playing music.</li>
-                <li>Watch Claude describe what it hears in real-time.</li>
+                <li>See what WebEar measured, and what the AI heard if you are signed in.</li>
               </ol>
             )}
 
@@ -219,7 +221,7 @@ export default function DemoPage() {
             {captureState === 'capturing' && (
               <div className="text-center py-8">
                 <div className="text-4xl mb-3 animate-bounce">👂</div>
-                <p className="text-zinc-300 font-semibold">Claude is listening…</p>
+                <p className="text-zinc-300 font-semibold">WebEar is listening…</p>
                 <p className="text-zinc-500 text-sm mt-1">Capturing {captureSeconds} seconds of audio.</p>
               </div>
             )}
@@ -241,16 +243,17 @@ export default function DemoPage() {
               <div className="space-y-6">
 
                 {/* Key metrics */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <MetricCard
                     label="BPM"
                     value={result.bpm ?? '—'}
                     accent="text-emerald-400"
                   />
+                  <MetricCard label="Key" value={result.key ?? '—'} />
                   <MetricCard
                     label="Loudness"
-                    value={result.rmsDb === -Infinity ? '-∞' : result.rmsDb.toFixed(1)}
-                    unit="dBFS"
+                    value={result.loudnessLufs === null ? 'Silent' : result.loudnessLufs.toFixed(1)}
+                    unit={result.loudnessLufs === null ? undefined : 'LUFS'}
                   />
                   <MetricCard
                     label="Peak"
@@ -272,14 +275,14 @@ export default function DemoPage() {
                   <BandBar label="Sub" value={result.bands.sub} />
                   <BandBar label="Bass" value={result.bands.bass} />
                   <BandBar label="Low Mid" value={result.bands.lowMid} />
-                  <BandBar label="Mid" value={result.bands.mid} />
+                  <BandBar label="High Mid" value={result.bands.mid} />
                   <BandBar label="High" value={result.bands.high} />
                 </div>
 
                 {/* AI description */}
                 {result.description && (
                   <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4">
-                    <p className="text-xs font-semibold text-emerald-400 uppercase tracking-wider mb-2">🤖 Claude hears…</p>
+                    <p className="text-xs font-semibold text-emerald-400 uppercase tracking-wider mb-2">🤖 The AI hears…</p>
                     <p className="text-zinc-300 text-sm leading-relaxed">{result.description}</p>
                   </div>
                 )}
@@ -287,7 +290,7 @@ export default function DemoPage() {
                   <div className="bg-zinc-800 border border-zinc-700 rounded-xl p-4 flex items-center justify-between gap-4">
                     <div>
                       <p className="text-sm font-semibold text-white">🤖 AI Description locked</p>
-                      <p className="text-xs text-zinc-400 mt-0.5">Sign up free to hear what Claude says about your music.</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">Sign up free to hear what the AI says about your music. The clip is sent to Google's AI.</p>
                     </div>
                     <a
                       href="/signup"

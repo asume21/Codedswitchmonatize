@@ -119,7 +119,7 @@ describe("one person's work in a shared browser", () => {
 const DEVICE_OR_HANDLED = new Set([
   'authToken', 'authUserId', // the login itself
   'codedswitch-client-state-owner', 'codedswitch-client-state-sorted',
-  'codedswitch-performance', 'cs_desktop_bridge_active', 'midi-custom-mappings', // this device
+  'codedswitch-performance', 'cs_desktop_bridge_active', 'midi-custom-mappings', 'midi-keyboard-settings', // this device
   'globalTransportPosition', 'hasSeenWorkflowSelector', 'selectedWorkflow', // panels and tours
   'studio:activeView', 'studio:bounce:settings:v1', 'studio:floatingTransport:collapsed', 'studio:floatingTransport:pos',
   'studio:onboarding:v1:completed', 'organism-debug', 'perf-debug', 'chunk-reload-ts',
@@ -142,4 +142,4 @@ it('every browser key in the code belongs to an account or to the device', () =>
     }
   }
   expect(unsorted).toEqual([]);
-});
+}, 30_000); // reads every client file; slow on a busy disk

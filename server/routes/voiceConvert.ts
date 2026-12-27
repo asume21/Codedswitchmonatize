@@ -6,9 +6,14 @@ import FormData from "form-data";
 import type { IStorage } from "../storage";
 import { requireAuth } from "../middleware/auth";
 import { requireCredits, deductCredits } from "../middleware/requireCredits";
-import { CREDIT_COSTS } from "../services/credits";
-import { jobQueue } from "../services/jobQueue";
-import { checkRvcHealth } from "../services/voiceLibrary";
+import { CREDIT_COSTS, CreditTransactionType, getCreditService } from "../services/credits";
+import { jobQueue, refundFailedVoiceJob } from "../services/jobQueue";
+import { classifyLocalAudioPath } from "../services/audioPathResolver";
+import {
+  MAX_SHARED_CLONES, canUseSharedVoice, elevenLabsReason, isOwnClone, listAccountVoices, ownerLabels, publicLabels,
+  type ElevenVoice,
+} from "../services/platformVoices";
+import { checkRvcHealth, getVoice } from "../services/voiceLibrary";
 import { checkApiHealth as checkAudioAnalysisHealth } from "../services/audioAnalysis";
 import {
   getUserApiKeyService,
@@ -22,9 +27,9 @@ const voiceUpload = multer({
 });
 
 const submitJobSchema = z.object({
-  voiceId: z.string().min(1, "voiceId is required"),
-  sourceUrl: z.string().min(1, "sourceUrl is required"),
-  sourceFileName: z.string().optional(),
+  voiceId: z.string().trim().min(1, "voiceId is required").max(100).regex(/^[\w-]+$/, "That is not a voice ID"),
+  sourceUrl: z.string().min(1, "sourceUrl is required").max(1000),
+  sourceFileName: z.string().max(200).optional(),
   stemMode: z.union([z.literal(2), z.literal(4)]).default(2),
   provider: z.enum(["elevenlabs", "rvc", "replicate-rvc"]).default("replicate-rvc"),
   pitchCorrect: z.boolean().default(false),
@@ -33,7 +38,7 @@ const submitJobSchema = z.object({
 
 const storeKeySchema = z.object({
   service: z.string().min(1, "service is required"),
-  apiKey: z.string().min(1, "apiKey is required"),
+  apiKey: z.string().trim().min(1, "apiKey is required").max(500),
 });
 
 /**
@@ -57,6 +62,54 @@ export const VOICE_CONVERT_STREAM_PATTERN = /^\/api\/voice-convert\/jobs\/[^/]+\
 export function createVoiceConvertRoutes(storage: IStorage) {
   const router = Router();
 
+  /** The user's own ElevenLabs key, or the site's, which everyone without one shares. */
+  async function elevenLabsKey(userId: string): Promise<{ apiKey: string; shared: boolean }> {
+    const own = await getUserApiKeyService(storage).getDecryptedKey(userId, "elevenlabs");
+    return own ? { apiKey: own, shared: false } : { apiKey: process.env.ELEVENLABS_API_KEY || "", shared: true };
+  }
+
+  /** The site's owner sees everything on the site's account: it is theirs. */
+  const isSiteOwner = (req: Request): boolean => req.userId === "owner-user";
+
+  /** What would make this job fail, found out before anything is charged. */
+  async function whyNot(req: Request, job: z.infer<typeof submitJobSchema>): Promise<{ status: number; message: string } | null> {
+    const source = classifyLocalAudioPath(job.sourceUrl);
+    if (!("path" in source)) {
+      return source.error === "missing"
+        ? { status: 404, message: "That song's file is no longer on the server. Upload it again." }
+        : { status: 400, message: "Choose one of your uploaded songs." };
+    }
+
+    if (job.provider !== "elevenlabs") {
+      const voice = getVoice(job.voiceId);
+      const trained = voice && (voice.userId === req.userId || isSiteOwner(req));
+      // The cloud one downloads the model, so a recording saved here is not enough.
+      const usable = trained && (job.provider === "rvc" || voice.localPath.startsWith("http"));
+      return usable ? null : {
+        status: 400,
+        message: "RVC needs a voice model trained for it, and this voice has none. Choose ElevenLabs instead.",
+      };
+    }
+
+    if (job.executionMode !== "cloud") return null;
+    if (!process.env.REPLICATE_API_TOKEN || !process.env.ELEVENLABS_API_KEY) {
+      return { status: 503, message: "Voice conversion is not set up on this site yet. You can use your own API keys." };
+    }
+    let voices: ElevenVoice[];
+    try {
+      voices = await listAccountVoices(process.env.ELEVENLABS_API_KEY);
+    } catch (error) {
+      console.error("[VoiceConvert] could not check the voice:", error instanceof Error ? error.message : error);
+      return { status: 502, message: "ElevenLabs is not answering right now. You were not charged. Try again in a minute." };
+    }
+    const voice = voices.find((v) => v.voice_id === job.voiceId);
+    // Someone else's clone gets the same answer as a voice that does not exist.
+    return voice && (isSiteOwner(req) || canUseSharedVoice(voice, req.userId!)) ? null : {
+      status: 404,
+      message: "There is no such voice here. Choose one from the list, or use your own ElevenLabs key.",
+    };
+  }
+
   // ─── Job Submission ────────────────────────────────────────────────
   router.post(
     "/jobs",
@@ -75,13 +128,16 @@ export function createVoiceConvertRoutes(storage: IStorage) {
         const { voiceId, sourceUrl, sourceFileName, stemMode, provider, pitchCorrect, executionMode } = parsed.data;
         const userId = req.userId!;
 
+        const problem = await whyNot(req, parsed.data);
+        if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
+
         // Cost precheck: cloud mode costs credits, BYO keys mode is free
         if (executionMode === "cloud") {
           const creditCost = stemMode === 4
             ? CREDIT_COSTS.VOICE_CONVERT_4STEM
             : CREDIT_COSTS.VOICE_CONVERT_2STEM;
 
-          const creditService = (await import("../services/credits")).getCreditService(storage);
+          const creditService = getCreditService(storage);
 
           try {
             await creditService.deductCredits(userId, creditCost, "Voice conversion (cloud)", {
@@ -124,11 +180,12 @@ export function createVoiceConvertRoutes(storage: IStorage) {
         }
 
         // Create the job record
+        // What was deducted above, so a failed job can be refunded exactly (T1/T2).
+        const creditsCost = executionMode === "cloud"
+          ? (stemMode === 4 ? CREDIT_COSTS.VOICE_CONVERT_4STEM : CREDIT_COSTS.VOICE_CONVERT_2STEM)
+          : 0;
         const job = await storage.createVoiceConvertJob(userId, {
-          // What was deducted above, so a failed job can be refunded exactly (T1/T2).
-          creditsCost: executionMode === "cloud"
-            ? (stemMode === 4 ? CREDIT_COSTS.VOICE_CONVERT_4STEM : CREDIT_COSTS.VOICE_CONVERT_2STEM)
-            : 0,
+          creditsCost,
           voiceId,
           sourceUrl,
           sourceFileName: sourceFileName ?? null,
@@ -136,11 +193,23 @@ export function createVoiceConvertRoutes(storage: IStorage) {
           provider,
           pitchCorrect,
           executionMode,
+        }).catch(async (err) => {
+          // Paid for a job that never came to exist.
+          if (creditsCost > 0) {
+            await getCreditService(storage).addCredits(
+              userId, creditsCost, CreditTransactionType.REFUND, "Refund: voice conversion could not start",
+            );
+          }
+          throw err;
         });
 
         // Enqueue for async processing
-        jobQueue.enqueue(storage, job.id).catch((err) => {
+        jobQueue.enqueue(storage, job.id).catch(async (err) => {
           console.error(`[VoiceConvert] Failed to enqueue job ${job.id}:`, err);
+          await storage.updateVoiceConvertJob(job.id, {
+            status: "failed", error: "The conversion could not start. You were not charged.", completedAt: new Date(),
+          }).catch(() => {});
+          await refundFailedVoiceJob(storage, job);
         });
 
         return res.status(201).json({
@@ -150,8 +219,7 @@ export function createVoiceConvertRoutes(storage: IStorage) {
         });
       } catch (error) {
         console.error("[VoiceConvert] Job submission error:", error);
-        const message = error instanceof Error ? error.message : "Job submission failed";
-        return res.status(500).json({ success: false, message });
+        return res.status(500).json({ success: false, message: "The conversion could not start. You were not charged." });
       }
     },
   );
@@ -344,7 +412,7 @@ export function createVoiceConvertRoutes(storage: IStorage) {
           ? CREDIT_COSTS.VOICE_CONVERT_4STEM
           : CREDIT_COSTS.VOICE_CONVERT_2STEM;
 
-        const creditService = (await import("../services/credits")).getCreditService(storage);
+        const creditService = getCreditService(storage);
         const balance = await creditService.getBalance(req.userId!);
 
         return res.json({
@@ -471,11 +539,11 @@ export function createVoiceConvertRoutes(storage: IStorage) {
           replicate: { available: replicateConfigured, type: "cloud" as const, label: "Stem Separation (Replicate)" },
           replicateRvc: { available: replicateConfigured, type: "cloud" as const, label: "Voice Conversion (RVC Cloud)" },
           elevenlabs: { available: elevenlabsConfigured, type: "cloud" as const, label: "Voice Conversion (ElevenLabs)" },
-          rvc: { available: rvc.available, type: "local" as const, label: "Voice Conversion (RVC Local)", url: rvc.url },
+          rvc: { available: rvc.available, type: "local" as const, label: "Voice Conversion (RVC Local)" },
           audioAnalysis: { available: audioAnalysis.available, type: "local" as const, label: "Pitch Correction", gpu: audioAnalysis.gpu },
         };
 
-        const canRunCloud = replicateConfigured && (elevenlabsConfigured || replicateConfigured);
+        const canRunCloud = replicateConfigured && elevenlabsConfigured;
         const canRunLocal = replicateConfigured && rvc.available;
 
         return res.json({
@@ -504,21 +572,18 @@ export function createVoiceConvertRoutes(storage: IStorage) {
         const { name, description } = req.body;
         const files = req.files as Express.Multer.File[] | undefined;
 
-        if (!name || typeof name !== "string" || name.trim().length === 0) {
-          return res.status(400).json({ success: false, message: "Voice name is required" });
+        if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
+          return res.status(400).json({ success: false, message: "Give the voice a name of up to 100 letters" });
+        }
+        if (description !== undefined && (typeof description !== "string" || description.length > 500)) {
+          return res.status(400).json({ success: false, message: "The description can be up to 500 letters" });
         }
 
         if (!files || files.length === 0) {
           return res.status(400).json({ success: false, message: "At least one audio recording is required" });
         }
 
-        // Resolve ElevenLabs API key — prefer user's BYO key, fall back to platform key
-        let apiKey = process.env.ELEVENLABS_API_KEY || "";
-        if (req.userId) {
-          const keyService = getUserApiKeyService(storage);
-          const userKey = await keyService.getDecryptedKey(req.userId, "elevenlabs");
-          if (userKey) apiKey = userKey;
-        }
+        const { apiKey, shared } = await elevenLabsKey(req.userId!);
 
         if (!apiKey) {
           return res.status(503).json({
@@ -527,10 +592,21 @@ export function createVoiceConvertRoutes(storage: IStorage) {
           });
         }
 
+        if (shared && !isSiteOwner(req)) {
+          const mine = (await listAccountVoices(apiKey)).filter((v) => isOwnClone(v, req.userId!));
+          if (mine.length >= MAX_SHARED_CLONES) {
+            return res.status(409).json({
+              success: false,
+              message: `You already have ${mine.length} cloned voices here. Add your own ElevenLabs key to make more.`,
+            });
+          }
+        }
+
         // Build multipart form for ElevenLabs
         const form = new FormData();
         form.append("name", name.trim());
         if (description) form.append("description", description);
+        form.append("labels", ownerLabels(req.userId!));
 
         for (const file of files) {
           const ext = file.originalname?.split(".").pop()?.toLowerCase() || "wav";
@@ -559,12 +635,10 @@ export function createVoiceConvertRoutes(storage: IStorage) {
         });
 
         if (!elResponse.ok) {
-          const errText = await elResponse.text();
-          console.error(`[VoiceClone] ElevenLabs error ${elResponse.status}:`, errText);
-          return res.status(elResponse.status).json({
-            success: false,
-            message: `ElevenLabs error: ${errText}`,
-          });
+          const reason = await elevenLabsReason(elResponse);
+          console.error(`[VoiceClone] ElevenLabs error ${elResponse.status}:`, reason);
+          // 502, not their 401: that would sign the user out of this site.
+          return res.status(502).json({ success: false, message: `ElevenLabs: ${reason}` });
         }
 
         const result = await elResponse.json() as { voice_id: string; requires_verification?: boolean };
@@ -589,12 +663,7 @@ export function createVoiceConvertRoutes(storage: IStorage) {
     requireAuth(),
     async (req: Request, res: Response) => {
       try {
-        let apiKey = process.env.ELEVENLABS_API_KEY || "";
-        if (req.userId) {
-          const keyService = getUserApiKeyService(storage);
-          const userKey = await keyService.getDecryptedKey(req.userId, "elevenlabs");
-          if (userKey) apiKey = userKey;
-        }
+        const { apiKey, shared } = await elevenLabsKey(req.userId!);
 
         // An empty list is still a 200 — a settings problem is not a failed
         // query — but the REASON has to ride along. Without it every failure
@@ -610,32 +679,13 @@ export function createVoiceConvertRoutes(storage: IStorage) {
           );
         }
 
-        const elResponse = await fetch("https://api.elevenlabs.io/v1/voices", {
-          headers: { "xi-api-key": apiKey },
-        });
-
-        if (!elResponse.ok) {
-          // ElevenLabs puts the useful sentence in detail.message — e.g. the
-          // key ID vs key mix-up, which is otherwise indistinguishable from a
-          // revoked key.
-          let reason = `ElevenLabs returned ${elResponse.status} ${elResponse.statusText}`;
-          try {
-            const body = (await elResponse.json()) as any;
-            const detail = body?.detail;
-            const message = typeof detail === "string" ? detail : detail?.message;
-            if (typeof message === "string" && message.trim()) reason = message;
-          } catch {
-            // Non-JSON body — the status line above is all we have.
-          }
-          return noVoices(reason);
-        }
-
-        const data = await elResponse.json() as { voices: Array<{ voice_id: string; name: string; category: string; labels?: Record<string, string> }> };
-        const voices = (data.voices || []).map((v) => ({
+        const all = await listAccountVoices(apiKey);
+        const visible = shared && !isSiteOwner(req) ? all.filter((v) => canUseSharedVoice(v, req.userId!)) : all;
+        const voices = visible.map((v) => ({
           voiceId: v.voice_id,
           name: v.name,
           category: v.category,
-          labels: v.labels || {},
+          labels: publicLabels(v),
         }));
 
         return res.json({ success: true, voices });

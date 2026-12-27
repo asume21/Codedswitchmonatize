@@ -34,7 +34,7 @@ import { duplicateTrackData } from "@/lib/trackClone";
 import { useRenderCounter } from "@/lib/perf/useRenderCounter";
 import { apiRequest } from "@/lib/queryClient";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
-import { useMIDI } from "@/hooks/use-midi";
+import { useMIDI, useMidiActiveNotes } from "@/hooks/use-midi";
 import { 
   Note, 
   Track, 
@@ -219,13 +219,14 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   const recordRef = useRef({ on: (_key: string, _note: string, _octave: number, _velocity: number) => {}, off: (_key: string) => {} });
   const {
     isConnected: midiConnected,
-    activeNotes: midiActiveNotes,
     updateSettings: updateMIDISettings
   } = useMIDI({
     onNoteOn: (midi, velocity) => recordRef.current.on(`midi${midi}`, NOTE_NAMES[midi % 12], Math.floor(midi / 12) - 1, velocity),
     onNoteOff: (midi) => recordRef.current.off(`midi${midi}`),
   });
   
+  const midiActiveNotes = useMidiActiveNotes();
+
   // State - sync with transport context
   const [internalIsPlaying, setInternalIsPlaying] = useState(false);
   const isPlaying = propIsPlaying !== undefined ? propIsPlaying : internalIsPlaying;
@@ -444,7 +445,8 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
 
   // Update MIDI channel setting when changed
   useEffect(() => {
-    updateMIDISettings({ activeChannel: midiChannel });
+    updateMIDISettings({ channel: midiChannel });
+    return () => updateMIDISettings({ channel: 0 });
   }, [midiChannel, updateMIDISettings]);
 
   // Listen for notes from the AI editor bridge

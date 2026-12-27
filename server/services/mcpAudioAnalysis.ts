@@ -1,10 +1,12 @@
 /**
  * PCM Audio Analyzer
  *
- * Runs offline analysis on a Float32Array of mono PCM samples.
- * All frequency-domain work uses a simple DFT on 512-sample frames
- * (no external FFT library needed for this resolution).
+ * WebEar's measurements, over the whole recording.
  */
+
+import type { ChannelFacts } from './audioDecode'
+import { deviations, findKicks, fitGrid, spread } from './rhythm'
+import { hann, measureKey, measureOnsets, measureTempo, pacer, pickHits, spectrum } from './songMeasure'
 
 export interface BandEnergy {
   sub:     number  // 20–80 Hz
@@ -26,6 +28,12 @@ export interface AudioAnalysisReport {
   peakDb:                number
   clippedSampleCount:    number
   clippingPercent:       number
+  /** From the original channels; null when only mono samples were given. */
+  loudnessLufs:          number | null
+  loudnessRangeLu:       number | null
+  truePeakDb:            number | null
+  stereoWidth:           number | null
+  phaseCorrelation:      number | null
 
   // Tonality
   spectralCentroidHz:    number   // < 1.5kHz = muddy, 3–5kHz = balanced, > 6kHz = harsh
@@ -40,8 +48,12 @@ export interface AudioAnalysisReport {
 
   // Rhythm
   estimatedBpm:          number | null
+  estimatedKey:          string | null
   onsetCount:            number
-  onsetTimingStdDevMs:   number   // low = tight, high = erratic
+  /** How far hits stray from the beat's sixteenths (from an even spacing when there is no beat). */
+  onsetTimingStdDevMs:   number
+  /** Where the kicks are, in ms, for the groove score. */
+  kickTimesMs:           number[]
 
   // Quick diagnostics
   isSilent:              boolean
@@ -50,36 +62,6 @@ export interface AudioAnalysisReport {
 
   // Human-readable summary
   summary:               string
-}
-
-// ── Simple DFT for a single frame ─────────────────────────────────────────────
-
-function computeSpectrum(frame: Float32Array, _sampleRate: number): Float32Array {
-  const N = frame.length
-  const halfN = Math.floor(N / 2)
-  const mag = new Float32Array(halfN)
-
-  for (let k = 0; k < halfN; k++) {
-    let re = 0
-    let im = 0
-    const angle = (2 * Math.PI * k) / N
-    for (let n = 0; n < N; n++) {
-      re += frame[n] * Math.cos(angle * n)
-      im -= frame[n] * Math.sin(angle * n)
-    }
-    mag[k] = Math.sqrt(re * re + im * im) / N
-  }
-
-  return mag
-}
-
-function hfc(frame: Float32Array): number {
-  // High-frequency content: weight each sample by its index squared
-  // (approximation without FFT — emphasises transients)
-  let h = 0
-  const N = frame.length
-  for (let i = 0; i < N; i++) h += frame[i] * frame[i] * (i / N)
-  return h
 }
 
 // ── BPM estimation via onset autocorrelation ──────────────────────────────────
@@ -127,17 +109,14 @@ function estimateBpm(onsetTimesMs: number[]): number | null {
   return bestBpm > 0 ? bestBpm : null
 }
 
-function stdDev(values: number[]): number {
-  if (values.length < 2) return 0
-  const mean = values.reduce((a, b) => a + b, 0) / values.length
-  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length
-  return Math.sqrt(variance)
-}
+// Digital silence is minus infinity, which JSON cannot carry.
+const SILENCE_DB = -120
 
 // ── Main analysis entry point ─────────────────────────────────────────────────
 
-export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnalysisReport {
+export async function analyzePcm(samples: Float32Array, sampleRate: number, facts?: ChannelFacts): Promise<AudioAnalysisReport> {
   const N = samples.length
+  if (!N) throw new Error('There is no sound to analyze')
   const durationSeconds = N / sampleRate
 
   // ── Loudness ───────────────────────────────────────────────────────────────
@@ -145,6 +124,7 @@ export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnal
   let peak = 0
   let dcSum = 0
   let clipped = 0
+  let flat = 0
 
   for (let i = 0; i < N; i++) {
     const s = samples[i]
@@ -152,58 +132,54 @@ export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnal
     dcSum += s
     const abs = Math.abs(s)
     if (abs > peak) peak = abs
-    if (abs >= 0.99) clipped++
+    // One full-scale sample is a peak; three in a row is a flattened wave.
+    if (abs >= 0.99) { flat++; clipped += flat === 3 ? 3 : flat > 3 ? 1 : 0 } else flat = 0
+  }
+  if (facts) {
+    peak = facts.peak
+    clipped = facts.clippedSamples
   }
 
   const rmsLinear = Math.sqrt(sumSq / N)
-  const rmsDb     = rmsLinear > 0 ? 20 * Math.log10(rmsLinear) : -Infinity
-  const peakDb    = peak       > 0 ? 20 * Math.log10(peak)      : -Infinity
+  const rmsDb     = rmsLinear > 0 ? Math.max(SILENCE_DB, 20 * Math.log10(rmsLinear)) : SILENCE_DB
+  const peakDb    = peak       > 0 ? Math.max(SILENCE_DB, 20 * Math.log10(peak)) : SILENCE_DB
   const dcOffset  = dcSum / N
-  const clippingPercent = (clipped / N) * 100
+  const clippingPercent = (clipped / (N * (facts?.channels ?? 1))) * 100
   const dynamicRangeDb = peakDb - rmsDb
   const crestFactor = rmsLinear > 0 ? peak / rmsLinear : 0
 
-  // ── Onset detection (HFC-based) ────────────────────────────────────────────
-  const FRAME_SIZE  = 512
-  const HOP_SIZE    = 256
-  const HFC_THRESH  = 0.003
-  const MIN_GAP_MS  = 60
-
-  const onsetTimesMs: number[] = []
-  let prevHfc = 0
-  let lastOnsetMs = -Infinity
-
-  for (let offset = 0; offset + FRAME_SIZE <= N; offset += HOP_SIZE) {
-    const frame   = samples.slice(offset, offset + FRAME_SIZE)
-    const h       = hfc(frame)
-    const delta   = Math.max(0, h - prevHfc)
-    const nowMs   = (offset / sampleRate) * 1000
-
-    if (delta > HFC_THRESH && nowMs - lastOnsetMs > MIN_GAP_MS) {
-      onsetTimesMs.push(nowMs)
-      lastOnsetMs = nowMs
-    }
-
-    prevHfc = h
-  }
+  // ── Hits ───────────────────────────────────────────────────────────────────
+  const onsets = await measureOnsets(samples, sampleRate)
+  const hits = pickHits(onsets)
+  const onsetTimesMs = hits.map((h) => h.ms)
 
   const iois = onsetTimesMs.slice(1).map((t, i) => t - onsetTimesMs[i])
-  const onsetTimingStdDevMs = stdDev(iois)
-  const estimatedBpmValue = estimateBpm(onsetTimesMs)
+  // The gaps between hits are the fallback for a clip too short to measure.
+  const kicksMs = findKicks(samples, sampleRate, onsetTimesMs)
+  const estimatedBpmValue = measureTempo(onsets, kicksMs) ?? estimateBpm(onsetTimesMs)
+  const estimatedKey = await measureKey(samples, sampleRate)
+  // A busy rhythm has uneven gaps and can still be dead on the beat.
+  const onsetTimingStdDevMs = estimatedBpmValue && onsetTimesMs.length > 3
+    ? spread(deviations(onsetTimesMs, fitGrid(onsetTimesMs, estimatedBpmValue, 0.004)))
+    : spread(iois)
 
   // ── Spectral centroid + band energy ────────────────────────────────────────
-  const NUM_SPECTRAL_FRAMES = Math.min(8, Math.floor(N / FRAME_SIZE))
+  const SPECTRUM_SIZE = 4096
+  const window = hann(SPECTRUM_SIZE)
+  const breathe = pacer()
+  const lastStart = N - SPECTRUM_SIZE
+  const looks = Math.max(1, Math.min(600, Math.floor(N / SPECTRUM_SIZE)))
   let centroidSum = 0
   const bandSums = { sub: 0, bass: 0, lowMid: 0, highMid: 0, high: 0 }
   let totalMag = 0
 
-  for (let fi = 0; fi < NUM_SPECTRAL_FRAMES; fi++) {
-    const offset = Math.floor((fi / NUM_SPECTRAL_FRAMES) * (N - FRAME_SIZE))
-    const frame  = samples.slice(offset, offset + FRAME_SIZE)
-    const mag    = computeSpectrum(frame, sampleRate)
-    const binHz  = sampleRate / FRAME_SIZE
+  for (let look = 0; look < looks && lastStart >= 0; look++) {
+    await breathe()
+    const at    = looks === 1 ? 0 : Math.floor((look / (looks - 1)) * lastStart)
+    const mag   = spectrum(samples, at, SPECTRUM_SIZE, window)
+    const binHz = sampleRate / SPECTRUM_SIZE
 
-    for (let k = 0; k < mag.length; k++) {
+    for (let k = Math.ceil(20 / binHz); k < mag.length; k++) {
       const freq = k * binHz
       const m    = mag[k]
       centroidSum += freq * m
@@ -239,6 +215,10 @@ export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnal
     parts.push('Audio is silent — nothing was captured or the app was not producing audio.')
   } else {
     parts.push(`Loudness: ${rmsDb.toFixed(1)} dBFS RMS, peak ${peakDb.toFixed(1)} dBFS.`)
+    if (facts?.loudnessLufs != null) parts.push(`Streaming loudness: ${facts.loudnessLufs.toFixed(1)} LUFS (services play at about -14).`)
+    if (facts?.channels === 1) parts.push('It is in mono.')
+    else if (facts && facts.phaseCorrelation < 0) parts.push('⚠ Left and right cancel: parts vanish on a phone or a mono speaker.')
+    else if (facts) parts.push(`Stereo width: ${facts.stereoWidth < 0.05 ? 'narrow' : facts.stereoWidth < 0.3 ? 'normal' : 'wide'}.`)
 
     if (hasClipping) parts.push(`⚠ Clipping detected on ${clippingPercent.toFixed(2)}% of samples — gain staging issue.`)
     if (hasDcOffset) parts.push(`⚠ DC offset ${dcOffset.toFixed(4)} — possible filter or gain bug.`)
@@ -250,11 +230,13 @@ export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnal
 
     parts.push(`Band mix — sub: ${(bandEnergy.sub*100).toFixed(0)}% | bass: ${(bandEnergy.bass*100).toFixed(0)}% | mid: ${(bandEnergy.lowMid*100).toFixed(0)}% | hi-mid: ${(bandEnergy.highMid*100).toFixed(0)}% | high: ${(bandEnergy.high*100).toFixed(0)}%.`)
 
+    if (estimatedKey) parts.push(`Key: probably ${estimatedKey}.`)
+
     if (estimatedBpmValue) {
-      parts.push(`Rhythm: estimated ${estimatedBpmValue} BPM, ${onsetTimesMs.length} onsets detected.`)
-      if      (onsetTimingStdDevMs < 5)  parts.push('Timing: very tight (< 5 ms jitter).')
-      else if (onsetTimingStdDevMs < 15) parts.push(`Timing: acceptable (${onsetTimingStdDevMs.toFixed(1)} ms jitter).`)
-      else                               parts.push(`⚠ Timing: loose (${onsetTimingStdDevMs.toFixed(1)} ms jitter) — may feel unsteady.`)
+      parts.push(`Rhythm: estimated ${Math.round(estimatedBpmValue)} BPM, ${onsetTimesMs.length} onsets detected.`)
+      if      (onsetTimingStdDevMs < 10) parts.push('Timing: tight to the beat.')
+      else if (onsetTimingStdDevMs < 20) parts.push(`Timing: relaxed (hits stray ${onsetTimingStdDevMs.toFixed(0)} ms).`)
+      else                               parts.push(`Timing: swung, triplets or loose (hits stray ${onsetTimingStdDevMs.toFixed(0)} ms from straight sixteenths).`)
     } else {
       parts.push('Rhythm: no clear beat detected (ambient / textural audio).')
     }
@@ -270,14 +252,21 @@ export function analyzePcm(samples: Float32Array, sampleRate: number): AudioAnal
     peakDb,
     clippedSampleCount: clipped,
     clippingPercent,
+    loudnessLufs: facts?.loudnessLufs ?? null,
+    loudnessRangeLu: facts?.loudnessRangeLu ?? null,
+    truePeakDb: facts?.truePeakDb ?? null,
+    stereoWidth: facts?.stereoWidth ?? null,
+    phaseCorrelation: facts?.phaseCorrelation ?? null,
     spectralCentroidHz,
     dcOffset,
     dynamicRangeDb,
     crestFactor,
     bandEnergy,
-    estimatedBpm: estimatedBpmValue,
+    estimatedBpm: estimatedBpmValue === null ? null : Math.round(estimatedBpmValue * 10) / 10,
+    estimatedKey,
     onsetCount: onsetTimesMs.length,
     onsetTimingStdDevMs,
+    kickTimesMs: kicksMs.map((ms) => Math.round(ms * 10) / 10),
     isSilent,
     hasClipping,
     hasDcOffset,

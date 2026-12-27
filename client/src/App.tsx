@@ -432,7 +432,7 @@ function App() {
               <Route path="/code-translator"><Redirect to="/studio/mix?modal=translator" /></Route>
               <Route path="/codebeat-studio"><Redirect to="/" /></Route>
               <Route path="/pro-console"><Redirect to="/" /></Route>
-              <Route path="/midi-controller"><Redirect to="/" /></Route>
+              <Route path="/midi-controller"><Redirect to="/studio/make?modal=midi" /></Route>
               <Route path="/advanced-sequencer"><Redirect to="/" /></Route>
               <Route path="/granular-engine"><Redirect to="/" /></Route>
               <Route path="/wavetable-oscillator"><Redirect to="/" /></Route>

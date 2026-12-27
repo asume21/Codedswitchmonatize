@@ -17,8 +17,8 @@
 
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
-import { spawn } from 'child_process';
 import { analyzePcm } from '../services/mcpAudioAnalysis';
+import { decodeAudio } from '../services/audioDecode';
 import { describeAudio } from '../services/audioDescribe';
 import type { IStorage } from '../storage';
 import { getCreditService } from '../services/credits';
@@ -59,40 +59,6 @@ export function createMcpApiRoutes(storage: IStorage): Router {
     }
 
     return keyRecord.userId;
-  }
-
-  async function decodeWebmToPcm(webmBuffer: Buffer): Promise<{ samples: Float32Array; sampleRate: number }> {
-    const SAMPLE_RATE = 44100;
-    return new Promise((resolve, reject) => {
-      const ff = spawn('ffmpeg', [
-        '-i', 'pipe:0',
-        '-f', 'f32le',
-        '-ac', '1',
-        '-ar', String(SAMPLE_RATE),
-        'pipe:1',
-      ]);
-
-      const chunks: Buffer[] = [];
-      ff.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-      ff.stderr.on('data', () => {});
-
-      ff.stdout.on('end', () => {
-        const combined = Buffer.concat(chunks);
-        const aligned = combined.buffer.slice(
-          combined.byteOffset,
-          combined.byteOffset + combined.byteLength
-        );
-        resolve({ samples: new Float32Array(aligned), sampleRate: SAMPLE_RATE });
-      });
-
-      ff.on('error', (err) => reject(new Error(`ffmpeg failed: ${err.message}`)));
-      ff.on('close', (code) => {
-        if (code !== 0 && chunks.length === 0) reject(new Error(`ffmpeg exited with code ${code}`));
-      });
-
-      ff.stdin.write(webmBuffer);
-      ff.stdin.end();
-    });
   }
 
   // ─── Key validation endpoint (used by music-theory-mcp and other MCP products) ──
@@ -149,8 +115,8 @@ export function createMcpApiRoutes(storage: IStorage): Router {
     }
 
     try {
-      const decoded = await decodeWebmToPcm(req.file.buffer);
-      const report = analyzePcm(decoded.samples, decoded.sampleRate);
+      const decoded = await decodeAudio(req.file.buffer);
+      const report = await analyzePcm(decoded.samples, decoded.sampleRate, decoded.facts);
 
       // Deduct credits + track usage
       await creditService.deductCredits(userId, cost, 'webear analyze_audio', { tool: 'analyze_audio' });

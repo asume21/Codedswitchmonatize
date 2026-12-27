@@ -2,7 +2,7 @@
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { requireCredits } from "../middleware/requireCredits";
-import { classifyLocalAudioPath } from "../services/audioPathResolver";
+import { classifyLocalAudioPath, isInsideObjectsDir } from "../services/audioPathResolver";
 import { CREDIT_COSTS } from "../services/credits";
 import { transcribeAudio } from "../services/transcriptionService";
 import { sanitizePath } from "../utils/security";
@@ -89,7 +89,7 @@ export function createTranscriptionRoutes(storage: IStorage) {
 
         // Security check to prevent directory traversal
         const resolvedPath = path.resolve(targetPath);
-        if (!resolvedPath.startsWith(path.resolve(LOCAL_OBJECTS_DIR))) {
+        if (!targetPath || !isInsideObjectsDir(resolvedPath)) {
             return sendError(res, 403, "Access denied");
         }
 
@@ -121,7 +121,7 @@ export function createTranscriptionRoutes(storage: IStorage) {
           }
         }
         
-        res.json({ success: true, transcription: result });
+        res.json({ success: true, transcription: typeof result === 'string' ? { text: result } : result });
 
         // Deduct credits after successful transcription
         if (req.creditService && req.creditCost) {

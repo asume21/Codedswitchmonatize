@@ -58,7 +58,7 @@ const CONTROL_PLANE: Array<{ name: string; desc: string; file: string }> = [
   { name: 'Conductor', desc: 'Loads a plan and voices it across the band.', file: 'conductor/Conductor.ts · voicing.ts · duet.ts' },
   { name: 'CSBL compiler', desc: 'Parses beat code into drums, bass and chords.', file: 'csbl/csbl-parser.ts · csblToOrganism.ts' },
   { name: 'Astutely', desc: 'Chat and voice commands sent as organism:command events.', file: 'components/ai/AstutelyChatbot.tsx' },
-  { name: 'Profile', desc: 'Learns the performer’s tendencies across sessions.', file: 'evolution/ProfileEngine.ts' },
+  { name: 'Profile', desc: 'Learns the performer’s tendencies across sessions.', file: 'server/organism/profileService.ts' },
 ]
 
 export function LiveArchitecture() {

@@ -1,7 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo } from 'react';
 import { warnAboutMissingSounds } from '@/lib/soundWarnings';
-import { Redirect, useLocation } from 'wouter';
-import { Mic, Music, Users, FolderOpen, Command, Brain } from 'lucide-react';
+import { Redirect, useLocation, useSearch } from 'wouter';
+import { Mic, Music, Users, FolderOpen, Command, Brain, Piano } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { MIX_EVENTS, holdForMix } from '@/lib/mixEvents';
@@ -10,7 +10,10 @@ import { useIsMobile } from '@/hooks/use-media-query';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 
 import AssistantOverlay from './overlays/AssistantOverlay';
+import MidiOverlay from './overlays/MidiOverlay';
 import TranslatorOverlay from './overlays/TranslatorOverlay';
+import MidiKnobs from './midi/MidiKnobs';
+import { useMidiDevices } from '@/lib/midi/midiInput';
 import { OPEN_COMMAND_PALETTE_EVENT } from '@/components/CommandPalette';
 
 const UnifiedStudioWorkspace = React.lazy(
@@ -46,7 +49,7 @@ const SURFACE_META: Record<Surface, {
   share:   { label: 'SHARE',   icon: Users,      hint: 'Social hub & profiles' },
 };
 
-const OVERLAY_IDS = ['translator', 'assistant'] as const;
+const OVERLAY_IDS = ['translator', 'assistant', 'midi'] as const;
 type OverlayId = (typeof OVERLAY_IDS)[number];
 
 function isSurface(value: string | undefined | null): value is Surface {
@@ -75,7 +78,8 @@ export default function StudioShell() {
   const [location, navigate] = useLocation();
   const isMobile = useIsMobile();
 
-  const search = typeof window !== 'undefined' ? window.location.search : '';
+  // useLocation hears only the path, so an overlay closed in the address stayed on screen.
+  const search = useSearch();
   const surface = parseSurfaceFromPath(location);
   const modal = useMemo(() => {
     const params = new URLSearchParams(search);
@@ -143,6 +147,7 @@ export default function StudioShell() {
         <DesktopSurfaceRail
           active={surface}
           onChange={switchSurface}
+          onMidi={() => openOverlay('midi')}
         />
       )}
 
@@ -161,6 +166,7 @@ export default function StudioShell() {
         <MobileSurfaceTabs active={surface} onChange={switchSurface} />
       )}
 
+      <MidiKnobs />
       <OverlayPortal id={modal} onClose={closeOverlay} />
     </div>
   );
@@ -204,10 +210,13 @@ function SurfaceRouter({ surface }: { surface: Surface }) {
 function DesktopSurfaceRail({
   active,
   onChange,
+  onMidi,
 }: {
   active: Surface;
   onChange: (next: Surface) => void;
+  onMidi: () => void;
 }) {
+  const hasKeyboard = useMidiDevices((s) => s.inputs.length > 0);
   return (
     <nav
       data-testid="studio-shell-rail"
@@ -229,6 +238,11 @@ function DesktopSurfaceRail({
           </li>
         ))}
       </ul>
+      <Button size="sm" variant="ghost" className="gap-2" onClick={onMidi} data-testid="studio-shell-midi" title="MIDI keyboard: keys, pads and knobs">
+        <Piano className="w-4 h-4" />
+        <span className="text-xs tracking-wide">MIDI</span>
+        {hasKeyboard && <span className="w-1.5 h-1.5 rounded-full bg-green-500" aria-label="connected" />}
+      </Button>
       {/* Opens the SAME command palette as Cmd/Ctrl+K — the ⌘K label is now
           truthful (it previously opened the AI Assistant overlay). */}
       <Button
@@ -348,6 +362,7 @@ function OverlayPortal({
     <>
       <AssistantOverlay open={id === 'assistant'} onClose={onClose} />
       <TranslatorOverlay open={id === 'translator'} onClose={onClose} />
+      <MidiOverlay open={id === 'midi'} onClose={onClose} />
     </>
   );
 }

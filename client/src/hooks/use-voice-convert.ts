@@ -121,7 +121,9 @@ export function useMySongs() {
 export function useJobList(limit = 20) {
   return useQuery<{ success: boolean; jobs: VoiceConvertJobSummary[] }>({
     queryKey: ["/api/voice-convert/jobs", `?limit=${limit}`],
-    refetchInterval: 10000,
+    // Only while something is being made.
+    refetchInterval: (query) =>
+      query.state.data?.jobs?.some((job) => job.status !== "done" && job.status !== "failed") ? 5000 : false,
   });
 }
 
@@ -146,6 +148,10 @@ export function useJobSSE(jobId: string | null) {
   const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
+    // The last job's result is not this one's.
+    setStatus(null);
+    setRemixUrl(null);
+    setError(null);
     if (!jobId) return;
 
     // No token in the URL: EventSource cannot set an Authorization header, and
@@ -221,7 +227,6 @@ export interface ServiceStatus {
   available: boolean;
   type: "cloud" | "local";
   label: string;
-  url?: string;
   gpu?: boolean;
 }
 

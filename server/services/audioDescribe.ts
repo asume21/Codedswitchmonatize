@@ -15,9 +15,9 @@
  * NOT here — it cannot accept audio input.
  */
 
-import { spawn } from 'child_process';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import OpenAI from 'openai';
+import { MAX_AUDIO_SECONDS, runFfmpeg, withAudioFile } from './audioDecode';
 
 const DESCRIBE_PROMPT =
   'Describe this audio in detail. What instruments do you hear? What is the ' +
@@ -38,23 +38,18 @@ const GEMINI_MODEL_CANDIDATES = [
 ].filter((m): m is string => Boolean(m));
 const OPENAI_AUDIO_MODEL = process.env.OPENAI_AUDIO_MODEL?.trim() || 'gpt-4o-audio-preview';
 
-/** Transcode any captured audio (webm/opus, etc.) to mono 44.1kHz WAV — the
- *  format both Gemini and OpenAI accept as inline audio. */
-function toWav(buf: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const ff = spawn('ffmpeg', ['-i', 'pipe:0', '-f', 'wav', '-ac', '1', '-ar', '44100', 'pipe:1']);
-    const chunks: Buffer[] = [];
-    ff.stdout.on('data', (c: Buffer) => chunks.push(c));
-    ff.stderr.on('data', () => {});
-    ff.stdout.on('end', () => resolve(Buffer.concat(chunks)));
-    ff.on('error', (e) => reject(new Error(`ffmpeg: ${e.message}`)));
-    ff.on('close', (code) => { if (code !== 0 && chunks.length === 0) reject(new Error(`ffmpeg exited ${code}`)); });
-    ff.stdin.write(buf);
-    ff.stdin.end();
-  });
+/** The whole recording as a small MP3: uncompressed, a song is past the providers' size limit. */
+async function toSmallMp3(input: Buffer | string): Promise<string> {
+  const chunks: Buffer[] = [];
+  await withAudioFile(input, (path) => runFfmpeg([
+    '-i', path, '-vn', '-t', String(MAX_AUDIO_SECONDS),
+    '-ac', '2', '-ar', '44100', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
+  ], (chunk) => chunks.push(chunk)));
+  if (!chunks.length) throw new Error('There is no sound in that file');
+  return Buffer.concat(chunks).toString('base64');
 }
 
-async function describeWithGemini(wavBase64: string, prompt: string): Promise<string> {
+async function describeWithGemini(mp3Base64: string, prompt: string): Promise<string> {
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
   const errors: string[] = [];
   for (const modelName of GEMINI_MODEL_CANDIDATES) {
@@ -62,7 +57,7 @@ async function describeWithGemini(wavBase64: string, prompt: string): Promise<st
       const model = genAI.getGenerativeModel({ model: modelName });
       const result = await model.generateContent([
         { text: prompt },
-        { inlineData: { mimeType: 'audio/wav', data: wavBase64 } },
+        { inlineData: { mimeType: 'audio/mp3', data: mp3Base64 } },
       ]);
       return result.response.text();
     } catch (err: any) {
@@ -76,7 +71,7 @@ async function describeWithGemini(wavBase64: string, prompt: string): Promise<st
   throw new Error(`No Gemini model accepted the request — ${errors.join(' | ')}`);
 }
 
-async function describeWithOpenAI(wavBase64: string, prompt: string): Promise<string> {
+async function describeWithOpenAI(mp3Base64: string, prompt: string): Promise<string> {
   const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
   const result = await openai.chat.completions.create({
     model: OPENAI_AUDIO_MODEL,
@@ -84,7 +79,7 @@ async function describeWithOpenAI(wavBase64: string, prompt: string): Promise<st
       role: 'user',
       content: [
         { type: 'text', text: prompt },
-        { type: 'input_audio', input_audio: { data: wavBase64, format: 'wav' } },
+        { type: 'input_audio', input_audio: { data: mp3Base64, format: 'mp3' } },
       ],
     }],
   });
@@ -108,7 +103,12 @@ export function isAudioDescribeConfigured(): boolean {
  * can say WHICH instruments are fighting there. Defaults to the general
  * description used by describe_audio.
  */
-export async function describeAudio(inputBuffer: Buffer, prompt: string = DESCRIBE_PROMPT): Promise<string> {
+export async function describeAudio(
+  input: Buffer | string,
+  prompt: string = DESCRIBE_PROMPT,
+  /** Off behind free buttons: the OpenAI fallback bills by the minute. */
+  { paidFallback = true }: { paidFallback?: boolean } = {},
+): Promise<string> {
   if (!isAudioDescribeConfigured()) {
     throw new Error(
       'No audio-describe provider configured. Set GEMINI_API_KEY (free at ' +
@@ -116,7 +116,7 @@ export async function describeAudio(inputBuffer: Buffer, prompt: string = DESCRI
     );
   }
 
-  const wavBase64 = (await toWav(inputBuffer)).toString('base64');
+  const mp3Base64 = await toSmallMp3(input);
 
   // Ordered chain: Gemini (free) first, then OpenAI. Try each configured
   // provider; only surface an error if they all fail.
@@ -124,19 +124,19 @@ export async function describeAudio(inputBuffer: Buffer, prompt: string = DESCRI
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      return await describeWithGemini(wavBase64, prompt);
+      return await describeWithGemini(mp3Base64, prompt);
     } catch (err: any) {
       errors.push(`Gemini: ${err?.message ?? err}`);
     }
   }
 
-  if (process.env.OPENAI_API_KEY) {
+  if (paidFallback && process.env.OPENAI_API_KEY) {
     try {
-      return await describeWithOpenAI(wavBase64, prompt);
+      return await describeWithOpenAI(mp3Base64, prompt);
     } catch (err: any) {
       errors.push(`OpenAI: ${err?.message ?? err}`);
     }
   }
 
-  throw new Error(`All audio-describe providers failed — ${errors.join('; ')}`);
+  throw new Error(`All audio-describe providers failed — ${errors.join('; ') || 'none is set up'}`);
 }

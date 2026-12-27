@@ -36,7 +36,8 @@ import { realisticAudio } from '@/lib/realisticAudio';
 import { professionalAudio } from '@/lib/professionalAudio';
 import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { audioBufferToWav } from '@/lib/stemExport';
-import { useMIDI } from '@/hooks/use-midi';
+import { useMIDI, useMidiActiveNotes } from '@/hooks/use-midi';
+import { useMidiKeyboard } from '@/lib/midi/midiKeyboard';
 import {
   Play, Square, RotateCcw, Undo2, Redo2, Shuffle, Send, ChevronDown,
   Copy, Clipboard, Volume2, Disc, Zap, Timer, Settings, X, Music, Drum, Check, Edit2, Save, DownloadCloud, Download
@@ -555,7 +556,11 @@ type ExternalBeatPatternEvent = {
 export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
   const { toast } = useToast();
   const { tempo } = useTransport();
-  const { lastNote, activeNotes, isConnected: midiConnected, setDrumMode } = useMIDI();
+  const keysDown = useMidiActiveNotes();
+  const padsDown = useMidiKeyboard((s) => s.activePads);
+  const activeNotes = new Set([...keysDown, ...padsDown]);
+  const playPadRef = useRef<(note: number, velocity: number) => void>(() => {});
+  const { isConnected: midiConnected, setDrumMode } = useMIDI({ onNoteOn: (note, velocity) => playPadRef.current(note, velocity) });
   const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const pendingBeatGrid = useStudioStore((s) => s.pendingBeatGrid);
   const consumePendingBeatGrid = useStudioStore((s) => s.consumePendingBeatGrid);
@@ -566,6 +571,7 @@ export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
   // so we watch the isActive prop instead.
   useEffect(() => {
     setDrumMode(isActive);
+    return () => setDrumMode(false);
   }, [isActive, setDrumMode]);
 
   const applyExternalBeatPattern = useCallback((detail: ExternalBeatPatternEvent) => {
@@ -1534,24 +1540,19 @@ export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
     }
   };
 
-  // MIDI learning logic
-  useEffect(() => {
-    if (!lastNote || !midiLearnMode || !midiLearnTarget) return;
-    setMidiDrumMapping(prev => ({ ...prev, [lastNote.note]: midiLearnTarget }));
-    setMidiLearnMode(false);
-    setMidiLearnTarget(null);
-    toast({ title: 'MIDI Command Captured', description: `${MIDI_NOTE_NAMES[lastNote.note]} mapped to ${midiLearnTarget}` });
-  }, [lastNote, midiLearnMode, midiLearnTarget, toast]);
-
-  // MIDI trigger logic — only active when Beat Lab tab is the foreground view
-  useEffect(() => {
-    if (!lastNote || midiLearnMode || !isActive) return;
-    const drumId = midiDrumMapping[lastNote.note];
-    if (drumId) {
-      const matchingTrack = tracks.find(t => t.id === drumId);
-      playSound(drumId, lastNote.velocity, matchingTrack?.volume ?? 80);
+  // Pads: learn one, or play it. A hit is an event, so two at once both sound.
+  playPadRef.current = (note, velocity) => {
+    if (!isActive) return;
+    if (midiLearnMode && midiLearnTarget) {
+      setMidiDrumMapping(prev => ({ ...prev, [note]: midiLearnTarget }));
+      setMidiLearnMode(false);
+      setMidiLearnTarget(null);
+      toast({ title: 'MIDI Command Captured', description: `${MIDI_NOTE_NAMES[note]} mapped to ${midiLearnTarget}` });
+      return;
     }
-  }, [lastNote, midiDrumMapping, midiLearnMode, isActive, playSound, tracks]);
+    const drumId = midiLearnMode ? undefined : midiDrumMapping[note];
+    if (drumId) playSound(drumId, velocity, tracks.find(t => t.id === drumId)?.volume ?? 80);
+  };
 
   return (
     <Card className="bg-white/5 border-white/10 backdrop-blur-xl rounded-3xl relative overflow-hidden shadow-2xl group p-6">

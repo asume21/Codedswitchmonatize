@@ -5,6 +5,7 @@ import helmet from "helmet";
 import { registerRoutes } from "./routes";
 import { mountApprovedSounds } from "./services/approvedSounds";
 import { MemStorage, DatabaseStorage, type IStorage } from "./storage";
+import { guardProcess } from "./processGuards";
 import { currentUser, requireAuthExcept } from "./middleware/auth";
 import { VOICE_CONVERT_STREAM_PATTERN } from "./routes/voiceConvert";
 import { globalLimiter } from "./middleware/rateLimiting";
@@ -14,6 +15,8 @@ import { ensureDataRoots } from "./services/localStorageService";
 import { runMigrations } from "./migrations/runMigrations";
 import { songOgMeta } from "./utils/songOgMeta";
 import { injectOgMeta } from "./utils/ogInject";
+
+guardProcess((info, message) => console.error(message, info));
 
 // Env validation lives in validateEnv() below — a single checklist rather than
 // scattered ifs. Four separate top-of-file checks (SESSION_SECRET,

@@ -12,7 +12,9 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useTracks } from "@/hooks/useTracks";
-import { apiRequest } from "@/lib/queryClient";
+import { ApiError, apiRequest } from "@/lib/queryClient";
+import { transcribeSong as requestTranscription, whyItFailed } from "@/lib/transcribeSong";
+import { CreditBadge } from "@/components/ui/CreditBadge";
 import type { Song } from "../../../../shared/schema";
 
 interface SongUploadPanelProps {
@@ -65,50 +67,18 @@ export function SongUploadPanel({ onTranscriptionComplete, onSongUploaded }: Son
     setIsTranscribing(true);
 
     try {
-      const audioUrl = song.accessibleUrl || song.originalUrl || (song as any).songURL;
-      if (!audioUrl) {
-        toast({
-          title: "Transcription Failed",
-          description: "No audio URL available for this song.",
-          variant: "destructive",
-        });
-        return null;
-      }
-
-      const response = await apiRequest("POST", "/api/transcribe", {
-        fileUrl: audioUrl,
-      });
-      const data = await response.json();
-
-      if (data.transcription && data.transcription.text) {
-        const text = data.transcription.text as string;
-        toast({
-          title: "Transcription Complete",
-          description: "Lyrics have been transcribed successfully.",
-        });
-
-        if (onTranscriptionComplete) {
-          onTranscriptionComplete({
-            songId,
-            songName: song.name || "Untitled Song",
-            lyrics: text,
-          });
-        }
-
+      const text = await requestTranscription(song);
+      if (text) {
+        toast({ title: "Transcription Complete", description: "The words are in your lyrics." });
+        onTranscriptionComplete?.({ songId, songName: song.name || "Untitled Song", lyrics: text });
         return text;
       }
-
-      toast({
-        title: "Transcription Failed",
-        description: "Transcription finished but no text was returned.",
-        variant: "destructive",
-      });
+      toast({ title: "No words found", description: "The song is saved, but there were no lyrics to write down." });
       return null;
     } catch (error) {
       console.error("Transcription error:", error);
 
-      const message = (error as Error)?.message || "";
-      const statusCode = parseInt(message.split(":")[0], 10);
+      const statusCode = error instanceof ApiError ? error.status : 0;
 
       if (statusCode === 401) {
         setCreditsDialogReason("auth");
@@ -119,7 +89,7 @@ export function SongUploadPanel({ onTranscriptionComplete, onSongUploaded }: Son
       } else {
         toast({
           title: "Transcription Failed",
-          description: "Could not transcribe the song. Please try again.",
+          description: whyItFailed(error),
           variant: "destructive",
         });
       }
@@ -297,7 +267,7 @@ export function SongUploadPanel({ onTranscriptionComplete, onSongUploaded }: Son
               onGetUploadParameters={getUploadParameters}
               onComplete={handleUploadComplete}
             >
-              Upload Song
+              Upload & transcribe <CreditBadge operation="TRANSCRIPTION" className="ml-2" />
             </SimpleFileUploader>
           </div>
           {uploadContext && (

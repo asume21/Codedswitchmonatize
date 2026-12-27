@@ -118,9 +118,12 @@ export class StemSeparationService {
     options: {
       model?: 'htdemucs' | 'htdemucs_ft' | 'htdemucs_6s';
       twoStems?: boolean; // If true, only vocals + instrumental
+      /** Run on this Replicate account instead of the site's. */
+      apiToken?: string;
     } = {}
   ): Promise<StemSeparationResult> {
     const { model = 'htdemucs', twoStems = false } = options;
+    const apiToken = options.apiToken || this.apiToken;
     
     // Check if file exists
     if (!fs.existsSync(filePath)) {
@@ -140,7 +143,7 @@ export class StemSeparationService {
       };
     }
 
-    if (!this.apiToken) {
+    if (!apiToken) {
       return {
         success: false,
         error: 'REPLICATE_API_TOKEN not configured. Please add your Replicate API token.'
@@ -169,7 +172,7 @@ export class StemSeparationService {
       const predictionResponse = await fetch(`${this.apiUrl}/predictions`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiToken}`,
+          'Authorization': `Bearer ${apiToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
@@ -209,7 +212,7 @@ export class StemSeparationService {
 
         const statusResponse = await fetch(`${this.apiUrl}/predictions/${predictionId}`, {
           headers: {
-            'Authorization': `Bearer ${this.apiToken}`,
+            'Authorization': `Bearer ${apiToken}`,
           },
         });
 

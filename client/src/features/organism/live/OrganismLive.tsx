@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { connectMidi, midiNoteName, useMidiDevices } from '@/lib/midi/midiInput'
 import * as Tone from 'tone'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
@@ -113,11 +114,21 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   )
   const [activeScene, setActiveScene] = useLiveSetting('activeScene')
   const [midiOut, setMidiOut] = useState(false)
-  const [midiStatus, setMidiStatus] = useState('No MIDI connected')
+  const midiDevices = useMidiDevices()
+  const lastMidiNote = midiDevices.lastNote
+  const midiStatus = !midiDevices.supported ? 'This browser cannot use MIDI'
+    : midiDevices.status === 'blocked' ? 'The browser is blocking MIDI'
+    : !midiDevices.inputs.length && !midiDevices.outputs.length ? 'No MIDI connected'
+    : `In: ${midiDevices.inputs.map((d) => d.name).join(', ') || 'none'} · Out: ${midiDevices.outputs[0]?.name ?? 'none'}${lastMidiNote === null ? '' : ` · ${midiNoteName(lastMidiNote)}`}`
   const [sendingToMix, setSendingToMix] = useState(false)
 
   const tapsRef = useRef<number[]>([])
   const midiOutPortRef = useRef<any>(null)
+  const midiOutId = midiDevices.outputs[0]?.id
+  useEffect(() => {
+    midiOutPortRef.current = null
+    if (midiOutId) void connectMidi().then((midi) => { midiOutPortRef.current = midi.outputs.get(midiOutId) ?? null })
+  }, [midiOutId])
 
   const isRunning = Boolean(organism?.isRunning)
 
@@ -557,32 +568,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   const handleConnectMidi = useCallback(async () => {
     if (!organism) return
     organism.setInputSource('midi')
-    if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') {
-      setMidiStatus('Web MIDI not supported in this browser')
-      return
-    }
-    try {
-      const access = await navigator.requestMIDIAccess()
-      const inputs = Array.from(access.inputs.values())
-      const outputs = Array.from(access.outputs.values())
-      midiOutPortRef.current = outputs[0] ?? null
-      inputs.forEach((inp) => {
-        inp.onmidimessage = (msg: MIDIMessageEvent) => {
-          const data = msg.data
-          if (!data || data.length < 3) return
-          if ((data[0] & 0xf0) === 0x90 && data[2] > 0) {
-            const noteName = `${NOTE_NAMES[data[1] % 12]}${Math.floor(data[1] / 12) - 1}`
-            setMidiStatus(`MIDI in: ${noteName}`)
-          }
-        }
-      })
-      const inNames = inputs.map((i) => i.name).filter(Boolean).join(', ') || 'none'
-      const outName = outputs[0]?.name || 'none'
-      setMidiStatus(`In: ${inNames} · Out: ${outName}`)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setMidiStatus(`MIDI blocked: ${msg}`)
-    }
+    await connectMidi().catch(() => {}) // the status line says what went wrong
   }, [organism])
 
   const handleSendBeatToMix = useCallback(async () => {

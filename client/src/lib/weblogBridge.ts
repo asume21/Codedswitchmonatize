@@ -6,6 +6,7 @@
  * bundles captured logs and status reports, and posts the report.
  */
 
+import { reportCaptureFailure } from './captureFailure';
 declare global {
   interface Window {
     __weblogStatus?: WebLogBridgeStatus;
@@ -55,17 +56,27 @@ function log(msg: string) {
   console.debug(`[weblog-bridge] ${msg}`);
 }
 
-function pushLog(type: ConsoleLogEntry['type'], args: any[]) {
-  const message = args.map((arg) => {
-    if (typeof arg === 'object') {
-      try {
-        return JSON.stringify(arg);
-      } catch {
-        return String(arg);
-      }
-    }
+/**
+ * A short form of anything logged. This runs on every console call, beside the
+ * music, so a big object is cut off early rather than spelled out in full.
+ */
+export function briefly(arg: unknown): string {
+  if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
+  if (typeof arg !== 'object' || arg === null) return String(arg);
+  let left = 60;
+  try {
+    return JSON.stringify(arg, (_key, value) => {
+      if (left-- <= 0) return undefined;
+      if (value instanceof Error) return `${value.name}: ${value.message}`;
+      return typeof value === 'string' ? value.slice(0, 200) : value;
+    });
+  } catch {
     return String(arg);
-  }).join(' ');
+  }
+}
+
+function pushLog(type: ConsoleLogEntry['type'], args: any[]) {
+  const message = args.map(briefly).join(' ').slice(0, 2000);
 
   logBuffer.push({ type, message, timestamp: Date.now() });
   if (logBuffer.length > MAX_LOGS) {
@@ -163,7 +174,7 @@ async function resolveWebLogApiKey(): Promise<string | null> {
 }
 
 async function doCapture(captureId: string, durationMs: number): Promise<void> {
-  if (isCapturing) return;
+  if (isCapturing) return reportCaptureFailure('weblog', captureId, 'The tab is already capturing. Try again when it is done.');
   isCapturing = true;
   log(`Recording console logs & state over next ${durationMs}ms...`);
 
@@ -178,8 +189,9 @@ async function doCapture(captureId: string, durationMs: number): Promise<void> {
 
     // App state snapshot indicators
     const audioState = (window as any).__audioDebug?.status?.() || 'unknown';
-    const isPlaying = (window as any).Tone?.Transport?.state === 'started';
-    const activeBpm = (window as any).Tone?.Transport?.bpm?.value || 120;
+    const transport = window.__audioDebug?.transport();
+    const isPlaying = transport?.playing ?? false;
+    const activeBpm = transport?.bpm ?? 0;
 
     const report = {
       captureId,
@@ -211,6 +223,7 @@ async function doCapture(captureId: string, durationMs: number): Promise<void> {
     log(`WebLog diagnostics snapshot uploaded. Capture ID: ${captureId}`);
   } catch (err: any) {
     console.error('[weblog-bridge] Console capture failed:', err);
+    await reportCaptureFailure('weblog', captureId, err);
   } finally {
     isCapturing = false;
   }

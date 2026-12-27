@@ -92,7 +92,7 @@ async function profileClip(clip: LoopClip): Promise<LoopProfile | null> {
 
   // 2. MEASURE (DSP)
   const pcm = await decodeToF32(path)
-  const r = analyzePcm(pcm, 44100)
+  const r = await analyzePcm(pcm, 44100)
 
   // Normalize the raw metrics into the 0–1 dials the arranger reasons over.
   const energy = clamp01((r.rmsDb + 30) / 24)               // ~ -30dB→0, -6dB→1

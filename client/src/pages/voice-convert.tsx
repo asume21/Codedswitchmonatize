@@ -22,6 +22,7 @@ import {
   XCircle,
   Clock,
   Play,
+  Download,
   Trash2,
   Plus,
   Eye,
@@ -125,13 +126,28 @@ function JobCard({
         </div>
         {job.remixUrl && job.status === "done" && (
           <Button size="sm" variant="ghost" className="shrink-0" asChild>
-            <a href={job.remixUrl} target="_blank" rel="noopener noreferrer">
+            <a href={job.remixUrl} target="_blank" rel="noopener noreferrer" aria-label="Play the finished song" onClick={(e) => e.stopPropagation()}>
               <Play className="w-4 h-4" />
             </a>
           </Button>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** One result: play it here, or save it. */
+function Track({ label, url }: { label: string; url: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-xs mb-1">
+        <span className="text-white/70">{label}</span>
+        <a href={url} download className="flex items-center gap-1 text-cyan-400 hover:underline" aria-label={`Download ${label}`}>
+          <Download className="w-3 h-3" /> Download
+        </a>
+      </div>
+      <audio controls preload="none" className="w-full h-9" src={url} />
+    </div>
   );
 }
 
@@ -142,6 +158,16 @@ function JobDetailPanel({ jobId }: { jobId: string }) {
   const liveStatus = sse.status || job?.status || "queued";
   const liveRemixUrl = sse.remixUrl || job?.remixUrl;
   const liveError = sse.error || job?.error;
+
+  const parts = ([
+    ["New voice", job?.convertedVocalUrl],
+    ["New voice, pitch corrected", job?.correctedVocalUrl],
+    ["Original voice", job?.vocalStemUrl],
+    ["Instrumental", job?.instrumentalStemUrl],
+    ["Drums", job?.drumsStemUrl],
+    ["Bass", job?.bassStemUrl],
+    ["Other instruments", job?.otherStemUrl],
+  ] as const).filter((part): part is [typeof part[0], string] => !!part[1]);
 
   if (!job) {
     return (
@@ -196,41 +222,15 @@ function JobDetailPanel({ jobId }: { jobId: string }) {
         {liveRemixUrl && liveStatus === "done" && (
           <div className="space-y-2">
             <Separator />
-            <p className="text-sm font-medium">Final Remix</p>
-            <audio controls className="w-full" src={liveRemixUrl} />
+            <Track label="Finished song" url={liveRemixUrl} />
           </div>
         )}
 
-        {job.vocalStemUrl && (
-          <div className="space-y-2">
+        {parts.length > 0 && (
+          <div className="space-y-3">
             <Separator />
-            <p className="text-sm font-medium text-white/70">Intermediate Outputs</p>
-            <div className="grid gap-2 text-xs">
-              {job.vocalStemUrl && (
-                <div className="flex items-center gap-2">
-                  <Music className="w-3 h-3 text-cyan-400" />
-                  <span className="text-white/50">Vocal Stem</span>
-                </div>
-              )}
-              {job.instrumentalStemUrl && (
-                <div className="flex items-center gap-2">
-                  <Music className="w-3 h-3 text-purple-400" />
-                  <span className="text-white/50">Instrumental</span>
-                </div>
-              )}
-              {job.convertedVocalUrl && (
-                <div className="flex items-center gap-2">
-                  <Mic2 className="w-3 h-3 text-green-400" />
-                  <span className="text-white/50">Converted Vocal</span>
-                </div>
-              )}
-              {job.correctedVocalUrl && (
-                <div className="flex items-center gap-2">
-                  <CheckCircle className="w-3 h-3 text-yellow-400" />
-                  <span className="text-white/50">Pitch Corrected</span>
-                </div>
-              )}
-            </div>
+            <p className="text-sm font-medium text-white/70">Every part</p>
+            {parts.map(([label, url]) => <Track key={label} label={label} url={url} />)}
           </div>
         )}
       </CardContent>
@@ -507,6 +507,8 @@ export default function VoiceConvertPage() {
   const costData = costCheck.data;
   const jobs = jobListData?.jobs || [];
 
+  const sourceSong = mySongs.find((song) => sourceUrl && (song.url || song.accessibleUrl || song.originalUrl) === sourceUrl);
+
   const handleSubmit = async () => {
     if (!voiceId.trim()) {
       toast({ title: "Error", description: "Voice ID is required", variant: "destructive" });
@@ -521,6 +523,7 @@ export default function VoiceConvertPage() {
       const result = await submitJob.mutateAsync({
         voiceId: voiceId.trim(),
         sourceUrl: sourceUrl.trim(),
+        sourceFileName: sourceSong && songLabel(sourceSong).slice(0, 200),
         stemMode,
         provider,
         pitchCorrect,
@@ -531,6 +534,7 @@ export default function VoiceConvertPage() {
         toast({ title: "Job Submitted", description: `Job ${result.jobId} is now processing.` });
         setSelectedJobId(result.jobId);
         setActiveTab("jobs");
+        costCheck.mutate({ stemMode, executionMode }); // the balance changed
       }
     } catch (err) {
       toast({
@@ -606,7 +610,7 @@ export default function VoiceConvertPage() {
                     one. The text field stays for IDs not on this account. */}
                 <div className="space-y-2">
                   <Label>Target Voice</Label>
-                  {myVoices.length > 0 && (
+                  {provider === "elevenlabs" && myVoices.length > 0 && (
                     <Select value={voiceId} onValueChange={setVoiceId}>
                       <SelectTrigger>
                         <SelectValue placeholder="Choose one of your voices" />
@@ -687,7 +691,8 @@ export default function VoiceConvertPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-2">
+                  {/* RVC needs its own server and a voice model trained for it. */}
+                  {rvcAvailable && <div className="space-y-2">
                     <Label>Provider</Label>
                     <Select
                       value={provider}
@@ -697,14 +702,11 @@ export default function VoiceConvertPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="replicate-rvc">RVC Cloud (~$0.03/run)</SelectItem>
                         <SelectItem value="elevenlabs">ElevenLabs</SelectItem>
-                        <SelectItem value="rvc" disabled={!rvcAvailable}>
-                          RVC (Local){!rvcAvailable ? " - Offline" : ""}
-                        </SelectItem>
+                        <SelectItem value="rvc">RVC</SelectItem>
                       </SelectContent>
                     </Select>
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="flex items-center justify-between">

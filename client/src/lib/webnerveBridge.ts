@@ -6,6 +6,7 @@
  * records performance statistics, and posts the report.
  */
 
+import { reportCaptureFailure } from './captureFailure';
 declare global {
   interface Window {
     __webnerveStatus?: WebNerveBridgeStatus;
@@ -113,7 +114,7 @@ async function resolveWebNerveApiKey(): Promise<string | null> {
 }
 
 async function doCapture(captureId: string, durationMs: number): Promise<void> {
-  if (isCapturing) return;
+  if (isCapturing) return reportCaptureFailure('webnerve', captureId, 'The tab is already capturing. Try again when it is done.');
   isCapturing = true;
   log(`Starting performance timing capture (${durationMs}ms)...`);
 
@@ -195,6 +196,7 @@ async function doCapture(captureId: string, durationMs: number): Promise<void> {
     log(`WebNerve capture uploaded successfully. Capture ID: ${captureId}`);
   } catch (err: any) {
     console.error('[webnerve-bridge] Capture failed:', err);
+    await reportCaptureFailure('webnerve', captureId, err);
   } finally {
     isCapturing = false;
   }

@@ -7,7 +7,11 @@ import { unifiedMusicService } from '../services/unifiedMusicService';
 import { makeAICall } from '../services/grok';
 import { getGenreSpec } from '../ai/knowledge/genreDatabase';
 import { getProgressionsForGenre } from '../ai/knowledge/musicTheory';
+import { advancedLyricAnalyzer } from '../services/advancedLyricAnalyzer';
 import { sanitizePrompt, validateAIOutput } from '../ai/safety/aiSafeguards';
+
+/** A long song is about 5,000. */
+const MAX_LYRICS = 12_000;
 
 // Shared beat fallback — matches router output shape (richer than inline stub format)
 function buildBeatFallback(genreKey: string) {
@@ -26,25 +30,6 @@ function buildBeatFallback(genreKey: string) {
     chords: [{ step: 0, notes: [60, 64, 67], duration: 16 }],
     melody: [],
     isFallback: true,
-  };
-}
-
-function buildAnalysisFallback(lyrics: string) {
-  const wordCount = lyrics ? lyrics.split(/\s+/).length : 0;
-  return {
-    analysis: {
-      sentiment: wordCount > 0 ? 'neutral' : 'unknown',
-      themes: wordCount > 0 ? ['inspiration', 'ambition'] : [],
-      suggestions: [
-        'Add more descriptive imagery to strengthen the narrative.',
-        'Introduce a contrasting bridge section to keep listeners engaged.',
-      ],
-      stats: {
-        wordCount,
-        lineCount: lyrics ? lyrics.split(/\n/).length : 0,
-      },
-      isFallback: true,
-    },
   };
 }
 
@@ -353,57 +338,39 @@ Match the beat to the lyrics mood. Use 64 steps (4 bars). Follow genre specifica
     requireCredits(CREDIT_COSTS.LYRICS_ANALYSIS, storage),
     async (req: Request, res: Response) => {
       try {
-        const { lyrics, genre, songId } = req.body;
-        if (!lyrics || typeof lyrics !== 'string' || !lyrics.trim()) {
+        const { lyrics, genre, songId } = req.body ?? {};
+        if (typeof lyrics !== 'string' || !/[\p{L}\p{N}]/u.test(lyrics)) {
           return res.status(400).json({ error: 'Lyrics are required for analysis' });
         }
-
-        let analysis;
-        let usedFallback = false;
-        try {
-          const response = await makeAICall(
-            [
-              {
-                role: 'system',
-                content:
-                  "Analyze lyrics. Return JSON with 'sentiment', 'themes', 'suggestions'.",
-              },
-              { role: 'user', content: `Analyze: ${lyrics}` },
-            ],
-            { response_format: { type: 'json_object' } },
-          );
-          analysis = JSON.parse(response.choices[0].message.content || '{}');
-        } catch (aiError) {
-          console.warn('Lyric analysis AI unavailable, using fallback:', aiError);
-          usedFallback = true;
-          return res.json(buildAnalysisFallback(lyrics));
+        if (lyrics.length > MAX_LYRICS) {
+          return res.status(400).json({ error: `Lyrics can be up to ${MAX_LYRICS.toLocaleString('en-US')} characters` });
         }
+        const style = typeof genre === 'string' && genre.trim() ? genre.trim().slice(0, 60) : 'unknown';
 
-        if (songId && req.userId) {
+        const analysis = await advancedLyricAnalyzer.enhanceWithAI(
+          advancedLyricAnalyzer.analyzeLyrics(lyrics), lyrics, style,
+        );
+
+        if (typeof songId === 'string' && songId) {
           try {
-            await storage.saveLyricsAnalysis(req.userId, {
-              songId,
-              content: lyrics,
-              analysis,
-            });
+            const song = await storage.getSong(songId);
+            if (song?.userId === req.userId) {
+              await storage.saveLyricsAnalysis(req.userId!, { songId, content: lyrics, analysis });
+            }
           } catch (persistErr) {
             console.warn('⚠️ Could not persist lyrics analysis:', persistErr);
           }
         }
 
-        if (!usedFallback && req.creditService && req.creditCost) {
-          await req.creditService.deductCredits(
-            req.userId!,
-            req.creditCost,
-            'Lyrics analysis',
-            { genre },
-          );
+        // Nothing is charged for an answer the AI had no part in.
+        if (analysis.ai_insights && req.creditService && req.creditCost) {
+          await req.creditService.deductCredits(req.userId!, req.creditCost, 'Lyrics analysis', { genre: style });
         }
 
         res.json({ analysis });
       } catch (error) {
         console.error('Lyric analysis failed:', error);
-        res.json(buildAnalysisFallback(req.body?.lyrics || ''));
+        res.status(500).json({ error: 'The lyrics could not be analyzed' });
       }
     },
   );

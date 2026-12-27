@@ -903,6 +903,12 @@ export class RealisticAudioEngine {
   }
 
   // Stop a specific note on a specific instrument, with an optional release tail
+  /** The samples a note is playing now, for the pitch and mod wheels. */
+  heldSources(note: string, octave: number, instrument: string): AudioBufferSourceNode[] {
+    const realInstrument = (this.instrumentLibrary as any)[instrument] || instrument;
+    return (this.activeNotes.get(`${realInstrument}:${note}${octave}`) ?? []).map((node) => node.source).filter(Boolean);
+  }
+
   noteOff(note: string, octave: number, instrument: string = 'piano', releaseSeconds: number = 0.008) {
     const realInstrument = (this.instrumentLibrary as any)[instrument] || instrument;
     const noteName = `${note}${octave}`;

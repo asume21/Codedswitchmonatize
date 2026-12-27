@@ -12,6 +12,7 @@ import { registerRoutes } from "./routes";
 import { mountApprovedSounds } from "./services/approvedSounds";
 import { setupVite, serveStatic, log } from "./vite";
 import { MemStorage, DatabaseStorage, type IStorage } from "./storage";
+import { guardProcess } from "./processGuards";
 import { currentUser, requireAuthExcept } from "./middleware/auth";
 import { VOICE_CONVERT_STREAM_PATTERN } from "./routes/voiceConvert";
 import { runMigrations } from "./migrations/runMigrations";
@@ -40,21 +41,7 @@ try {
 // socket can die mid-read and surface as an ECONNRESET inside a promise no
 // try/catch owns. Node's default is to kill the process — one closed tab
 // took down the whole API (2026-07-09). Log and keep serving instead.
-process.on('unhandledRejection', (reason) => {
-  logger.error({ err: reason }, 'Unhandled promise rejection (server kept alive)');
-});
-process.on('uncaughtException', (err) => {
-  const code = (err as NodeJS.ErrnoException).code;
-  // Socket-noise errors from disconnecting clients are survivable. Anything
-  // else is a real bug: log loudly and exit so the platform restarts us
-  // cleanly rather than running in an unknown state.
-  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ECONNABORTED') {
-    logger.error({ code, err }, 'Client socket error (server kept alive)');
-    return;
-  }
-  logger.error({ err }, 'Uncaught exception — exiting');
-  process.exit(1);
-});
+guardProcess((info, message) => logger.error(info, message));
 
 logEnvPresence();
 

@@ -7,7 +7,8 @@ import { tmpdir } from "os";
 import { createReadStream } from "fs";
 import { parseFile } from "music-metadata";
 import fetch from "node-fetch";
-import { unlink } from "fs/promises";
+import { unlink, writeFile } from "fs/promises";
+import { randomUUID } from "crypto";
 import { isWorkerReady, submitGeneration, generateAndWait, pollJob } from "../services/aceStepService";
 import { aceTaskId, isAceTaskId, rawAceJobId, aceJobToSunoTracks, aceJobToSunoStatusData } from "../services/aceSunoBridge";
 import { stemSeparationService } from "../services/stemSeparation";
@@ -20,6 +21,7 @@ import { CREDIT_COSTS } from "../services/credits";
 import { masterAudioFile, MASTERING_DEFAULTS } from "../services/mastering";
 import { resolveLocalAudioPath } from "../services/audioPathResolver";
 import { convertToMp3 } from "../services/mp3Conversion";
+import { analyzeSong } from "../services/songAnalysis";
 
 export function createSongRoutes(storage: IStorage) {
   const router = Router();
@@ -30,9 +32,6 @@ export function createSongRoutes(storage: IStorage) {
     // Debug logging
     console.log('🔍 Song upload attempt:');
     console.log('  - req.userId:', req.userId);
-    console.log('  - req.session:', req.session);
-    console.log('  - req.session?.userId:', req.session?.userId);
-    console.log('  - cookies:', req.headers.cookie);
     
     // Check if user is authenticated (use guest user for anonymous uploads if enabled)
     if (!req.userId) {
@@ -301,7 +300,8 @@ export function createSongRoutes(storage: IStorage) {
     
     try {
       const songs = await storage.getUserSongs(req.userId!);
-      res.json(songs);
+      // The audio itself is megabytes a song; players stream it from its url.
+      res.json(songs.map(({ audioData: _audio, ...song }) => song));
     } catch (error) {
       console.error('Failed to fetch songs:', error);
       res.status(500).json({ error: "Failed to fetch songs" });
@@ -321,21 +321,24 @@ export function createSongRoutes(storage: IStorage) {
     }
 
     try {
-      const { songId, songURL, songName } = req.body;
+      const { songId } = req.body;
       const lyricsText = (req.body.transcript || req.body.lyrics || req.body.lyricsText || '').toString();
 
-      if (!songId || !songURL) {
-        return res.status(400).json({ error: "Missing songId or songURL" });
+      if (!songId || typeof songId !== 'string') {
+        return res.status(400).json({ error: "Missing songId" });
       }
 
-      console.log('🎵 Starting REAL audio analysis for:', { songId, songName });
-      console.log('📍 Song URL:', songURL);
+      // The song's own saved name and address, never the ones the caller sent.
+      const song = await storage.getSong(songId);
+      if (!song || song.userId !== req.userId) {
+        return res.status(404).json({ error: "Song not found" });
+      }
+      const songName = song.name;
 
       // Download the audio file temporarily for analysis
-      let tempFilePath;
+      let source: AnalysisSource;
       try {
-        tempFilePath = await downloadAudioFile(songURL, songName);
-        console.log('✅ File ready for analysis:', tempFilePath);
+        source = await openForAnalysis([song.accessibleUrl, song.originalUrl]);
       } catch (downloadError) {
         console.error('❌ Download failed:', downloadError);
         throw new Error(`Failed to download audio file: ${downloadError instanceof Error ? downloadError.message : 'Unknown error'}`);
@@ -344,7 +347,7 @@ export function createSongRoutes(storage: IStorage) {
       try {
         // Extract metadata using music-metadata
         console.log('📊 Extracting metadata...');
-        const metadata = await parseFile(tempFilePath);
+        const metadata = await parseFile(source.path);
         
         // Extract useful information
         const duration = metadata.format.duration || 0;
@@ -356,26 +359,16 @@ export function createSongRoutes(storage: IStorage) {
 
         // Use AI to analyze the audio
         console.log('🤖 Sending to AI for analysis...');
-        const aiAnalysis = await analyzeWithAI(songName, {
-          duration,
-          bitrate,
-          sampleRate,
-          codec,
-          lyricsText
-        });
-
-        console.log('✅ AI analysis complete');
-
-        const analysis = {
+        const analysis: Record<string, any> = {
           songId,
-          songName: songName || 'Unknown',
-          ...aiAnalysis  // Include ALL fields from AI analysis
+          songName,
+          ...await analyzeSong({ path: source.path, name: songName, duration, bitrate, sampleRate, codec, lyrics: lyricsText }),
         };
 
         // Update song in database with analysis
         await storage.updateSongAnalysis(songId, {
-          estimatedBPM: analysis.estimatedBPM,
-          keySignature: analysis.keySignature,
+          estimatedBPM: analysis.estimatedBPM ?? undefined,
+          keySignature: analysis.keySignature ?? undefined,
           genre: analysis.genre,
           mood: analysis.mood,
           structure: analysis.structure,
@@ -391,13 +384,7 @@ export function createSongRoutes(storage: IStorage) {
 
         res.json(analysis);
       } finally {
-        // Clean up temp file
-        try {
-          await unlink(tempFilePath);
-          console.log('🗑️ Temp file cleaned up');
-        } catch (e) {
-          console.warn('⚠️ Could not delete temp file:', e);
-        }
+        await source.done();
       }
     } catch (error) {
       console.error('❌ Song analysis error:', error);
@@ -417,19 +404,11 @@ export function createSongRoutes(storage: IStorage) {
         return res.status(404).json({ error: "Song not found" });
       }
 
-      const objectsDir = process.env.LOCAL_OBJECTS_DIR || join(process.cwd(), 'objects');
+      // Try disk first (fastest). The address came from whoever saved the song, so only
+      // the resolver, which never leaves the audio folder, may turn it into a file.
+      const diskPath = songFilePath(song.accessibleUrl || song.originalUrl);
 
-      // Try to serve from disk first (fastest)
-      const urlForDisk = song.accessibleUrl || song.originalUrl;
-      let diskPath = '';
-      if (urlForDisk.includes('/api/internal/uploads/')) {
-        const key = decodeURIComponent(urlForDisk.split('/api/internal/uploads/')[1]?.split('?')[0] || '');
-        if (key) diskPath = join(objectsDir, key);
-      } else if (urlForDisk.startsWith('/objects/')) {
-        diskPath = join(objectsDir, urlForDisk.replace('/objects/', ''));
-      }
-
-      if (diskPath && existsSync(diskPath)) {
+      if (diskPath && existsSync(diskPath) && statSync(diskPath).isFile()) {
         const ext = (song.format || '').toLowerCase();
         let mime = song.mimeType || 'application/octet-stream';
         if (!song.mimeType) {
@@ -1011,478 +990,34 @@ function isBlockedHost(hostname: string): boolean {
   return false;
 }
 
-// Helper function to download audio file for analysis
-async function downloadAudioFile(url: string, filename: string): Promise<string> {
+/** Where a saved song's file belongs on this server, or null when its address is not one of ours. */
+function songFilePath(url: string | null): string | null {
+  const ours = /\/(?:api\/internal\/uploads|api\/songs\/converted|objects)\/[^?]+/.exec(url ?? '');
+  return ours && resolveLocalAudioPath(ours[0], { allowMissing: true });
+}
+
+interface AnalysisSource {
+  path: string;
+  done: () => Promise<void>;
+}
+
+/** A song on this server is read where it is; anything else is downloaded to a file with a name of ours. */
+async function openForAnalysis(urls: Array<string | null>): Promise<AnalysisSource> {
+  for (const url of urls) {
+    const local = resolveLocalAudioPath(url);
+    if (local) return { path: local, done: async () => {} };
+  }
+  const remote = urls.find((url) => url && /^https?:/i.test(url));
+  if (!remote) throw new Error('Audio file not found');
+
+  const check = isAllowedUrl(remote);
+  if (!check.valid || !check.parsed) throw new Error(check.error || "URL not allowed");
+  const response = await fetch(check.parsed.toString());
+  if (!response.ok) throw new Error(`Failed to download audio file: ${response.statusText}`);
+
   const tempDir = join(tmpdir(), 'codedswitch-analysis');
-  if (!existsSync(tempDir)) {
-    mkdirSync(tempDir, { recursive: true });
-  }
-
-  const ext = filename.split('.').pop() || 'audio';
-  const tempFilePath = join(tempDir, `${Date.now()}-${filename}`);
-
-  console.log('⬇️ Downloading audio file:', url);
-
-  // Handle both internal and external URLs
-  let fileURL = url;
-  if (url.startsWith('/api/internal/')) {
-    // Internal URL - read from local filesystem with path traversal protection
-    const relativePath = decodeURIComponent(url.replace('/api/internal/uploads/', ''));
-    const LOCAL_OBJECTS_DIR = existsSync('/data/objects') 
-      ? resolve('/data', 'objects')
-      : resolve(process.cwd(), "objects");
-    const sourcePath = sanitizePath(relativePath, LOCAL_OBJECTS_DIR);
-    
-    if (!sourcePath) {
-      throw new Error('Invalid file path - access denied');
-    }
-    
-    console.log('📂 Reading from local file:', sourcePath);
-    
-    if (!existsSync(sourcePath)) {
-      throw new Error(`Audio file not found`);
-    }
-    
-    // Copy file to temp location
-    copyFileSync(sourcePath, tempFilePath);
-    console.log('✅ Audio file copied to temp location');
-    return tempFilePath;
-  }
-
-  // External URL - download with SSRF protection
-  const urlCheck = isAllowedUrl(fileURL);
-  if (!urlCheck.valid || !urlCheck.parsed) {
-    throw new Error(urlCheck.error || "URL not allowed");
-  }
-
-  const response = await fetch(urlCheck.parsed.toString());
-  if (!response.ok) {
-    throw new Error(`Failed to download audio file: ${response.statusText}`);
-  }
-
-  const buffer = await response.buffer();
-  const writeStream = createWriteStream(tempFilePath);
-  
-  return new Promise((resolve, reject) => {
-    writeStream.write(buffer, (err) => {
-      if (err) {
-        reject(err);
-      } else {
-        writeStream.end();
-        console.log('✅ Audio file downloaded to:', tempFilePath);
-        resolve(tempFilePath);
-      }
-    });
-  });
-}
-
-// Helper function to analyze audio with AI - COMPREHENSIVE ANALYSIS
-async function analyzeWithAI(songName: string, metadata: any): Promise<any> {
-  const XAI_API_KEY = process.env.XAI_API_KEY;
-  
-  if (!XAI_API_KEY) {
-    console.warn('⚠️ No XAI_API_KEY found, using basic analysis');
-    return generateBasicAnalysis(metadata);
-  }
-
-  try {
-    const prompt = `You are a professional music producer, audio engineer, and vocal coach. Provide a COMPREHENSIVE analysis of this song:
-
-**SONG DETAILS:**
-Song Name: ${songName}
-Duration: ${Math.floor(metadata.duration / 60)}:${Math.floor(metadata.duration % 60).toString().padStart(2, '0')}
-Bitrate: ${metadata.bitrate} kbps
-Sample Rate: ${metadata.sampleRate} Hz
-Codec: ${metadata.codec}
-${metadata.lyricsText ? `Transcribed Lyrics (use this for lyrical analysis, keep private): ${metadata.lyricsText.slice(0, 1200)}` : 'No transcript provided; still assess likely lyrics but keep lyricQuality non-empty with concrete guidance.'}
-
-**REQUIRED COMPREHENSIVE ANALYSIS:**
-
-1. **MUSIC THEORY:**
-   - BPM (realistic 60-180)
-   - Key signature (e.g., "C Major", "F# minor")
-   - Time signature (e.g., "4/4", "3/4")
-   - Genre and sub-genre
-   - Mood and energy level
-
-2. **VOCAL ANALYSIS** (if vocals present):
-   - Vocal range and register
-   - Delivery style (aggressive, laid-back, melodic, etc.)
-   - Flow and timing (on-beat, offbeat, syncopated)
-   - Breath control and phrasing
-   - Vocal effects used (autotune, reverb, delay, etc.)
-   - Vocal clarity and pronunciation
-   - Emotional delivery and expression
-   - Timing issues or strengths
-
-3. **LYRICS QUALITY** (MANDATORY, USE TRANSCRIPT IF PRESENT):
-   - Rhyme scheme quality (describe pattern and any internal rhymes)
-   - Wordplay and metaphors (what works, what’s missing)
-   - Theme and storytelling (clarity, consistency)
-   - Syllable count and rhythm (cadence, breathability)
-   - Hook catchiness (1-10 with reasoning)
-   - Lyrical complexity (vocab density, figurative language, imagery)
-   
-4. **PRODUCTION QUALITY:**
-   - Mix quality (1-10 score)
-   - Master quality (1-10 score)
-   - Frequency balance (bass, mids, highs)
-   - Dynamic range
-   - Stereo imaging
-   - Clarity and separation
-   - Professional vs amateur production
-   - Issues: muddy mix, harsh highs, weak bass, etc.
-
-5. **ARRANGEMENT:**
-   - Song structure with accurate timestamps
-   - Transitions quality
-   - Build-ups and drops
-   - Layering complexity
-   - Space and breathing room
-
-6. **INSTRUMENTS & SOUNDS:**
-   - All instruments used
-   - Sound quality (synthetic vs organic)
-   - 808s/drums quality
-   - Melody instruments
-   - Sound selection rating
-
-7. **COMMERCIAL VIABILITY:**
-   - Radio-ready? (yes/no + why)
-   - Target audience
-   - Comparable artists/songs
-   - Streaming potential (1-10)
-   - Areas for improvement
-
-8. **SPECIFIC ISSUES TO FIX:**
-   - List 3-5 specific problems
-   - Priority order (high/medium/low)
-   - Suggested fixes
-
-Respond ONLY with valid JSON in this EXACT format:
-{
-  "estimatedBPM": 128,
-  "keySignature": "F# minor",
-  "timeSignature": "4/4",
-  "genre": "Hip-Hop",
-  "subGenre": "Trap",
-  "mood": "Dark and Aggressive",
-  "energyLevel": 8,
-  "vocalAnalysis": {
-    "hasVocals": true,
-    "vocalRange": "Tenor (C3-C5)",
-    "deliveryStyle": "Aggressive and confident",
-    "flowTiming": "Syncopated with triplet flows",
-    "breathControl": "Good phrasing with consistent energy",
-    "vocalEffects": ["Autotune", "Reverb", "Delay"],
-    "clarity": "Clear pronunciation, slight mumble in verse 2",
-    "emotionalDelivery": "Intense and emotional, connects with listener",
-    "timingIssues": "Slightly rushed on bridge, otherwise tight"
-  },
-  "lyricsQuality": {
-    "rhymeScheme": "Complex multisyllabic rhymes (AABB) with internal rhymes noted",
-    "wordplay": "Strong metaphors/doubles; note missing imagery if absent",
-    "theme": "Street struggles and triumph; state if unclear",
-    "syllableRhythm": "Varied cadence keeps it interesting; breathability notes",
-    "hookCatchiness": 9,
-    "complexity": "Advanced vocabulary with street slang and figurative language"
-  },
-  "productionQuality": {
-    "mixQuality": 8,
-    "masterQuality": 7,
-    "frequencyBalance": "Heavy bass, clear highs, slightly thin mids",
-    "dynamicRange": "Compressed but not overly squashed",
-    "stereoImaging": "Wide stereo field, good use of panning",
-    "clarity": "Clean separation between elements",
-    "professionalLevel": "Professional quality, minor improvements needed",
-    "issues": ["Kick and 808 clash slightly", "Vocals sit slightly behind beat in verse 1"]
-  },
-  "structure": {
-    "intro": "0:00-0:12",
-    "verse1": "0:12-0:45",
-    "chorus": "0:45-1:15",
-    "verse2": "1:15-1:48",
-    "bridge": "1:48-2:15",
-    "chorus2": "2:15-2:45",
-    "outro": "2:45-3:05"
-  },
-  "arrangement": {
-    "transitionQuality": "Smooth transitions with fills",
-    "buildUps": "Effective build before chorus",
-    "layering": "Complex with 8-12 simultaneous elements",
-    "breathing": "Good use of space, not overcrowded"
-  },
-  "instruments": ["808s", "Hi-Hats", "Snare", "Synth Bass", "Piano", "String Section", "Vocal Chops"],
-  "soundQuality": {
-    "type": "Mostly synthetic with some organic samples",
-    "drums": "Punchy 808s, crisp hi-hats",
-    "melody": "Dark synths with atmospheric pads",
-    "rating": 8
-  },
-  "commercialViability": {
-    "radioReady": "Yes - clean version needed",
-    "targetAudience": "18-34 hip-hop fans",
-    "comparableArtists": ["Travis Scott", "21 Savage", "Future"],
-    "streamingPotential": 8,
-    "improvements": "Stronger hook melody, clearer vocal mix"
-  },
-  "specificIssues": [
-    {
-      "issue": "Vocals buried in mix during verse 1",
-      "priority": "high",
-      "fix": "Boost vocal presence 2-3dB, cut competing frequencies in beat"
-    },
-    {
-      "issue": "808 and kick drum clash around 60Hz",
-      "priority": "high",
-      "fix": "Sidechain kick to 808 or EQ separation"
-    },
-    {
-      "issue": "Timing slightly rushed in bridge section",
-      "priority": "medium",
-      "fix": "Re-record bridge with metronome, or use time-stretch"
-    }
-  ],
-  "actionableRecommendations": [
-    {
-      "id": "rec-1",
-      "message": "Add more reverb and depth to vocals for a polished sound",
-      "severity": "medium",
-      "category": "vocal_effects",
-      "targetTool": "mix-studio",
-      "navigationPayload": {
-        "trackId": "vocals",
-        "action": "add-reverb",
-        "params": { "effectType": "reverb" }
-      }
-    },
-    {
-      "id": "rec-2",
-      "message": "Improve hook catchiness - strengthen melodic progression",
-      "severity": "high",
-      "category": "melody",
-      "targetTool": "piano-roll",
-      "navigationPayload": {
-        "action": "edit-melody",
-        "params": { "section": "hook" }
-      }
-    },
-    {
-      "id": "rec-3",
-      "message": "Balance the mix - vocals are too quiet relative to beat",
-      "severity": "high",
-      "category": "mix_balance",
-      "targetTool": "mix-studio",
-      "navigationPayload": {
-        "trackId": "vocals",
-        "action": "adjust-volume",
-        "params": { "adjustment": "+3dB" }
-      }
-    },
-    {
-      "id": "rec-4",
-      "message": "Enhance wordplay and rhyme scheme complexity",
-      "severity": "low",
-      "category": "lyrics",
-      "targetTool": "lyrics-lab",
-      "navigationPayload": {
-        "action": "improve-lyrics"
-      }
-    }
-  ],
-  "overallScore": 8.5,
-  "analysis_notes": "This is a professional-quality track with strong production and vocal performance. The dark, aggressive tone fits the genre perfectly. Main areas for improvement: vocal mix clarity in verse 1, and tightening up the low-end clash between kick and 808. The lyrics are well-crafted with complex rhyme schemes, and the vocal delivery shows confidence and emotion. Flow timing is mostly excellent with creative syncopation. Commercial potential is high - with minor mixing adjustments, this could be radio-ready. The hook is catchy but could be strengthened melodically. Overall, this shows professional-level production with room for refinement to reach A-list quality."
-}
-
-IMPORTANT: For each recommendation in "actionableRecommendations", use these exact category values:
-- "vocal_effects" for vocal processing issues  
-- "mix_balance" for volume/panning issues
-- "tempo" for BPM/timing issues
-- "melody" for melodic improvements
-- "lyrics" for lyrical improvements
-- "structure" for arrangement/structure issues
-- "production" for overall production quality
-- "instrumentation" for instrument selection/quality
-
-And use these exact targetTool values:
-- "mix-studio" for mixing, effects, and balance
-- "beat-studio" for tempo, drums, and rhythm
-- "piano-roll" for melodies and chords
-- "lyrics-lab" for lyrics and wordplay
-- "unified-studio" for general improvements`;
-
-    const response = await fetch('https://api.x.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${XAI_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'grok-3',
-        messages: [
-          { role: 'system', content: 'You are a professional music analyst and audio engineer. Provide accurate, realistic analysis.' },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.7
-      })
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-      console.error('❌ xAI API error details:', {
-        status: response.status,
-        statusText: response.statusText,
-        body: errorBody
-      });
-      throw new Error(`AI API error: ${response.status} ${response.statusText} - ${errorBody}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices[0].message.content;
-    
-    console.log('🔍 RAW AI RESPONSE (first 500 chars):', content.substring(0, 500));
-    
-    // Parse JSON from AI response
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
-      console.log('✅ PARSED AI DATA - Has vocals?', parsed.vocalAnalysis?.hasVocals);
-      console.log('✅ PARSED AI DATA - Has lyrics?', !!parsed.lyricsQuality);
-      return parsed;
-    }
-    
-    throw new Error('Could not parse AI response');
-  } catch (error) {
-    console.error('❌ AI analysis failed:', error);
-    console.log('⚠️ Falling back to basic analysis');
-    return generateBasicAnalysis(metadata);
-  }
-}
-
-// Fallback basic analysis based on metadata - COMPREHENSIVE VERSION
-function generateBasicAnalysis(metadata: any): any {
-  const duration = metadata.duration || 180;
-  const bitrate = Math.round(metadata.bitrate || 0);
-  const sampleRate = metadata.sampleRate || 44100;
-  
-  // Estimate BPM based on typical ranges
-  const estimatedBPM = sampleRate > 44100 ? 128 : 110;
-  
-  // Generate structure based on duration
-  const structure: any = {};
-  if (duration >= 30) {
-    structure.intro = '0:00-0:15';
-  }
-  if (duration >= 60) {
-    structure.verse1 = '0:15-0:45';
-    structure.chorus = '0:45-1:15';
-  }
-  if (duration >= 120) {
-    structure.verse2 = '1:15-1:45';
-    structure.chorus2 = '1:45-2:15';
-  }
-  if (duration >= 150) {
-    structure.bridge = '2:15-2:45';
-  }
-  structure.outro = `${Math.floor((duration - 15) / 60)}:${Math.floor((duration - 15) % 60).toString().padStart(2, '0')}-${Math.floor(duration / 60)}:${Math.floor(duration % 60).toString().padStart(2, '0')}`;
-
-  // Assess quality based on bitrate
-  let qualityScore = 5;
-  let qualityIssues = [];
-  let qualityStrengths = [];
-  
-  if (bitrate < 128000) {
-    qualityScore = 4;
-    qualityIssues.push("Low bitrate (< 128kbps) - may sound compressed or tinny");
-    qualityIssues.push("Recommended: Re-export at 320kbps for professional quality");
-  } else if (bitrate >= 128000 && bitrate < 192000) {
-    qualityScore = 6;
-    qualityIssues.push("Medium bitrate (128-192kbps) - acceptable for demos but not release quality");
-    qualityIssues.push("Recommended: Export at 256-320kbps for streaming platforms");
-  } else if (bitrate >= 192000 && bitrate < 256000) {
-    qualityScore = 7;
-    qualityStrengths.push("Good bitrate (192-256kbps) - suitable for most streaming platforms");
-  } else {
-    qualityScore = 8;
-    qualityStrengths.push("High bitrate (256kbps+) - professional quality, excellent for streaming");
-  }
-  
-  if (sampleRate >= 48000) {
-    qualityStrengths.push("High sample rate (48kHz+) - professional studio quality");
-  } else if (sampleRate < 44100) {
-    qualityIssues.push("Low sample rate - may lack high-frequency detail");
-  }
-
-  // Generate detailed production feedback
-  const productionFeedback = {
-    mixQuality: qualityScore,
-    masterQuality: qualityScore - 1,
-    strengths: qualityStrengths.length > 0 ? qualityStrengths : ["Audio file successfully uploaded and playable"],
-    issues: qualityIssues.length > 0 ? qualityIssues : ["Cannot detect specific mix issues without AI analysis"],
-    recommendations: [
-      "For deeper analysis including vocal timing, frequency balance, and commercial viability, AI analysis is recommended",
-      bitrate < 256000 ? "Re-export at 320kbps CBR or 256kbps+ VBR for best quality" : "Bitrate is excellent for professional release",
-      "Consider running through professional mastering for loudness optimization",
-      "Test playback on multiple devices (headphones, car, phone speakers) to check mix translation"
-    ]
-  };
-
-  // Specific actionable improvements
-  const specificIssues = [];
-  if (bitrate < 192000) {
-    specificIssues.push({
-      issue: "Audio bitrate is below streaming platform standards",
-      priority: "high",
-      fix: "Re-export your audio at 320kbps MP3 or 256kbps AAC for professional quality. In your DAW: File > Export > Audio Settings > Bitrate: 320kbps"
-    });
-  }
-  
-  specificIssues.push({
-    issue: "Limited metadata analysis without AI",
-    priority: "medium",
-    fix: "For comprehensive vocal analysis, mix critique, and commercial viability assessment, enable AI analysis with xAI Grok API"
-  });
-
-  if (duration < 120) {
-    specificIssues.push({
-      issue: "Track length is under 2 minutes",
-      priority: "low",
-      fix: "Most streaming platforms favor tracks 2:30-4:00 for playlist placement. Consider extending sections or adding a bridge."
-    });
-  } else if (duration > 300) {
-    specificIssues.push({
-      issue: "Track length exceeds 5 minutes",
-      priority: "low",
-      fix: "Radio and playlists prefer 2:30-4:00. Consider trimming intro/outro or creating a radio edit version."
-    });
-  }
-
-  return {
-    estimatedBPM,
-    keySignature: 'C Major',
-    genre: 'Unknown',
-    mood: 'Neutral',
-    energyLevel: 5,
-    structure,
-    instruments: ['Drums', 'Bass', 'Melody'],
-    productionQuality: productionFeedback,
-    specificIssues,
-    overallScore: qualityScore,
-    commercialViability: {
-      streamingPotential: qualityScore,
-      improvements: [
-        "Upload full high-quality version (320kbps) for professional distribution",
-        "Get professional mixing/mastering for competitive loudness and clarity",
-        "A/B test your mix against commercial reference tracks in your genre"
-      ]
-    },
-    analysis_notes: `**TECHNICAL ANALYSIS:**\n\n` +
-      `✅ **What's Working:**\n` +
-      (qualityStrengths.length > 0 ? qualityStrengths.map(s => `• ${s}`).join('\n') : '• File successfully uploaded and analyzed') + '\n\n' +
-      (qualityIssues.length > 0 ? `⚠️ **Issues Found:**\n${qualityIssues.map(i => `• ${i}`).join('\n')}\n\n` : '') +
-      `🎯 **How to Improve:**\n` +
-      productionFeedback.recommendations.map(r => `• ${r}`).join('\n') + '\n\n' +
-      `📊 **File Stats:** ${Math.floor(duration / 60)}:${Math.floor(duration % 60).toString().padStart(2, '0')} duration | ${Math.round(bitrate / 1000)}kbps bitrate | ${Math.round(sampleRate / 1000)}kHz sample rate\n\n` +
-      `💡 **Next Steps:** For detailed vocal analysis, frequency balance critique, and professional mixing recommendations, enable AI-powered analysis.`
-  };
+  mkdirSync(tempDir, { recursive: true });
+  const path = join(tempDir, randomUUID());
+  await writeFile(path, await response.buffer());
+  return { path, done: () => unlink(path).catch(() => {}) };
 }

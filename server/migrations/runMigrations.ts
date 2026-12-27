@@ -197,6 +197,10 @@ export async function runMigrations() {
       ALTER COLUMN audio_data DROP NOT NULL
     `;
     await sql`
+      ALTER TABLE webear_captures
+      ADD COLUMN IF NOT EXISTS user_id VARCHAR
+    `;
+    await sql`
       CREATE INDEX IF NOT EXISTS idx_webear_captures_expires_at
       ON webear_captures(expires_at)
     `;

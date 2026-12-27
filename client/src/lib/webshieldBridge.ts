@@ -6,6 +6,7 @@
  * gathers client-side security profiles, and posts the report.
  */
 
+import { reportCaptureFailure } from './captureFailure';
 declare global {
   interface Window {
     __webshieldStatus?: WebShieldBridgeStatus;
@@ -105,7 +106,7 @@ async function resolveWebShieldApiKey(): Promise<string | null> {
 }
 
 async function doCapture(captureId: string): Promise<void> {
-  if (isCapturing) return;
+  if (isCapturing) return reportCaptureFailure('webshield', captureId, 'The tab is already capturing. Try again when it is done.');
   isCapturing = true;
   log('Gathering client security profile...');
 
@@ -176,6 +177,7 @@ async function doCapture(captureId: string): Promise<void> {
     log(`WebShield security profile uploaded. Capture ID: ${captureId}`);
   } catch (err: any) {
     console.error('[webshield-bridge] Security capture failed:', err);
+    await reportCaptureFailure('webshield', captureId, err);
   } finally {
     isCapturing = false;
   }

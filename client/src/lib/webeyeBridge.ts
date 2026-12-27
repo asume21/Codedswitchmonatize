@@ -5,6 +5,7 @@
  * records video using MediaRecorder, and posts the blob back.
  */
 
+import { reportCaptureFailure } from './captureFailure'
 declare global {
   interface Window {
     __webeyeStatus?: WebEyeBridgeStatus
@@ -140,17 +141,25 @@ async function ensureVideoStream(selector?: string): Promise<MediaStream | null>
 }
 
 async function doCapture(captureId: string, durationMs: number, selector?: string): Promise<void> {
-  if (isCapturing) { log(`Skipping ${captureId} — already capturing`); return }
-
-  isCapturing   = true
-  lastCaptureId = captureId
-
-  const stream = await ensureVideoStream(selector)
-  if (!stream) {
-    log(`Aborting capture ${captureId} — no video source found`)
-    isCapturing = false
-    return
+  try {
+    if (isCapturing) throw new Error('The tab is already recording. Try again when it is done.')
+    isCapturing = true
+    lastCaptureId = captureId
+    try {
+      await capture(captureId, durationMs, selector)
+    } finally {
+      isCapturing = false
+    }
+  } catch (err) {
+    log(`Capture ${captureId} failed: ${err}`)
+    await reportCaptureFailure('webeye', captureId, err)
+    throw err
   }
+}
+
+async function capture(captureId: string, durationMs: number, selector?: string): Promise<void> {
+  const stream = await ensureVideoStream(selector)
+  if (!stream) throw new Error('There is nothing on screen to record')
 
   // Find supported MIME type
   const mimeOptions = [
@@ -184,14 +193,14 @@ async function doCapture(captureId: string, durationMs: number, selector?: strin
 
   log(`Uploading WebEye video ${blob.size} bytes (${chunks.length} chunks)...`)
 
-  await fetch(BLOB_URL(captureId), {
+  const uploadRes = await fetch(BLOB_URL(captureId), {
     method:  'POST',
     headers: { 'Content-Type': mimeType },
     body:    buffer,
   })
 
+  if (!uploadRes.ok) throw new Error(`WebEye upload failed (${uploadRes.status})`)
   log(`Delivered WebEye capture — id: ${captureId}`)
-  isCapturing = false
 }
 
 async function connectSSE() {
@@ -215,7 +224,7 @@ async function connectSSE() {
 
   sseSource.addEventListener('capture', (e: MessageEvent) => {
     const { captureId, durationMs, selector } = JSON.parse(e.data)
-    doCapture(captureId, durationMs ?? 3000, selector)
+    void doCapture(captureId, durationMs ?? 3000, selector).catch(() => {}) // already reported
   })
 
   sseSource.onerror = () => {

@@ -55,6 +55,11 @@ const OVERLAYS: PaletteEntry[] = [
     path: "/studio/mix?modal=assistant",
     keywords: "chat help ai assistant astutely brain copilot",
   },
+  {
+    label: "MIDI keyboard",
+    path: "/studio/make?modal=midi",
+    keywords: "midi controller keys pads knobs learn donner",
+  },
 ];
 
 const PAGES: PaletteEntry[] = [

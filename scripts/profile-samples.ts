@@ -127,7 +127,7 @@ const round3  = (n: number) => Math.round(n * 1000) / 1000
 
 async function profileFile(filePath: string): Promise<SampleProfile> {
   const pcm = await decodeToF32(filePath)
-  const r = analyzePcm(pcm, 44100)
+  const r = await analyzePcm(pcm, 44100)
 
   const energy     = clamp01((r.rmsDb + 30) / 24)
   const brightness = clamp01((r.spectralCentroidHz - 200) / 5800)

@@ -97,6 +97,9 @@ export interface ConvertOptions {
   protect?: number;
   provider?: "rvc" | "elevenlabs" | "replicate-rvc";
   sourcePath?: string;
+  /** The user's own keys; without them the site's are used. */
+  elevenlabsApiKey?: string;
+  replicateApiToken?: string;
 }
 
 function ensureVoiceOutputsDir(): string {
@@ -167,6 +170,7 @@ async function elevenLabsRequest(
   audio: Buffer,
   mimeType: string,
   fileName: string,
+  apiKey: string,
 ): Promise<Buffer> {
   const form = new FormData();
   form.append("audio", new Blob([new Uint8Array(audio)], { type: mimeType }), fileName);
@@ -185,7 +189,7 @@ async function elevenLabsRequest(
 
   const response = await fetch(`${ELEVENLABS_API_URL}/speech-to-speech/${encodeURIComponent(voiceId)}/stream`, {
     method: "POST",
-    headers: { "xi-api-key": ELEVENLABS_API_KEY, Accept: "audio/mpeg" },
+    headers: { "xi-api-key": apiKey, Accept: "audio/mpeg" },
     body: form,
     signal: AbortSignal.timeout(120000),
   });
@@ -216,6 +220,7 @@ async function convertLongAudioInChunks(
   voiceId: string,
   sourcePath: string,
   duration: number,
+  apiKey: string,
 ): Promise<Buffer> {
   const silences = await detectSilences(sourcePath);
   const chunks = planChunks(duration, silences);
@@ -242,7 +247,7 @@ async function convertLongAudioInChunks(
       );
 
       const converted = await elevenLabsRequest(
-        voiceId, fs.readFileSync(rawPath), "audio/wav", path.basename(rawPath),
+        voiceId, fs.readFileSync(rawPath), "audio/wav", path.basename(rawPath), apiKey,
       );
       fs.writeFileSync(convPath, converted);
 
@@ -274,7 +279,8 @@ async function convertWithElevenLabs(
   audioUrl: string,
   options: ConvertOptions = {}
 ): Promise<string> {
-  if (!ELEVENLABS_API_KEY) {
+  const apiKey = options.elevenlabsApiKey || ELEVENLABS_API_KEY;
+  if (!apiKey) {
     throw new Error("ElevenLabs API key not configured (ELEVENLABS_API_KEY)");
   }
 
@@ -302,7 +308,7 @@ async function convertWithElevenLabs(
   if (Number.isFinite(chunkThreshold) && chunkThreshold > 0) {
     const duration = await probeDuration(sourcePath).catch(() => 0);
     if (duration > Math.max(chunkThreshold, CHUNK_MAX_SECONDS)) {
-      const joined = await convertLongAudioInChunks(voiceId, sourcePath, duration);
+      const joined = await convertLongAudioInChunks(voiceId, sourcePath, duration, apiKey);
       return saveConvertedOutput(joined, "mp3");
     }
   }
@@ -312,6 +318,7 @@ async function convertWithElevenLabs(
     fs.readFileSync(sourcePath),
     inferAudioMime(sourcePath),
     path.basename(sourcePath),
+    apiKey,
   );
   return saveConvertedOutput(converted, "mp3");
 }
@@ -447,7 +454,8 @@ async function convertWithReplicateRvc(
   audioUrl: string,
   options: ConvertOptions = {}
 ): Promise<string> {
-  if (!process.env.REPLICATE_API_TOKEN) {
+  const replicateToken = options.replicateApiToken || process.env.REPLICATE_API_TOKEN;
+  if (!replicateToken) {
     throw new Error("REPLICATE_API_TOKEN not configured for cloud RVC");
   }
 
@@ -510,7 +518,7 @@ async function convertWithReplicateRvc(
 
   console.log(`🎤 [Replicate RVC] Converting with voice ${voiceId}, pitch=${pitch}`);
 
-  const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
+  const replicate = new Replicate({ auth: replicateToken });
   const output = await replicate.run(
     "zsxkib/realistic-voice-cloning:0a9c7c558af4c0f20667c1bd1260ce32a2879944a0b9e44e1398660c077b1550",
     { input: replicateInput }

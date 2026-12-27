@@ -32,7 +32,6 @@ import { useTransport } from '@/contexts/TransportContext';
 import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { setUploadedSongAudio } from '@/stores/useStudioStore';
-import { globalSystems, globalAI, globalAudio } from '@/lib/globalSystems';
 import { AstroHUD } from './AstroHUD';
 import AstutelyBrainContent from '@/components/studio/AstutelyBrainPanel';
 import { AIProviderSelector } from '@/components/ui/ai-provider-selector';

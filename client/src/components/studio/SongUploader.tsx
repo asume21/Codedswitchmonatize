@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { transcribeSong as requestTranscription, whyItFailed } from "@/lib/transcribeSong";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
 import { useOrganismSafe } from "@/features/organism/GlobalOrganismWrapper";
 import { useStudioSession } from '@/contexts/StudioSessionContext';
@@ -42,6 +43,7 @@ export default function SongUploader() {
   const [showAudioTools, setShowAudioTools] = useState(false);
   const [songAnalysis, setSongAnalysis] = useState<any>(null);
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
+  const [analyzingSongId, setAnalyzingSongId] = useState<string | null>(null);
 
   // Per-song analysis results (Map<songId, analysis>)
   const [songAnalyses, setSongAnalyses] = useState<Map<string, any>>(new Map());
@@ -121,45 +123,21 @@ export default function SongUploader() {
     });
     
     try {
-      const audioUrl = song.accessibleUrl || song.originalUrl || (song as any).songURL;
-      console.log('🎤 Transcribing song:', song.name, audioUrl);
-      
-      const response = await apiRequest('POST', '/api/transcribe', {
-        fileUrl: audioUrl
-      }, { signal: getTranscribeAbortSignal() });
-      const data = await response.json();
-
-      if (data.transcription && data.transcription.text) {
-        const text = data.transcription.text;
-        setTranscriptions(prev => {
-          const newMap = new Map(prev);
-          newMap.set(songId, text);
-          return newMap;
-        });
-        setExpandedAnalysis(song.id); // Auto-expand to show result
-        
-        toast({
-          title: "Transcription Complete",
-          description: "Lyrics have been transcribed successfully.",
-        });
-        
-        // Store in AI context
-        addMessage(`📝 **Transcribed Lyrics for ${song.name}:**\n\n${text}`, 'transcription');
-
-        // Auto-send to Lyrics tab so user can find them immediately
-        openInLyrics(text, song.name);
-
-        return text;
+      const text = await requestTranscription(song, getTranscribeAbortSignal());
+      if (!text) {
+        toast({ title: "No words found", description: `There were no lyrics to write down in ${song.name}.` });
+        return null;
       }
-      return null;
+      setTranscriptions(prev => new Map(prev).set(songId, text));
+      setExpandedAnalysis(song.id); // Auto-expand to show result
+      addMessage(`📝 **Transcribed Lyrics for ${song.name}:**\n\n${text}`, 'transcription');
+      openInLyrics(text, song.name);
+      toast({ title: "Transcription Complete", description: "The words are below and in the Lyrics tab." });
+      return text;
     } catch (error) {
       if (isAbortError(error)) return null;
       console.error('Transcription error:', error);
-      toast({
-        title: "Transcription Failed",
-        description: "Could not transcribe the song. Please try again.",
-        variant: "destructive"
-      });
+      toast({ title: "Transcription Failed", description: whyItFailed(error), variant: "destructive" });
     } finally {
       setIsTranscribing(prev => {
         const newMap = new Map(prev);
@@ -193,7 +171,7 @@ export default function SongUploader() {
       const response = await apiRequest('POST', '/api/lyrics/analyze', {
         lyrics,
         genre: songGenre,
-        enhanceWithAI: true,
+        songId,
       }, { signal: getLyricsAnalyzeAbortSignal() });
       const data = await response.json();
       if (data.analysis) {
@@ -209,9 +187,10 @@ export default function SongUploader() {
         });
 
         const analysis = data.analysis;
-        const score = analysis?.overall_rating?.score ?? analysis?.quality_score ?? 'N/A';
+        const rating = analysis?.overall_rating?.score ?? analysis?.quality_score;
+        const score = Number.isFinite(rating) ? `${Math.round(rating)}/100` : 'N/A';
         const themes = (analysis?.themes || [])
-          .map((t: any) => `${t.theme} (${Math.round((t.confidence || 0) * 100)}%)`)
+          .map((t: any) => t.theme)
           .join(', ');
         const lyricsQuality = analysis?.lyricsQuality || {};
         const aiInsights = analysis?.ai_insights || {};
@@ -269,7 +248,7 @@ export default function SongUploader() {
       console.error('Lyrics analysis error:', error);
       toast({
         title: "Lyrics Analysis Failed",
-        description: "Unable to analyze lyrics. Please try again.",
+        description: whyItFailed(error),
         variant: "destructive",
       });
       return null;
@@ -321,6 +300,17 @@ export default function SongUploader() {
     queryKey: ['/api/songs'],
     initialData: [],
   });
+
+  // Words written down before are on the song: show them, don't sell them twice.
+  useEffect(() => {
+    const saved = (songs ?? []).filter((song) => song.transcription);
+    if (!saved.length) return;
+    setTranscriptions((prev) => {
+      const missing = saved.filter((song) => !prev.has(song.id.toString()));
+      if (!missing.length) return prev;
+      return new Map([...prev, ...missing.map((song) => [song.id.toString(), song.transcription!] as const)]);
+    });
+  }, [songs]);
 
   // Load songs when component mounts
   useEffect(() => {
@@ -388,11 +378,8 @@ export default function SongUploader() {
       
       toast({
         title: "Song Uploaded",
-        description: `${newSong.name} has been added to your library! Starting auto-transcription...`,
+        description: `${newSong.name} has been added to your library.`,
       });
-
-      // Auto-transcribe newly uploaded song
-      transcribeSong(newSong);
     },
     onError: (error: any) => {
       console.error('Upload mutation error:', error);
@@ -981,21 +968,13 @@ export default function SongUploader() {
   };
 
   const analyzeSong = async (song: Song) => {
+    setAnalyzingSongId(song.id);
     try {
       const response = await apiRequest("POST", "/api/songs/analyze", {
         songId: song.id,
-        songURL: song.originalUrl,
-        songName: song.name
+        transcript: transcriptions.get(song.id.toString()),
       }, { signal: getSongAnalyzeAbortSignal() });
       const analysis = await response.json();
-      
-      console.log('🔍 FRONTEND RECEIVED ANALYSIS:', {
-        hasVocalAnalysis: !!analysis.vocalAnalysis,
-        hasVocals: analysis.vocalAnalysis?.hasVocals,
-        hasLyricsQuality: !!analysis.lyricsQuality,
-        vocalAnalysis: analysis.vocalAnalysis,
-        lyricsQuality: analysis.lyricsQuality
-      });
       
       setSongAnalysis(analysis);
       
@@ -1030,8 +1009,8 @@ export default function SongUploader() {
       // Update session with analysis data
       updateSession(sessionId, {
         analysis: {
-          bpm: analysis.estimatedBPM,
-          key: analysis.keySignature,
+          bpm: analysis.estimatedBPM ?? undefined,
+          key: analysis.keySignature ?? undefined,
           timeSignature: analysis.timeSignature,
           duration: song.duration ?? undefined,
           issues
@@ -1059,8 +1038,8 @@ export default function SongUploader() {
       let analysisMessage = `📊 **Song Analysis Complete: ${song.name}**
 
 🎵 **Musical Properties:**
-• BPM: ${analysis.estimatedBPM}
-• Key: ${analysis.keySignature} 
+• BPM: ${analysis.estimatedBPM ?? '– (no steady beat found)'}
+• Key: ${analysis.keySignature ?? '– (not clear)'}
 • Genre: ${analysis.genre}
 • Mood: ${analysis.mood}
 ${analysis.energyLevel ? `• Energy Level: ${analysis.energyLevel}/10` : ''}
@@ -1157,6 +1136,10 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
         analysisMessage += `\n🤖 **Detailed Analysis:**\n${analysis.analysis_notes}\n`;
       }
 
+      analysisMessage += analysis.source === 'listened'
+        ? '\n👂 The AI listened to the whole song. Tempo, key and levels were measured.\n'
+        : '\n📏 The AI could not listen this time, so this comes from measurements only.\n';
+
       analysisMessage += `\nThis analysis has been saved and can be used with other studio tools for remixing, layering, and composition inspiration!`;
 
       // Add message to AI Assistant using context with recommendations
@@ -1170,9 +1153,11 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
       console.error('❌ Error details:', error instanceof Error ? error.message : 'Unknown error');
       toast({
         title: "Analysis Failed",
-        description: "Could not analyze the song. Please try again.",
+        description: whyItFailed(error),
         variant: "destructive",
       });
+    } finally {
+      setAnalyzingSongId((id) => (id === song.id ? null : id));
     }
   };
 
@@ -1351,6 +1336,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold">Your Song Library ({songs.length})</h3>
+              <p className="text-xs text-gray-400">Analyze sends the song to Google's AI so it can listen.</p>
             </div>
 
             <Card className="border-blue-700/60 bg-gray-900/40">
@@ -1469,11 +1455,13 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                         <Button
                           size="sm"
                           onClick={() => analyzeSong(song)}
+                          disabled={analyzingSongId !== null}
+                          title="Measures the whole song and lets Google's AI listen to it"
                           className="bg-purple-600 hover:bg-purple-500"
                           data-testid={`button-analyze-song-${song.id}`}
                         >
-                          <i className="fas fa-brain mr-1"></i>
-                          Analyze
+                          <i className={`fas ${analyzingSongId === song.id ? 'fa-spinner fa-spin' : 'fa-brain'} mr-1`}></i>
+                          {analyzingSongId === song.id ? 'Listening…' : 'Analyze'}
                         </Button>
                         <Button
                           size="sm"
@@ -1767,7 +1755,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                       )}
 
                       {/* Inline Analysis Results */}
-                      {songAnalyses.get(song.id) && (
+                      {(songAnalyses.get(song.id) || lyricsAnalyses.get(song.id.toString())) && (
                         <div className="mt-4 border border-purple-500/30 rounded-md bg-purple-950/20 p-4">
                           <div className="flex items-center justify-between mb-3">
                             <h4 className="font-semibold text-purple-300 flex items-center gap-2">
@@ -1802,6 +1790,14 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                                       {lyrics}
                                     </div>
                                   </div>
+                                )}
+
+                                {analysis?.source && (
+                                  <p className="text-xs text-gray-400">
+                                    {analysis.source === 'listened'
+                                      ? 'The AI listened to the whole song. Tempo, key and levels were measured.'
+                                      : 'The AI could not listen this time. This comes from measurements only.'}
+                                  </p>
                                 )}
 
                                 {/* Quick Metrics */}
@@ -1839,7 +1835,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                                       {lyricsAnalysis.overall_rating?.score && (
                                         <div className="bg-gray-800/50 rounded p-2">
                                           <div className="text-gray-400 text-xs">Lyrics Score</div>
-                                          <div className="font-bold text-green-400">{lyricsAnalysis.overall_rating.score}/10</div>
+                                          <div className="font-bold text-green-400">{Math.round(lyricsAnalysis.overall_rating.score)}/100</div>
                                         </div>
                                       )}
                                       {lyricsAnalysis.hook_metrics?.score !== undefined && (
@@ -1894,29 +1890,6 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                                             </div>
                                           ))}
                                         </div>
-                                      </div>
-                                    )}
-                                    
-                                    {lyricsAnalysis.audience_fit && (
-                                      <div className="bg-gray-800/50 rounded p-3 border border-green-500/30">
-                                        <h5 className="text-sm font-semibold text-green-300 mb-1">Audience & Playlists</h5>
-                                        {lyricsAnalysis.audience_fit.playlists && (
-                                          <div className="text-xs text-gray-300 mb-1">
-                                            <span className="font-semibold">Playlists:</span> {lyricsAnalysis.audience_fit.playlists.join(', ')}
-                                          </div>
-                                        )}
-                                        {lyricsAnalysis.audience_fit.moods && (
-                                          <div className="text-xs text-gray-300 mb-1">
-                                            <span className="font-semibold">Moods:</span> {lyricsAnalysis.audience_fit.moods.join(', ')}
-                                          </div>
-                                        )}
-                                        {lyricsAnalysis.audience_fit.marketingIdeas && (
-                                          <ul className="list-disc list-inside text-xs text-gray-300">
-                                            {lyricsAnalysis.audience_fit.marketingIdeas.map((idea: string, idx: number) => (
-                                              <li key={idx}>{idea}</li>
-                                            ))}
-                                          </ul>
-                                        )}
                                       </div>
                                     )}
                                     

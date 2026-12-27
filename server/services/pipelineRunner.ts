@@ -203,6 +203,7 @@ export async function runPipeline(
 
   const stemResult = await stemSeparationService.separateFromFile(inputPath, {
     twoStems: stemMode === 2,
+    apiToken: options.overrideKeys?.replicateApiToken,
   });
 
   if (!stemResult.success || !stemResult.vocals) {
@@ -262,6 +263,8 @@ export async function runPipeline(
   const convertedUrl = await convertWithVoice(voiceId, stemResult.vocals, {
     provider,
     sourcePath: vocalStemPath,
+    elevenlabsApiKey: options.overrideKeys?.elevenlabsApiKey,
+    replicateApiToken: options.overrideKeys?.replicateApiToken,
   });
 
   result.convertedVocalUrl = convertedUrl;
