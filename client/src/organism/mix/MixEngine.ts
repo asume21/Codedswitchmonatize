@@ -11,6 +11,8 @@ import {
   DEFAULT_MIX_CONFIG,
 }                                    from './types'
 import type { GeneratorOrchestrator } from '../generators/GeneratorOrchestrator'
+import { buildReturn, DEFAULT_MASTER, type EffectReturn } from '../../lib/mixStrip'
+import type { PartMix }               from './partMix'
 import { getExpressiveEngine }        from '../instruments/ExpressiveEngine'
 
 export class MixEngine {
@@ -39,6 +41,11 @@ export class MixEngine {
   private meterInterval:  ReturnType<typeof setInterval> | null = null
 
   private _soloedRole: MixRole | null = null
+
+  // Hall and echo added in the MIX mixer. Built the first time a part uses one, and fed back
+  // into bandMaster so they are silenced, limited and recorded with the band.
+  private readonly returns = new Map<'hall' | 'delay', EffectReturn>()
+  private readonly partSends = new Map<string, Tone.Gain>()
 
   constructor(config: Partial<MixConfig> = {}) {
     this.config = { ...DEFAULT_MIX_CONFIG, ...config }
@@ -205,6 +212,40 @@ export class MixEngine {
     this.getChannel(channel).setPan(pan)
   }
 
+  /** Put a player's pan, tone and effects on top of this part's tuned settings. */
+  setPartMix(role: MixRole, mix: PartMix): void {
+    const { pan, eq } = this.config.channels[role]
+    const strip = this.getChannel(role)
+    strip.setPan(pan + mix.pan)
+    strip.setEqGainDb('low', (eq?.lowShelfGain ?? 0) + mix.low)
+    strip.setEqGainDb('high', (eq?.highShelfGain ?? 0) + mix.high)
+    this.setPartSend(role, 'hall', mix.hall)
+    this.setPartSend(role, 'delay', mix.echo)
+  }
+
+  private setPartSend(role: MixRole, id: 'hall' | 'delay', level: number): void {
+    const key = `${role}:${id}`
+    let send = this.partSends.get(key)
+    if (!send) {
+      if (level <= 0) return
+      let effect = this.returns.get(id)
+      if (!effect) {
+        const ctx = Tone.getContext().rawContext as unknown as BaseAudioContext
+        effect = buildReturn(ctx, id, this.bandMaster.input as unknown as AudioNode, DEFAULT_MASTER.returns[id])
+        this.returns.set(id, effect)
+      }
+      send = new Tone.Gain(0)
+      this.getChannel(role).output.connect(send)
+      Tone.connect(send, effect.input)
+      this.partSends.set(key, send)
+    }
+    send.gain.rampTo(level, 0.05)
+  }
+
+  getPartMeter(role: MixRole): { peakDb: number; rmsDb: number } {
+    return this.getChannel(role).getMeter()
+  }
+
   /**
    * Runtime per-channel EQ. Exists so the three SPECTRAL gaps measured against
    * audio/reference-beats (sub 5% vs 8.7%, lowMid 51% vs 32%, high 13% vs 22%)
@@ -314,6 +355,8 @@ export class MixEngine {
 
   dispose(): void {
     this.stopMetering()
+    this.returns.forEach((r) => r.stop())
+    this.partSends.forEach((s) => s.dispose())
     // Explicitly disconnect all outputs to prevent stale audio graph leaks
     try { this.drumChannel.output.disconnect() } catch { /* */ }
     try { this.bassChannel.output.disconnect() } catch { /* */ }

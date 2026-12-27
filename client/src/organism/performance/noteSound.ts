@@ -1,9 +1,10 @@
 /** How a note sounded beyond its pitch, so MIX can play it the way the band did. */
 
 /** The recording a drum plays all beat, and the clap layered on it, if any. */
-export interface DrumSound { url: string; rate: number; clapUrl?: string }
+export interface DrumSound { url: string; rate: number; clapUrl?: string; gain?: number }
 export type DrumVoice = 'kick' | 'snare' | 'hat' | 'hatOpen' | 'perc'
-export type BeatKit = Partial<Record<DrumVoice, DrumSound>>
+/** `keys`: a piano-roll key (MIDI number) with a recording of its own, for beats made in Beat Lab. */
+export type BeatKit = Partial<Record<DrumVoice, DrumSound>> & { keys?: Record<string, DrumSound> }
 
 /** An 808 slide. `strike`: hit again and slide in; otherwise the ringing note bends to this pitch. */
 export interface NoteSlide { sec: number; strike?: boolean }
@@ -28,7 +29,8 @@ export function readDrumSound(value: unknown): DrumSound | undefined {
   if (!url) return undefined
   const rate = Number(sound!.rate)
   const clapUrl = ownRecording(sound!.clapUrl)
-  return { url, rate: rate >= 0.5 && rate <= 2 ? rate : 1, ...(clapUrl ? { clapUrl } : {}) }
+  const gain = Number(sound!.gain)
+  return { url, rate: rate >= 0.5 && rate <= 2 ? rate : 1, ...(clapUrl ? { clapUrl } : {}), ...(gain >= 0 && gain <= 1 ? { gain } : {}) }
 }
 
 export function readSlide(value: unknown): NoteSlide | undefined {

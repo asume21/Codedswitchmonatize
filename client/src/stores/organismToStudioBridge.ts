@@ -135,7 +135,7 @@ function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars
  */
 export function bridgeOrganismToStore(
   generatorEvents: GeneratorEvent[],
-  beat: { runId?: string; label?: string; mutedParts?: GeneratorType[] } = {},
+  beat: { runId?: string; label?: string; mutedParts?: GeneratorType[]; mix?: OrganismSnapshot['mix'] } = {},
   take?: TakeSpan,
 ): OrganismSnapshot | null {
   const played = generatorEvents.filter((e): e is PlacedEvent =>

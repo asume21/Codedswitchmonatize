@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { EFFECT_AUTO_PARAMS, resolveAutomationParam } from '../AutomationLane';
+import { resolveAutomationParam } from '@/lib/mixAutomation';
+import { EFFECT_AUTO_PARAMS } from '../AutomationLane';
 
 // Product review M6: the lane dropdown offered 15 parameters, playback applied
 // 2. Every offered parameter must map to something the mixer engine can set.

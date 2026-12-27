@@ -88,7 +88,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setDelayAmount: vi.fn(),
       setMelodyEvolveLoops: vi.fn(),
       setLiveSwing: vi.fn(),
-      setHatAmount: vi.fn(),
+      setDensityAmount: vi.fn(),
       fromTheTop: vi.fn(),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
       getCurrentSection: () => 'verse',
@@ -249,7 +249,7 @@ describe('OrganismLive surface (Task 4)', () => {
     vi.useFakeTimers()
     try {
       render(<OrganismLive />)
-      const { setLiveSwing, setHatAmount } = mockOrganism.orchestrator
+      const { setLiveSwing, setDensityAmount } = mockOrganism.orchestrator
       for (const value of ['0.2', '0.3', '0.4']) {
         fireEvent.change(screen.getByLabelText('Swing'), { target: { value } })
         fireEvent.change(screen.getByLabelText('Density'), { target: { value } })
@@ -257,7 +257,7 @@ describe('OrganismLive surface (Task 4)', () => {
       expect(setLiveSwing).not.toHaveBeenCalled()
       vi.advanceTimersByTime(250)
       expect(setLiveSwing.mock.calls).toEqual([[0.4]])
-      expect(setHatAmount.mock.calls).toEqual([[0.4]])
+      expect(setDensityAmount.mock.calls).toEqual([[0.4]])
       expect(mockOrganism.setHatDensity).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()

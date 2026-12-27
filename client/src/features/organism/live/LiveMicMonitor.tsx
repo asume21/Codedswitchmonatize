@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { startMicMonitor, stopMicMonitor } from '../../../lib/micMonitor'
 import { micErrorMessage } from '../../../lib/micRecording'
+import { onMicChosen } from '../../../lib/micChoice'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 
 const MONITOR_LEVEL = 0.8
@@ -17,6 +18,9 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
   // It may be borrowing the Listen button's mic, which has just changed.
   const inputSource = organism?.inputSource
   useEffect(() => stop, [inputSource, stop])
+
+  // Another mic was picked: what is open is the old one.
+  useEffect(() => onMicChosen(stop), [stop])
 
   const start = async () => {
     try {

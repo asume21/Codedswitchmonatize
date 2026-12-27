@@ -43,7 +43,7 @@ export class Real808BassSampler {
   private portamentoSec = 0
   // Any audio node (Gain or Compressor) — the 808 routes through the bass
   // compressor so its recorded transients are controlled like the synth 808.
-  private output: Tone.ToneAudioNode
+  private output: Tone.InputNode
   private state: Real808BassLoadState = 'idle'
   private loadPromise: Promise<void> | null = null
   private rootNote: string
@@ -114,6 +114,14 @@ export class Real808BassSampler {
     })
 
     return this.loadPromise
+  }
+
+  /** Play into another channel from now on. */
+  setOutput(output: Tone.InputNode): void {
+    if (output === this.output) return
+    this.output = output
+    this.level?.disconnect()
+    this.level?.connect(output)
   }
 
   getState(): Real808BassLoadState {

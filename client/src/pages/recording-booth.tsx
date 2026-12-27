@@ -20,6 +20,7 @@ import { getAudioContext, resumeAudioContext } from '@/lib/audioContext'
 import { micErrorMessage, recorderFormat } from '@/lib/micRecording'
 import { setLiveMute, useLiveSession } from '@/features/organism/live/liveSession'
 import { registerAudioDebugSource } from '@/lib/audioDebugBridge'
+import { openMic, RAW_VOICE } from '@/lib/micChoice'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -619,7 +620,7 @@ export default function RecordingBooth() {
   const requestMicPermission = useCallback(async () => {
     setMicPermission('requesting')
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const s = await openMic(RAW_VOICE)
       s.getTracks().forEach(t => t.stop())
       setMicPermission('granted')
     } catch (err) {
@@ -631,9 +632,7 @@ export default function RecordingBooth() {
   // ── Recording ─────────────────────────────────────────────────────────────────
 
   const doRecord = useCallback(async () => {
-    const micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    })
+    const micStream = await openMic(RAW_VOICE)
     micStreamRef.current = micStream
     startVuMeter(micStream)
 

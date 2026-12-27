@@ -73,6 +73,7 @@ class ArrangementScheduler {
   // ─── Callbacks ─────────────────────────────────────────────────────
   private songEndListeners = new Set<SongEndCallback>();
   private clipEventListeners = new Set<ClipEventCallback>();
+  private beatListeners = new Set<(beat: number, audioTime: number) => void>();
   private midiNoteCallback: ((note: TrackNote, audioTime: number, trackId: string) => void) | null = null;
 
   // ─── Public getters ────────────────────────────────────────────────
@@ -208,6 +209,15 @@ class ArrangementScheduler {
 
   // ─── Event subscriptions ───────────────────────────────────────────
 
+  /** Where each audio track's clips are sent; the speakers until MIX's mixer says otherwise. */
+  trackOutput: (trackId: string) => AudioNode | null = () => null;
+
+  /** Every 16th, the song position it stands for and when it sounds. */
+  onBeat(cb: (beat: number, audioTime: number) => void): () => void {
+    this.beatListeners.add(cb);
+    return () => this.beatListeners.delete(cb);
+  }
+
   onSongEnd(cb: SongEndCallback): () => void {
     this.songEndListeners.add(cb);
     return () => this.songEndListeners.delete(cb);
@@ -246,6 +256,7 @@ class ArrangementScheduler {
       if (timelineBeat < this.lastTimelineBeat) this.startedClipIds.clear();
     }
     this.lastTimelineBeat = timelineBeat;
+    this.beatListeners.forEach((cb) => cb(timelineBeat, audioTime));
 
     // Check song end
     if (timelineBeat >= this.songEndBeat) {
@@ -326,7 +337,7 @@ class ArrangementScheduler {
     }
   }
 
-  private startAudioClip(clip: ArrangementClip, _trackId: string, timelineBeat: number, audioTime: number) {
+  private startAudioClip(clip: ArrangementClip, trackId: string, timelineBeat: number, audioTime: number) {
     const ctx = getAudioContext();
     if (!ctx || !clip.audioUrl) return;
 
@@ -377,7 +388,7 @@ class ArrangementScheduler {
     }
 
     source.connect(gainNode);
-    gainNode.connect(ctx.destination);
+    gainNode.connect(this.trackOutput(trackId) ?? ctx.destination);
 
     if (clip.loop) {
       source.loop = true;

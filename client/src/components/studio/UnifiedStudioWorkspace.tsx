@@ -35,7 +35,7 @@ import { realisticAudio } from '@/lib/realisticAudio';
 import { importOrganismBeat } from '@/lib/organismImport';
 import { generalMidiFor, isKitId } from '@/lib/organismInstruments';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
-import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum, drumForNote } from '@/lib/editorInstrumentPlayer';
+import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum, drumForNote, drumKey } from '@/lib/editorInstrumentPlayer';
 import { getAudioContext } from '@/lib/audioContext';
 import { AudioPremixCache } from '@/lib/audioPremix';
 import { duplicateTrackData } from '@/lib/trackClone';
@@ -63,7 +63,8 @@ import { Package } from 'lucide-react';
 import { useTransport } from '@/contexts/TransportContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { saveAutosave, saveCheckpoints, saveUndoTimeline, studioBackupKeys, type StudioBackupKeys } from '@/lib/studioBackupStorage';
-import { useTracks, type StudioTrack } from '@/hooks/useTracks';
+import { recordTrackEdits, useTracks, type StudioTrack } from '@/hooks/useTracks';
+import { loadMixMaster, useMixMaster } from '@/lib/mixMaster';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { useNotePlayback } from '@/lib/useNotePlayback';
 import { pasteClip, trackAudioUrl, type TrackEdit } from '@/lib/trackClips';
@@ -130,9 +131,13 @@ const STUDIO_AUTOSAVE_INTERVAL_MS = 30000;
 const STUDIO_AUTOSAVE_SETTLE_MS = 1000;
 /** Whose project MIX already opened since the page loaded. Coming back from another tab must not ask again. */
 let projectOpenedFor: string | null = null;
+/** The tracks as they were when MIX was last left, and whose undo history they belong to. */
+let leftTracks: { key: string; tracks: StudioTrack[] } | null = null;
 const STUDIO_MAX_CHECKPOINTS = 10;
 const STUDIO_BOUNCE_SETTINGS_KEY = 'studio:bounce:settings:v1';
 const STUDIO_MAX_UNDO_ENTRIES = 100;
+/** The same control moved again within this long is still the same drag. */
+const SAME_DRAG_MS = 700;
 
 type ClipType = 'midi' | 'audio';
 interface TrackClip {
@@ -522,7 +527,7 @@ export default function UnifiedStudioWorkspace() {
     tracks,
     addTrack: addTrackToStore,
     addAndSaveTrack,
-    updateTrack: updateTrackInStore,
+    writeTrack: updateTrackInStore,
     removeTrack: removeTrackFromStore,
     loadTracks,
     isLoading: tracksLoading,
@@ -564,6 +569,7 @@ export default function UnifiedStudioWorkspace() {
     });
 
     nextTracks.forEach((track) => {
+      if (currentTracks.includes(track)) return; // untouched
       const payload = {
         ...(track as any).payload,
         type: track.type ?? 'midi',
@@ -573,6 +579,10 @@ export default function UnifiedStudioWorkspace() {
         volume: track.volume ?? 0.8,
         pan: track.pan ?? 0,
         data: track.data,
+        sendA: track.sendA ?? -60,
+        sendB: track.sendB ?? -60,
+        sendLevels: track.sendLevels ?? {},
+        color: track.color,
       };
 
       if (currentTracks.some((existing) => existing.id === track.id)) {
@@ -591,7 +601,13 @@ export default function UnifiedStudioWorkspace() {
           clips: track.clips,
           startBar: track.startBar,
           lengthBars: track.lengthBars,
-          ...(track.automation ? { automation: track.automation } : {}),
+          // Spelled out even when empty: undo has to be able to clear them.
+          automation: track.automation ?? {},
+          lowEq: track.lowEq ?? 0,
+          lowMidEq: track.lowMidEq ?? 0,
+          highMidEq: track.highMidEq ?? 0,
+          highEq: track.highEq ?? 0,
+          duck: track.duck ?? null,
         });
       } else {
         addTrackToStore({
@@ -612,12 +628,31 @@ export default function UnifiedStudioWorkspace() {
           clips: track.clips,
           automation: track.automation,
           lowEq: track.lowEq,
+          lowMidEq: track.lowMidEq,
+          highMidEq: track.highMidEq,
           highEq: track.highEq,
+          duck: track.duck,
           payload,
         });
       }
     });
   }, [addTrackToStore, updateTrackInStore, removeTrackFromStore]);
+
+  // Faders, mutes, automation, names: one drag of one control is one undo step.
+  const lastEditRef = useRef({ what: '', at: 0, n: 0 });
+  useEffect(() => {
+    recordTrackEdits((id, updates) => {
+      const last = lastEditRef.current;
+      const what = `${id}:${Object.keys(updates).sort().join()}`;
+      const now = Date.now();
+      const n = what === last.what && now - last.at < SAME_DRAG_MS ? last.n : last.n + 1;
+      lastEditRef.current = { what, at: now, n };
+      setTracks((prev) => prev.map((t) => (t.id !== id ? t : {
+        ...t, ...updates, ...(updates.payload ? { payload: { ...t.payload, ...updates.payload } } : {}),
+      })), `edit-${n}`);
+    });
+    return () => recordTrackEdits(null);
+  }, [setTracks]);
 
   const timelineAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timelinePremixCacheRef = useRef(new AudioPremixCache());
@@ -1311,6 +1346,13 @@ export default function UnifiedStudioWorkspace() {
     } catch {
       // ignore invalid persisted undo timeline payloads
     }
+    // Changed while another tab was open (an arrangement applied in Astutely, say):
+    // that is a step of its own, or the next undo would take it away too.
+    if (leftTracks?.key === backupKeys.undoTimeline && JSON.stringify(leftTracks.tracks) !== JSON.stringify(tracksRef.current)) {
+      history = [...history, leftTracks.tracks].slice(-STUDIO_MAX_UNDO_ENTRIES);
+      future = [];
+    }
+    leftTracks = null;
     setTrackHistory(history);
     setTrackFuture(future);
     setUndoTimelineLoadedKey(backupKeys.undoTimeline);
@@ -1324,6 +1366,11 @@ export default function UnifiedStudioWorkspace() {
       // ignore non-blocking undo timeline persistence failures
     }
   }, [trackHistory, trackFuture, backupKeys, undoTimelineLoadedKey]);
+
+  useEffect(() => {
+    if (!backupKeys) return;
+    return () => { leftTracks = { key: backupKeys.undoTimeline, tracks: tracksRef.current }; };
+  }, [backupKeys]);
 
   useEffect(() => {
     const handleFocusTrack = (event: Event) => {
@@ -1694,8 +1741,7 @@ export default function UnifiedStudioWorkspace() {
       setTrackHistory((prev) => [...prev, current].slice(-STUDIO_MAX_UNDO_ENTRIES));
     }
     isRestoringTracksRef.current = true;
-    // Automation is drawn outside this history, so undo leaves it alone.
-    setTracks(snapshot.map((t) => ({ ...t, automation: current.find((c) => c.id === t.id)?.automation ?? t.automation })));
+    setTracks(snapshot);
   }, [setTracks, trackHistory, trackFuture]);
   const handleUndo = useCallback(() => stepHistory(true), [stepHistory]);
   const handleRedo = useCallback(() => stepHistory(false), [stepHistory]);
@@ -2164,7 +2210,7 @@ export default function UnifiedStudioWorkspace() {
       if (drumType) {
         // The Organism's sampled kit first — the same samples the performance
         // used. realisticAudio's synth drum set is the fallback.
-        if (await playOrganismDrum(drumType, noteLevel01, undefined, undefined, currentTrack?.data?.kit)) return;
+        if (await playOrganismDrum(drumType, noteLevel01, undefined, undefined, currentTrack?.data?.kit, drumKey(note, octave))) return;
         await realisticAudio.playDrumSound(drumType, trackVolume);
         return;
       }
@@ -2251,6 +2297,18 @@ export default function UnifiedStudioWorkspace() {
       return { ...t, ...pasteClip(t, { clip, notes: [] }, take.startBeat, { bpm: storeBpm }) };
     }));
   }, [setTracks, storeBpm]);
+
+  const editDrums = useCallback((trackId: string, notes: any[]) => editFromPianoRoll({ [trackId]: notes }, []), [editFromPianoRoll]);
+  const renderBeatLab = () => (
+    <BeatLab
+      initialTab={beatLabTab}
+      isActive={activeView === 'beat-lab'}
+      projectTracks={tracks as StudioTrack[]}
+      openTrackId={selectedTrack}
+      onEditDrums={editDrums}
+      onAddTrack={(track) => { setTracks((prev) => [...prev, track]); setSelectedTrack(track.id); }}
+    />
+  );
 
   const renderPianoRoll = (trackId: string | null, embedded = false) => (
     <VerticalPianoRoll
@@ -2341,6 +2399,7 @@ export default function UnifiedStudioWorkspace() {
   };
 
   // File menu actions
+  const mixMaster = useMixMaster();
   const buildProjectData = useCallback(() => ({
     version: 1,
     timestamp: new Date().toISOString(),
@@ -2354,7 +2413,9 @@ export default function UnifiedStudioWorkspace() {
     selectedTrack,
     snapToGridEnabled,
     showGrid,
+    mixMaster,
   }), [
+    mixMaster,
     tracks,
     clips,
     markers,
@@ -2403,6 +2464,7 @@ export default function UnifiedStudioWorkspace() {
       setTransportTempo(projectData.tempo);
     }
     if (projectData.loop) setLoop(projectData.loop);
+    loadMixMaster(projectData.mixMaster);
     if (projectData.selectedTrack) setSelectedTrack(projectData.selectedTrack);
     if (typeof projectData.snapToGridEnabled === 'boolean') setSnapToGridEnabled(projectData.snapToGridEnabled);
     if (typeof projectData.showGrid === 'boolean') setShowGrid(projectData.showGrid);
@@ -2605,6 +2667,7 @@ export default function UnifiedStudioWorkspace() {
       setTracks([]);
       setClips([]);
       setMarkers([]);
+      loadMixMaster(null);
       setSelectedTrack(null);
       // A new project must not overwrite the previously opened account project.
       setCloudProject(null);
@@ -3426,7 +3489,7 @@ export default function UnifiedStudioWorkspace() {
           {activeView === 'piano-roll' && (
             renderPianoRoll(selectedTrack)
           )}
-          {activeView === 'beat-lab' && <BeatLab isActive={true} />}
+          {activeView === 'beat-lab' && renderBeatLab()}
           {activeView === 'lyrics' && <LyricLab />}
           {activeView === 'ai-studio' && (
             <div className="p-4">
@@ -4603,7 +4666,7 @@ export default function UnifiedStudioWorkspace() {
             style={{ display: activeView === 'beat-lab' ? 'flex' : 'none' }}
           >
             <div className="flex-1 min-h-0">
-              <BeatLab initialTab={beatLabTab} isActive={activeView === 'beat-lab'} />
+              {renderBeatLab()}
             </div>
           </div>
 

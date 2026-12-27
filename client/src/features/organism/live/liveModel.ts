@@ -10,6 +10,7 @@ import type { ChordEvent } from '../../../organism/generators/patterns/ChordProg
 import { DEFAULT_MIX_CONFIG } from '../../../organism/mix/types'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../../../organism/generators/rap/typeBeats'
 import type { RapStyle } from '../../../organism/generators/rap/rapStyles'
+import type { PartMix } from '../../../organism/mix/partMix'
 import type { PerfNote, PerfRole } from '../../../organism/performance/performanceStream'
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
@@ -502,10 +503,11 @@ export interface SafeEngineTargets {
     setMelodyEvolveLoops?: (loops: number) => number
     setLiveSwing?: (swing: number | null) => void
     fromTheTop?: () => void
-    setHatAmount?: (amount: number) => void
+    setDensityAmount?: (amount: number) => void
   } | null | undefined
   mixEngine: {
     setChannelMuted?: (role: PerfRole, muted: boolean) => void
+    setPartMix?: (role: PerfRole, mix: PartMix) => void
     soloChannel?: (role: PerfRole | null) => void
     setMasterGainDb?: (db: number) => void
     setMasterDrive?: (v: number) => void
@@ -538,6 +540,9 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
     setChannelMuted(role: PerfRole, muted: boolean) {
       targets.mixEngine?.setChannelMuted?.(role, muted)
     },
+    setPartMix(role: PerfRole, mix: PartMix) {
+      targets.mixEngine?.setPartMix?.(role, mix)
+    },
     setSolo(role: PerfRole | null) {
       targets.mixEngine?.soloChannel?.(role)
     },
@@ -562,9 +567,9 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
     fromTheTop() {
       targets.orchestrator?.fromTheTop?.()
     },
-    /** How many hi-hats play; 0.6 is the beat as written. */
+    /** How much the band plays; 0.6 is the beat as written. */
     setDensity(density01: number) {
-      targets.orchestrator?.setHatAmount?.(density01)
+      targets.orchestrator?.setDensityAmount?.(density01)
     },
     setSwing(swing01: number) {
       targets.orchestrator?.setLiveSwing?.(Math.max(0, Math.min(MAX_SWING, swing01)))

@@ -38,9 +38,8 @@ import {
 } from './liveModel'
 import {
   applyLiveSettings,
+  getLiveSettings,
   chooseKey,
-  keepPlayingBeat,
-  keyForNewBeat,
   useLiveSessionOwner,
   useLiveSetting,
   useLiveWake,
@@ -48,10 +47,13 @@ import {
   setLiveLevel,
   setLiveMute,
   setLiveSolo,
+  startNewTake,
   type LiveSettings,
 } from './liveSession'
+import { mixForProject } from './bandMix'
 import { LiveVisualizer } from './LiveVisualizer'
 import { LiveMicMonitor } from './LiveMicMonitor'
+import { MicPicker } from '../../../components/studio/MicPicker'
 import { LiveMixer } from './LiveMixer'
 import { LiveTake, RecordClock } from './LiveTake'
 import { LiveLowerBand } from './LiveLowerBand'
@@ -415,12 +417,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     [cancelSettling, fx, safeEngine],
   )
 
-  const handleNewTake = useCallback(() => {
-    keepPlayingBeat()
-    // Asleep, Wake rolls the key. Loops are recorded in a key, so the band stays in theirs.
-    if (isRunning && !organism?.orchestrator?.playsLoops?.()) safeEngine.setKeyScale(keyForNewBeat(), scale)
-    organism?.reimagine?.()
-  }, [isRunning, organism, safeEngine, scale])
+  const handleNewTake = useCallback(() => { if (organism) startNewTake(organism) }, [organism])
 
   // At 0 a part only goes very quiet; silence is what Mute is for.
   const handleLevelChange = useCallback(
@@ -504,6 +501,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         muted,
         solo,
         fx: { ...sc.fx },
+        mix: getLiveSettings().mix,
         activeScene: index,
       }
       setMode(next.mode)
@@ -603,7 +601,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       const runId = takeRunId(session.sessionId)
       const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
       const parts = session.take && session.dna
-        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label }, session.take)
+        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label, mix: mixForProject(getLiveSettings()) }, session.take)
         : null
       // The recordings start where Record was pressed, inside the parts' first bar.
       const startBar = parts && session.take ? (session.take.startStep - (parts.originStep ?? 0)) / 16 : 0
@@ -815,6 +813,12 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
           />
 
+          <MicPicker
+            disabled={isRecording}
+            style={{ ...headerToggle(false), width: 170, textOverflow: 'ellipsis', cursor: 'pointer' }}
+            onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
+          />
+
           <button
             type="button"
             aria-pressed={isRecording}
@@ -886,7 +890,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           onBeforePlay={() => { if (organism.isRunning) organism.stop() }}
           onSendToMix={() => void handleSendTakeToMix()}
           onDownload={() => { if (organism.lastSavedSession) organism.downloadSession(organism.lastSavedSession) }}
-          onDownloadMidi={() => organism.downloadMidi?.()}
+          onDownloadMidi={() => { if (organism.lastSavedSession) organism.downloadSession({ ...organism.lastSavedSession, beatBlob: null, vocalBlob: null, lyrics: null }) }}
           onShare={() => void handleShareSession()}
           onError={(description) => toast({ title: 'Your take', description, variant: 'destructive' })}
         />

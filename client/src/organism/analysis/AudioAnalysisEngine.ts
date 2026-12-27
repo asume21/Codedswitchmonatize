@@ -9,6 +9,7 @@ import {
   DEFAULT_ANALYSIS_CONFIG,
 } from './types'
 import { getAudioContext, resumeAudioContext } from '../../lib/audioContext'
+import { onMicChosen, openMic, RAW_VOICE } from '../../lib/micChoice'
 
 type MessagePayload = {
   type: 'frame'
@@ -38,6 +39,7 @@ export class AudioAnalysisEngine {
   private readonly callbacks: Set<AnalysisFrameCallback> = new Set()
 
   private running = false
+  private stopFollowingChoice: () => void = () => {}
   private frameIndex = 0
   private lastFrame: AnalysisFrame | null = null
 
@@ -133,14 +135,7 @@ export class AudioAnalysisEngine {
     // calibrated against. Echo cancellation puts the device in call processing.
     // Beat bleed, the only reason to want this on an analysis path, is handled
     // by that adaptive threshold. See AudioAnalysisEngine.micProcessing.test.ts.
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    })
+    this.stream = await openMic({ ...RAW_VOICE, channelCount: 1 })
 
     await resumeAudioContext()
     this.audioContext = getAudioContext()
@@ -187,12 +182,18 @@ export class AudioAnalysisEngine {
     }
 
     this.running = true
+    this.stopFollowingChoice = onMicChosen(() => {
+      this.stop()
+      void this.start().then(() => this.recalibrate())
+        .catch((err) => console.warn('[AudioAnalysisEngine] the chosen mic did not open:', err))
+    })
   }
 
   stop(): void {
     if (!this.running) {
       return
     }
+    this.stopFollowingChoice()
 
     if (this.workletNode) {
       this.workletNode.port.onmessage = null

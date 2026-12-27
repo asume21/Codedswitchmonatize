@@ -32,10 +32,10 @@ import {
   X, Maximize2,
 } from 'lucide-react';
 import { SectionMarkers } from './SectionMarkers';
-import { AutomationLane, valueAt, AUTO_LANE_H, EFFECT_AUTO_PARAMS, resolveAutomationParam, type AutoPoint, type AutoParam } from './AutomationLane';
+import { AutomationLane, AUTO_LANE_H, EFFECT_AUTO_PARAMS, type AutoParam } from './AutomationLane';
+import type { AutoPoint } from '@/lib/mixAutomation';
 import { exportStemsZip } from '@/lib/exportStems';
 import { useToast } from '@/hooks/use-toast';
-import { professionalAudio } from '@/lib/professionalAudio';
 import { cn } from '@/lib/utils';
 import type { ArrangementClip } from '@/types/studioTracks';
 import UndoRedoControls from './UndoRedoControls';
@@ -570,29 +570,6 @@ export function DawArrangementView({
     setSelectedId(track.id);
   }, [onOpenEditor]);
 
-  // ── Apply automation to audio engine during playback ─────────────────────────
-  useEffect(() => {
-    if (!isPlaying) return;
-    // Every lane the dropdown offers is applied (it used to be volume + pan
-    // only). The engine glides to each value, so steps don't zipper.
-    for (const track of tracks) {
-      const auto = (track as any).automation as Record<string, AutoPoint[]> | undefined;
-      if (!auto) continue;
-      for (const [param, points] of Object.entries(auto)) {
-        if (!points?.length) continue;
-        const fallback = param === 'volume' ? ((track as any).volume ?? 0.8) : 0.5;
-        const action = resolveAutomationParam(param, valueAt(points, playheadBar, fallback));
-        if (!action) continue;
-        try {
-          if (action.kind === 'volume') professionalAudio.setChannelVolume(track.id, action.value);
-          else if (action.kind === 'pan') professionalAudio.setChannelPan(track.id, action.value);
-          else if (action.kind === 'eq') action.bands.forEach((b) => professionalAudio.setChannelEQ(track.id, b, action.gainDb));
-          else professionalAudio.setSendLevel(track.id, action.sendId, action.level);
-        } catch { /* channel not created yet */ }
-      }
-    }
-  }, [isPlaying, playheadBar, tracks]);
-
   // ── Ruler: only what is on screen, with finer lines the closer you are ───────
   const rulerMarks = useMemo(() => {
     const marks: React.ReactNode[] = [];
@@ -916,7 +893,6 @@ export function DawArrangementView({
                             onChange={e => {
                               const v = Number(e.target.value);
                               updateTrack(track.id, { lowEq: v } as any);
-                              try { professionalAudio.setChannelEQ(track.id, 'low', v); } catch {}
                             }}
                             className="w-full h-1 accent-green-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">{lowEq > 0 ? `+${lowEq}` : lowEq}dB</span>
@@ -928,7 +904,6 @@ export function DawArrangementView({
                             onChange={e => {
                               const v = Number(e.target.value);
                               updateTrack(track.id, { highEq: v } as any);
-                              try { professionalAudio.setChannelEQ(track.id, 'high', v); } catch {}
                             }}
                             className="w-full h-1 accent-orange-400 cursor-pointer" />
                           <span className="text-[9px] font-mono text-gray-600">{highEq > 0 ? `+${highEq}` : highEq}dB</span>

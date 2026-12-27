@@ -20,11 +20,14 @@ import { cn } from '@/lib/utils';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 import { useQuery } from '@tanstack/react-query';
 import { astutelyToNotes, type AstutelyResult } from '@/lib/astutelyEngine';
+import { bandBriefing, describeOrder, ordersFromText, readReply, type BandOrder } from '@/features/organism/live/bandOrders';
+import { getLiveSettings } from '@/features/organism/live/liveSession';
+import { useBandOrders } from '@/features/organism/live/useBandOrders';
 import { useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
 import { useStudioSession } from '@/contexts/StudioSessionContext';
-import { songToPlay, wantsBeat, wantsToOpen } from '@/lib/astutelyIntent';
+import { songToPlay, wantsBeat, wantsRender, wantsToOpen } from '@/lib/astutelyIntent';
 import { useTransport } from '@/contexts/TransportContext';
 import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -283,6 +286,7 @@ export default function AstutelyChatbot({ onClose, onBeatGenerated, embedded = f
   // Safe variant returns null if no OrganismProvider is mounted (e.g. chatbot
   // rendered before Organism activation); the handler guards with `?.`.
   const organism = useOrganismSafe();
+  const runBand = useBandOrders();
   
   // Transport - controls playback (play/pause/stop, tempo, position)
   const transport = useTransport();
@@ -856,6 +860,16 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
     }
   };
 
+  const runOrders = async (orders: BandOrder[], say = '') => {
+    const done = await runBand(orders);
+    // The project and the band share one tempo.
+    const tempo = orders.find((o) => o.do === 'bpm');
+    if (done && tempo?.do === 'bpm') handleSetTempo(Math.round(tempo.value));
+    const list = orders.map((o) => `- ${describeOrder(o)}`).join('\n');
+    const content = done ? [say, list].filter(Boolean).join('\n\n') : 'The band has not loaded yet. Open **MAKE** once, then ask me again.';
+    setMessages((prev) => [...prev, { role: 'assistant', content, timestamp: new Date() }]);
+  };
+
   const applyBeatIntentToOrganism = (intent: AstutelyBeatIntent) => {
     organismQuickStart(intent.presetId);
     window.setTimeout(() => {
@@ -1014,11 +1028,7 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
         return;
       }
 
-      const asksToRenderWithAce =
-        (lowerInput.includes('ace') || lowerInput.includes('render') || lowerInput.includes('final') || lowerInput.includes('bounce')) &&
-        (lowerInput.includes('beat') || lowerInput.includes('track') || lowerInput.includes('this') || lowerInput.includes('audio') || lowerInput.includes('song'));
-
-      if (asksToRenderWithAce) {
+      if (wantsRender(currentInput)) {
         const intent = lastAceIntent ?? pickAstutelyBeatIntent(currentInput, status.bpm);
         setLastAceIntent(intent);
         const workingMessage: Message = {
@@ -1044,6 +1054,16 @@ ${rendered.duration ? `Duration: ${Math.round(rendered.duration)}s\n` : ''}Use t
         return;
       }
       
+      // THE BAND. A part named while the band is asleep is about the project, not the band.
+      const orders = ordersFromText(currentInput, getLiveSettings());
+      const startsBand = orders.some((o) => ['start', 'new_take', 'last_beat'].includes(o.do));
+      const namesSong = Boolean(songToPlay(currentInput)) && uploadedSongs.some((song: any) =>
+        (song.title || song.name || '').toLowerCase().includes(songToPlay(currentInput)!.toLowerCase()));
+      if (orders.length && !namesSong && (organism?.isRunning || startsBand)) {
+        await runOrders(orders);
+        return;
+      }
+
       // PLAYBACK COMMANDS
       if (lowerInput === 'play' || lowerInput === 'start' || lowerInput.includes('play it') || lowerInput.includes('start playing')) {
         if (!transport.isPlaying) {
@@ -1345,16 +1365,23 @@ ${organismSnapshot.transcription?.latestLine ? `- Last lyric heard: "${organismS
 QUICK COMMANDS the user can say:
 play · stop · pause · set bpm to [n] · make a [genre] beat · status · go to [tool name]`,
           },
+          // Its own message: the server caps the length of each one.
+          ...(organism ? [{ role: 'system', content: bandBriefing(getLiveSettings(), organism.isRunning) }] : []),
           ...messages.slice(-6).map(m => ({ role: m.role, content: m.content })),
           { role: 'user', content: currentInput },
         ],
       }, { signal: getChatAbortSignal() });
 
       const data = await response.json();
-      
+      const { say, orders: aiOrders } = readReply(typeof data.response === 'string' ? data.response : '');
+      if (aiOrders.length) {
+        await runOrders(aiOrders, say);
+        return;
+      }
+
       const assistantMessage: Message = {
         role: 'assistant',
-        content: data.response || "I'm here to help! Try commands like 'play', 'make a trap beat', or 'status'.",
+        content: say || "I'm here to help! Try commands like 'play', 'make a trap beat', or 'status'.",
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, assistantMessage]);

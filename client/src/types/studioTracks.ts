@@ -1,3 +1,5 @@
+import type { Duck } from '@/lib/mixStrip';
+
 export type TrackKind = 'beat' | 'piano' | 'midi' | 'audio' | 'aux' | 'vocal';
 
 export type TrackType = 'audio' | 'midi' | 'beat' | 'aux' | 'lyrics';
@@ -113,7 +115,11 @@ export interface TrackClip {
   /** Points drawn on the arrangement's automation lanes, per parameter. */
   automation?: Record<string, unknown[]>;
   lowEq?: number;
+  lowMidEq?: number;
+  highMidEq?: number;
   highEq?: number;
+  /** Turned down for a moment by the kick or snare. */
+  duck?: Duck | null;
 }
 
 export const DEFAULT_TRACK_PAYLOAD: TrackPayload = {

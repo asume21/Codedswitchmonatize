@@ -11,6 +11,7 @@ import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { freshOnly, rememberUsed } from '../../../organism/generators/rap/recentBeats'
 import { getPlayingBeat, onPlayingBeat, queueBeat } from '../../../organism/generators/playingBeat'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
+import { readBandMix, type BandMix } from './bandMix'
 import { beatToReplay, recordBeat, reloadBeatHistory } from './beatHistory'
 import { usePlayedBeats } from './playedBeats'
 import {
@@ -38,6 +39,8 @@ export interface LiveSettings {
   muted: Partial<Record<PerfRole, boolean>>
   solo: PerfRole | null
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
+  /** Pan, tone and effects set in the MIX mixer. */
+  mix: BandMix
   activeScene: number | null
 }
 
@@ -57,6 +60,7 @@ export function defaultLiveSettings(startMode: ModeKey = 'heat'): LiveSettings {
     muted: { texture: true },
     solo: null,
     fx: { ...DEFAULT_FX, drive: spec.drive },
+    mix: readBandMix(null),
     activeScene: null,
   }
 }
@@ -180,6 +184,42 @@ export function setLiveMute(organism: LiveOrganism, role: PerfRole, muted: boole
   createSafeEngineActions(organism).setChannelMuted(role, muted)
 }
 
+/** Change a part's pan, tone or effects on the screen and in the engine together. */
+export function setLivePartMix(organism: LiveOrganism, role: PerfRole, change: Partial<BandMix[PerfRole]>): void {
+  const { settings } = useLiveSession.getState()
+  const mix = readBandMix({ ...settings.mix, [role]: { ...settings.mix[role], ...change } })
+  useLiveSession.setState({ settings: { ...settings, mix } })
+  createSafeEngineActions(organism).setPartMix(role, mix[role])
+}
+
+type LiveChange = Partial<Pick<LiveSettings, 'bpm' | 'root' | 'scale' | 'style' | 'density' | 'swing' | 'mutation'>> & { fx?: Partial<LiveSettings['fx']> }
+
+/** Change settings on the screen and in the engine together, in the order the Style menu does. */
+export function changeLive(organism: LiveOrganism, { fx, ...change }: LiveChange): void {
+  const before = useLiveSession.getState().settings
+  const s: LiveSettings = { ...before, ...change, fx: { ...before.fx, ...fx }, activeScene: null }
+  useLiveSession.setState({ settings: s })
+  const engine = createSafeEngineActions(organism)
+  if (change.root !== undefined || change.scale) engine.setKeyScale(s.root, s.scale)
+  if (change.swing !== undefined) engine.setSwing(s.swing)
+  if (change.style) engine.setStyle(s.style, s.bpm)
+  else if (change.bpm !== undefined) engine.setBpm(s.bpm)
+  if (change.density !== undefined) engine.setDensity(s.density)
+  if (change.mutation !== undefined) engine.setMutationRate(s.mutation)
+  if (fx) engine.setFx(s.fx)
+}
+
+/** Replace the beat that is playing. The one before stays on Last beat. */
+export function startNewTake(organism: LiveOrganism): void {
+  keepPlayingBeat()
+  // Loops are recorded in a key, so the band stays in theirs. Asleep, Wake rolls the key.
+  if (organism.isRunning && !organism.orchestrator?.playsLoops?.()) {
+    const root = keyForNewBeat()
+    createSafeEngineActions(organism).setKeyScale(root, getLiveSettings().scale)
+  }
+  organism.reimagine?.()
+}
+
 /** Push every setting on the screen into the engine. */
 export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void {
   const engine = createSafeEngineActions(organism)
@@ -193,6 +233,7 @@ export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void
   for (const role of Object.keys(s.levels) as PerfRole[]) {
     applyStripLevel(organism, role, s.levels[role])
     engine.setChannelMuted(role, Boolean(s.muted[role]))
+    engine.setPartMix(role, s.mix[role])
   }
   engine.setSolo(s.solo)
   engine.setMasterLevel(s.master)

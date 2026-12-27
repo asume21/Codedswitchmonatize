@@ -19,6 +19,8 @@ import {
 import { buildFreeplayBassNotes } from './freeplay/BassImproviser'
 import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey } from './freeplay/utils'
 import type { HipHopSubGenre } from '../state/MusicalState'
+import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
+import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
 import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
 // ChordProgressionBank is no longer a direct dependency — Bass reads its
 // root via the Conductor's chord-change events (Phase 4).
@@ -714,6 +716,14 @@ export class BassGenerator extends GeneratorBase {
   private partRootMidi: number | null = null
   private static readonly MIN_REBUILD_INTERVAL_MS = 900
 
+  /** The Density slider (0..1, as written at the default). See partAmount.ts. */
+  setPartAmount(amount: number): void {
+    if (amount === this.partAmount) return
+    this.partAmount = amount
+    this.conductorChordDirty = true
+  }
+  private partAmount = DEFAULT_HAT_AMOUNT
+
   private resolveBassBehavior(organismState: OState): BassBehavior {
     if (this.currentSubGenre) {
       return getBassBehaviorFromSubGenre(this.currentSubGenre, organismState.toString())
@@ -742,7 +752,7 @@ export class BassGenerator extends GeneratorBase {
     // of silence every pass as a result. Stating it keeps the two in step if the
     // bass loop length ever changes.
     const BASS_LOOP_BARS = 4
-    const events = cappedNotes.map(n => ({
+    const events = setPartAmount(cappedNotes.map(n => ({
       time:           quantizeGridTime(n.time, BASS_LOOP_BARS),
       note:           n.pitch,
       dur:            n.duration,
@@ -752,7 +762,7 @@ export class BassGenerator extends GeneratorBase {
       slideSemitones: n.slideSemitones,
       slideAt16ths:   n.slideAt16ths,
       legato:         n.legato,
-    }))
+    })), this.partAmount, sixteenthsOf, true)
 
     // HOLD-AND-MUTATE (spec §13): if the Part already exists and is running, swap
     // its events in place — no dispose, no re-start, no grid re-alignment. The

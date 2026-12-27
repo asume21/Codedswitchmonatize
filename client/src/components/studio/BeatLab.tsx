@@ -4,10 +4,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { useTracks } from "@/hooks/useTracks";
+import { useTracks, type StudioTrack } from "@/hooks/useTracks";
 import { useTransport } from "@/contexts/TransportContext";
 import { useStudioSession } from "@/contexts/StudioSessionContext";
-import ProBeatMaker from "./ProBeatMaker";
+import { createTrackPayload } from "@/types/studioTracks";
+import ProBeatMaker, { type PatternForMix } from "./ProBeatMaker";
+import { TrackDrumGrid } from "./TrackDrumGrid";
 import AIBassGenerator from "./AIBassGenerator";
 import LoopLibrary from "./LoopLibrary";
 import { Music, SlidersHorizontal, Waves, Rocket, Sparkles, Package, Library } from "lucide-react";
@@ -19,40 +21,53 @@ type BeatLabTab = "pro" | "bass-studio" | "loop-library" | "pack-generator";
 interface BeatLabProps {
   initialTab?: BeatLabTab;
   isActive?: boolean;
+  projectTracks?: StudioTrack[];
+  /** The track selected in MIX: if it is drums, they are what you see. */
+  openTrackId?: string | null;
+  onEditDrums?: (trackId: string, notes: any[]) => void;
+  onAddTrack?: (track: StudioTrack) => void;
 }
 
-export default function BeatLab({ initialTab = "pro", isActive = false }: BeatLabProps) {
+const OWN_PATTERN = "own-pattern";
+const NO_TRACKS: StudioTrack[] = [];
+
+export default function BeatLab({ initialTab = "pro", isActive = false, projectTracks = NO_TRACKS, openTrackId, onEditDrums, onAddTrack }: BeatLabProps) {
   const { addTrack } = useTracks();
   const { tempo } = useTransport();
   const { toast } = useToast();
-  const session = useStudioSession();
-  const [latestPattern, setLatestPattern] = useState<any | null>(null);
   const [activeTab, setActiveTab] = useState<BeatLabTab>(initialTab);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // Auto-send pattern to timeline tracks when generated/changed
-  const autoSendPattern = (pattern: any, meta?: { bpm?: number; name?: string }) => {
-    if (!pattern) return;
-    setLatestPattern(pattern);
-    session.setPattern(pattern);
-    addTrack({
-      name: meta?.name ?? "Beat Pattern",
-      type: "beat",
-      payload: {
-        pattern,
-        bpm: meta?.bpm ?? tempo,
-        source: "beat-lab",
-      },
-      lengthBars: 4,
-      startBar: 0,
+  const session = useStudioSession();
+  /** Drums made elsewhere in this project, an Organism beat included. */
+  const drumTracks = projectTracks.filter((t) => t.kind === "beat" && t.notes?.length);
+  const opened = drumTracks.find((t) => t.id === openTrackId);
+  const [pickedId, setShownId] = useState<string | null>(opened?.id ?? null);
+  // Until you pick: your own pattern if you have one, or the newest drums in the project.
+  const [hasOwnPattern] = useState(() => (localStorage.getItem("probeat-pattern-state") ?? "").includes('"steps":[['));
+  const shownId = pickedId ?? ((!hasOwnPattern && drumTracks[drumTracks.length - 1]?.id) || OWN_PATTERN);
+  const shown = drumTracks.find((t) => t.id === shownId);
+  const openedId = opened?.id;
+  useEffect(() => { if (openedId) setShownId(openedId); }, [openedId]);
+
+  const sendToMix = ({ notes, kit, bpm, bars }: PatternForMix) => {
+    if (!onAddTrack) return;
+    if (!notes.length) {
+      toast({ title: "Nothing to send yet", description: "Switch on a few steps first." });
+      return;
+    }
+    let name = "Beat Lab drums";
+    for (let n = 2; projectTracks.some((t) => t.name === name); n++) name = `Beat Lab drums (${n})`;
+    onAddTrack({
+      id: crypto.randomUUID(), name, kind: "beat", type: "beat", instrument: "bundled", notes, data: { kit },
+      volume: 0.8, pan: 0, muted: false, solo: false, lengthBars: bars, startBar: 0, source: "beat-lab", bpm,
+      payload: createTrackPayload({ type: "beat" }), sendA: -60, sendB: -60,
     });
-    toast({
-      title: "Pattern added to timeline",
-      description: `Beat at ${meta?.bpm ?? Math.round(tempo)} BPM synced automatically.`,
-    });
+    session.setPattern(notes);
+    toast({ title: "Sent to MIX", description: `${name} is a track in your arrangement now.` });
   };
 
   const handleRoute = (destination: "mixer" | "audio-tools" | "uploader") => {
@@ -165,17 +180,22 @@ export default function BeatLab({ initialTab = "pro", isActive = false }: BeatLa
             {/* Pro Beat Maker - Full-featured drum machine with all professional features */}
             <TabsContent value="pro" className="mt-4 outline-none">
               <div className="bg-black/20 rounded-2xl border border-white/5 p-1">
-                <ProBeatMaker
-                  isActive={isActive}
-                  onPatternChange={(tracks, bpm) => {
-                    // Convert tracks to pattern format and auto-send to timeline
-                    const pattern: Record<string, boolean[]> = {};
-                    tracks.forEach(t => {
-                      pattern[t.id] = t.pattern.map(s => s.active);
-                    });
-                    autoSendPattern(pattern, { bpm, name: "Beat Pattern" });
-                  }}
-                />
+                {drumTracks.length > 0 && (
+                  <label className="flex flex-wrap items-center gap-3 p-4 text-sm text-white/80">
+                    Drums
+                    <select
+                      value={shown ? shown.id : OWN_PATTERN}
+                      onChange={(e) => setShownId(e.target.value)}
+                      className="h-10 min-w-0 max-w-full rounded-lg border border-white/15 bg-gray-900 px-3 text-white"
+                    >
+                      <option value={OWN_PATTERN}>My Beat Lab pattern</option>
+                      {drumTracks.map((t) => <option key={t.id} value={t.id}>In MIX: {t.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                {shown && onEditDrums
+                  ? <TrackDrumGrid key={shown.id} name={shown.name} notes={shown.notes} onNotesChange={(notes) => onEditDrums(shown.id, notes)} />
+                  : <ProBeatMaker isActive={isActive} onSendToMix={sendToMix} />}
               </div>
             </TabsContent>
 

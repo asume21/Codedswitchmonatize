@@ -7,28 +7,22 @@
  *  • Right-click a point to delete it
  *
  * Value is stored 0–1 normalised; the parent maps to the real param range.
- * Export `valueAt` for playback interpolation.
+ * lib/mixAutomation.ts turns the points into mixer moves.
  */
 
 import React, { useRef, useEffect, useCallback } from 'react';
 import { canvasWidthFor } from '@/lib/canvasWidth';
+import type { AutoPoint } from '@/lib/mixAutomation';
 
 export const AUTO_LANE_H = 52;
 const POINT_R = 5;
-
-export interface AutoPoint {
-  id: string;
-  bar: number;
-  value: number; // 0 = min, 1 = max
-  curve?: 'linear' | 'exponential' | 'step';  // interpolation to next point (default: linear)
-}
 
 // Built-in parameters + effect parameters (dot-notation: 'reverb.mix', 'filter.cutoff', etc.)
 export type AutoParam = 'volume' | 'pan' | (string & {});
 
 /**
  * Parameters the dropdown offers. Each must map to something the mixer engine
- * (professionalAudio) can actually set — see resolveAutomationParam. Filter,
+ * can actually set — see resolveAutomationParam. Filter,
  * distortion, compressor, delay time/feedback and reverb decay used to be
  * offered too; the engine has no per-channel control for them, so drawing
  * them did nothing (product review M6).
@@ -43,61 +37,6 @@ export const EFFECT_AUTO_PARAMS: { value: string; label: string }[] = [
   { value: 'eq.high',    label: 'EQ High' },
 ];
 
-export type AutomationAction =
-  | { kind: 'volume'; value: number }
-  | { kind: 'pan'; value: number }
-  | { kind: 'eq'; bands: Array<'low' | 'lowMid' | 'highMid' | 'high'>; gainDb: number }
-  | { kind: 'send'; sendId: string; level: number };
-
-const EQ_RANGE_DB = 12;
-
-/** Lane value (0–1) → what to set on the mixer engine. null = unsupported. */
-export function resolveAutomationParam(param: string, v: number): AutomationAction | null {
-  const value = Math.max(0, Math.min(1, v));
-  const db = Math.round((value * 2 - 1) * EQ_RANGE_DB * 100) / 100;
-  switch (param) {
-    case 'volume': return { kind: 'volume', value };
-    case 'pan': return { kind: 'pan', value: value * 2 - 1 };
-    case 'eq.low': return { kind: 'eq', bands: ['low'], gainDb: db };
-    case 'eq.mid': return { kind: 'eq', bands: ['lowMid', 'highMid'], gainDb: db };
-    case 'eq.high': return { kind: 'eq', bands: ['high'], gainDb: db };
-    case 'reverb.mix': return { kind: 'send', sendId: 'hall', level: value };
-    case 'delay.mix': return { kind: 'send', sendId: 'delay', level: value };
-    default: return null;
-  }
-}
-
-// ── Interpolation helper (exported for playback) ──────────────────────────────
-export function valueAt(points: AutoPoint[], bar: number, fallback = 0.75): number {
-  if (!points.length) return fallback;
-  const s = [...points].sort((a, b) => a.bar - b.bar);
-  if (bar <= s[0].bar) return s[0].value;
-  if (bar >= s[s.length - 1].bar) return s[s.length - 1].value;
-  for (let i = 0; i < s.length - 1; i++) {
-    const a = s[i], b = s[i + 1];
-    if (bar >= a.bar && bar <= b.bar) {
-      const curve = a.curve ?? 'linear';
-
-      if (curve === 'step') {
-        // Hold value until next point
-        return a.value;
-      }
-
-      const t = (bar - a.bar) / (b.bar - a.bar);
-
-      if (curve === 'exponential') {
-        // Exponential interpolation (clamped to avoid log(0))
-        const safeA = Math.max(0.001, a.value);
-        const safeB = Math.max(0.001, b.value);
-        return safeA * Math.pow(safeB / safeA, t);
-      }
-
-      // Default: linear
-      return a.value + t * (b.value - a.value);
-    }
-  }
-  return fallback;
-}
 
 // ── Canvas drawing ────────────────────────────────────────────────────────────
 function draw(

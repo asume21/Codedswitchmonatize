@@ -28,6 +28,8 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { getAudioContext } from '@/lib/audioContext';
 import { recorderFormat } from '@/lib/micRecording';
+import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { MicPicker } from './MicPicker';
 import { useBoothTakes } from './boothTakesStore';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
@@ -390,14 +392,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   // the same clock — no drift between vocal recording and MIDI playback.
   const setupMic = useCallback(async (): Promise<boolean> => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: 1,
-        }
-      });
+      const stream = await openMic({ ...RAW_VOICE, channelCount: 1 });
       streamRef.current = stream;
 
       // Use the SHARED AudioContext — same clock as the piano roll scheduler
@@ -695,6 +690,14 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       {/* ── Settings panel ── */}
       {showSettings && (
         <div className="border-b border-white/10 bg-black/40 px-3 py-2 grid grid-cols-2 gap-3 flex-shrink-0">
+          <label className="col-span-2 space-y-1 text-[9px] font-black uppercase tracking-widest text-white/40">
+            Microphone
+            <MicPicker
+              disabled={isRecording || isCountingIn}
+              className="block w-full h-8 rounded border border-white/15 bg-gray-900 px-2 text-xs font-normal normal-case tracking-normal text-white"
+              onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
+            />
+          </label>
           <div className="space-y-1">
             <label className="text-[9px] font-black uppercase tracking-widest text-white/40">Count-in bars</label>
             <div className="flex gap-1">

@@ -23,6 +23,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { openMic } from "@/lib/micChoice";
 
 interface VoiceRecording {
   id: string;
@@ -97,13 +98,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
 
   const startRecording = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          sampleRate: 44100,
-        },
-      });
+      const stream = await openMic({ echoCancellation: true, noiseSuppression: true });
       streamRef.current = stream;
 
       // Set up audio analyser for mic level visualization

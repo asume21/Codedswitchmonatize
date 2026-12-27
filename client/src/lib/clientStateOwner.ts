@@ -13,14 +13,17 @@
  *   A guest signs in                          → what they made comes along.
  *
  * What counts as A's: accountStorage.ts (plain keys, parked while A is away)
- * and studioBackupStorage.ts (backups, always stored under A's name).
+ * studioBackupStorage.ts (backups) and takeVault.ts (recordings), both always
+ * stored under A's name.
  */
 import { useProjectInbox } from '@/lib/projectInbox';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { clearBoothTakes } from '@/components/studio/boothTakesStore';
 import { setCopiedClip } from '@/lib/copiedClip';
+import { loadMixMaster } from '@/lib/mixMaster';
 import { setPlayingBeat } from '@/organism/generators/playingBeat';
 import { forgetPlayedBeats } from '@/features/organism/live/playedBeats';
+import { eraseOtherTakes, setTakeOwner } from '@/lib/takeVault';
 import {
   migrateLegacyStudioBackupStateForUser,
   removeLegacyStudioBackupState,
@@ -59,6 +62,7 @@ function clearMemory(): void {
   useStudioStore.getState().resetUserContent();
   clearBoothTakes();
   setCopiedClip(null);
+  loadMixMaster(null);
   setPlayingBeat(null); // or the next save would write it into the new account
   forgetPlayedBeats();
 }
@@ -67,6 +71,8 @@ function eraseEverything(): void {
   clearMemory();
   eraseAccountStorage();
   eraseParkedStorage(null);
+  setTakeOwner(null); // nothing more is saved as theirs, then what was goes
+  void eraseOtherTakes(null);
   attempt(() => removeOtherStudioBackupState(null));
   attempt(() => removeLegacyStudioBackupState());
 }
@@ -112,6 +118,7 @@ function followStorage(owner: string | null): void {
     void useStudioStore.persist.rehydrate();
   });
   memoryOwner = owner;
+  setTakeOwner(owner ?? GUEST_CLIENT_STATE_OWNER);
 }
 
 /** Calls back after another tab signed in, out or over. Returns the unsubscribe. */
@@ -162,6 +169,7 @@ export function bindClientStateToUser(userId: string | null): void {
   } else {
     signedOutOnPurpose = false;
     eraseParkedStorage(userId);
+    void eraseOtherTakes(userId, previous === GUEST_CLIENT_STATE_OWNER ? GUEST_CLIENT_STATE_OWNER : null);
     attempt(() => removeOtherStudioBackupState(userId));
     if (previousUser === userId) {
       attempt(() => migrateLegacyStudioBackupStateForUser(userId));
@@ -185,4 +193,5 @@ export function bindClientStateToUser(userId: string | null): void {
     localStorage.setItem(SORTED_KEY, '1');
   });
   memoryOwner = userId;
+  setTakeOwner(userId ?? GUEST_CLIENT_STATE_OWNER);
 }

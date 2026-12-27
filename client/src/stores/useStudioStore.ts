@@ -9,6 +9,7 @@
  * reads from and writes to this store. No more scattered useState copies.
  */
 import type { BeatKit, NoteSlide } from '@/organism/performance/noteSound'
+import type { TrackMixFields } from '@/lib/mixStrip'
 import { STUDIO_STORE_KEY } from '@/lib/accountStorage'
 import { create } from 'zustand'
 import { subscribeWithSelector, persist } from 'zustand/middleware'
@@ -74,6 +75,8 @@ export interface OrganismSnapshot {
   originStep?: number
   /** Parts the performer had muted. */
   mutedParts?: GeneratorType[]
+  /** Level, pan, tone and effects of each part as it played. */
+  mix?: Partial<Record<GeneratorType, TrackMixFields & { volume?: number }>>
 }
 
 export type PlayMode = 'current' | 'all'

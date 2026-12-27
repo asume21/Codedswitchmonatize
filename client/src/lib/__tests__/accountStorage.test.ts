@@ -123,6 +123,7 @@ const DEVICE_OR_HANDLED = new Set([
   'globalTransportPosition', 'hasSeenWorkflowSelector', 'selectedWorkflow', // panels and tours
   'studio:activeView', 'studio:bounce:settings:v1', 'studio:floatingTransport:collapsed', 'studio:floatingTransport:pos',
   'studio:onboarding:v1:completed', 'organism-debug', 'perf-debug', 'chunk-reload-ts',
+  'studio:microphone', // an id only this browser knows
 ]);
 const PER_ACCOUNT_BY_NAME = /^(keys\.|backupKeys\.|backupsKey|autosaveKey|key$|k$|scopedKey|sceneStorageKey)/;
 

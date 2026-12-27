@@ -5,9 +5,9 @@
 
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
 import { recorderFormat } from '@/lib/micRecording';
+import { openMic, RAW_VOICE } from '@/lib/micChoice';
 
 export interface RecordingConfig {
-  inputDeviceId?: string;
   sampleRate: number;
   channels: 1 | 2;
   latencyCompensationMs: number;
@@ -90,19 +90,6 @@ export function subscribeRecording(listener: (state: RecordingState) => void): (
 }
 
 /**
- * Get available audio input devices.
- */
-export async function getInputDevices(): Promise<MediaDeviceInfo[]> {
-  try {
-    await navigator.mediaDevices.getUserMedia({ audio: true });
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    return devices.filter(d => d.kind === 'audioinput');
-  } catch {
-    return [];
-  }
-}
-
-/**
  * Measure input latency by analyzing round-trip time.
  */
 export async function measureLatency(): Promise<number> {
@@ -137,18 +124,7 @@ export async function startMonitoring(): Promise<void> {
   }
   await resumeAudioContext();
 
-  const constraints: MediaStreamConstraints = {
-    audio: {
-      deviceId: currentConfig.inputDeviceId ? { exact: currentConfig.inputDeviceId } : undefined,
-      sampleRate: currentConfig.sampleRate,
-      channelCount: currentConfig.channels,
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-    },
-  };
-
-  mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+  mediaStream = await openMic({ ...RAW_VOICE, channelCount: currentConfig.channels });
   sourceNode = audioContext.createMediaStreamSource(mediaStream);
   monitorGain = audioContext.createGain();
   monitorGain.gain.value = currentConfig.monitorInput ? currentConfig.monitorVolume : 0;
@@ -193,17 +169,7 @@ export async function startRecording(
   await resumeAudioContext();
 
   if (!mediaStream) {
-    const constraints: MediaStreamConstraints = {
-      audio: {
-        deviceId: currentConfig.inputDeviceId ? { exact: currentConfig.inputDeviceId } : undefined,
-        sampleRate: currentConfig.sampleRate,
-        channelCount: currentConfig.channels,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    };
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+    mediaStream = await openMic({ ...RAW_VOICE, channelCount: currentConfig.channels });
   }
 
   // Set up monitoring if enabled

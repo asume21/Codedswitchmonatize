@@ -4,7 +4,7 @@
  * 'build' was MISSING until 2026-08-02, and the classifier's `return 'verse'`
  * fallback swallowed it silently: the producer arrangement emits a section literally
  * named "build" and raises its energy multipliers, ArrangementMoments knows the name,
- * but the improvisers mapped it to 'verse' — so a build got louder while keeping a
+ * but the improvisers mapped it to 'verse' â€” so a build got louder while keeping a
  * verse's phrase shape and note budget. All lift, no rise.
  *
  * This lived as two byte-identical private copies (BassImproviser, MelodyImproviser).
@@ -19,7 +19,7 @@ export function sectionKind(sectionName: string): SectionKind {
   if (n.includes('hook') || n.includes('chorus')) return 'hook'
   if (n.includes('break')) return 'breakdown'
   if (n.includes('bridge')) return 'bridge'
-  // Before 'verse', and before 'drop' cannot match it — "build" and "pre-drop build"
+  // Before 'verse', and before 'drop' cannot match it â€” "build" and "pre-drop build"
   // must both land here.
   if (n.includes('build') || n.includes('rise') || n.includes('pre')) return 'build'
   return 'verse'
@@ -28,11 +28,11 @@ export function sectionKind(sectionName: string): SectionKind {
 // Pure helpers for the freeplay improvisers. NO tone imports (testability).
 
 /**
- * Freeplay seed/salt — mixed into every freeplay seed at the CALL SITES (never
- * inside the pure improvisers — tests pass explicit rngs and stay exact).
+ * Freeplay seed/salt â€” mixed into every freeplay seed at the CALL SITES (never
+ * inside the pure improvisers â€” tests pass explicit rngs and stay exact).
  *
  * Contract (the user's rule): every organism start improvises a DIFFERENT beat
- * for the same preset, UNLESS a seed is pinned — then the beat reproduces
+ * for the same preset, UNLESS a seed is pinned â€” then the beat reproduces
  * exactly. Without this, seeds like hashString('drums:verse:boom-bap') + a
  * counter starting at 0 made every start play the identical "improvised" beat.
  * Within one run the salt is constant, so section-motif stability is untouched.
@@ -77,7 +77,7 @@ if (typeof window !== 'undefined') {
   ;(window as unknown as Record<string, unknown>).setFreeplaySeed = setFreeplaySeed
 }
 
-/** Deterministic PRNG — same seed, same stream. */
+/** Deterministic PRNG â€” same seed, same stream. */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0
   return () => {
@@ -88,7 +88,7 @@ export function mulberry32(seed: number): () => number {
   }
 }
 
-/** FNV-1a string hash → 32-bit uint. */
+/** FNV-1a string hash â†’ 32-bit uint. */
 export function hashString(s: string): number {
   let h = 0x811c9dc5
   for (let i = 0; i < s.length; i++) {
@@ -100,7 +100,7 @@ export function hashString(s: string): number {
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
-/** MIDI number → scientific pitch (60 = C4), matching Tone.Frequency output. */
+/** MIDI number â†’ scientific pitch (60 = C4), matching Tone.Frequency output. */
 export function midiToNote(midi: number): string {
   const name = NOTE_NAMES[((midi % 12) + 12) % 12]
   const octave = Math.floor(midi / 12) - 1
@@ -108,9 +108,9 @@ export function midiToNote(midi: number): string {
 }
 
 /**
- * 16th-slot (0..15) → "bar:beat:sub" with the band's swing convention:
+ * 16th-slot (0..15) â†’ "bar:beat:sub" with the band's swing convention:
  * off-beat 16ths (sub 1 and 3) are delayed by `swing` (same rule as
- * DrumPatternLibrary.swingTime — do NOT invent a different one).
+ * DrumPatternLibrary.swingTime â€” do NOT invent a different one).
  */
 export function swungTime(bar: number, slot16: number, swing: number): string {
   const beat = Math.floor(slot16 / 4)
@@ -124,8 +124,8 @@ export function jitterVel(base: number, rng: () => number, spread = 0.08): numbe
   return Math.min(1, Math.max(0.1, base + (rng() - 0.5) * spread * 2))
 }
 
-/** Tone duration notation → 16th-slot count ('8n' → 2, '1m' → 16, dotted ×1.5).
- *  Unknown shapes count as one slot — better to under-claim than block a bar. */
+/** Tone duration notation â†’ 16th-slot count ('8n' â†’ 2, '1m' â†’ 16, dotted Ã—1.5).
+ *  Unknown shapes count as one slot â€” better to under-claim than block a bar. */
 export function durationToSixteenths(duration: string): number {
   const value = String(duration).trim()
   const dotted = value.endsWith('.')
@@ -141,11 +141,11 @@ export function durationToSixteenths(duration: string): number {
   return Math.max(1, Math.round(slots))
 }
 
-/** ABSOLUTE 16th slots a melodic line occupies — onset plus held duration,
+/** ABSOLUTE 16th slots a melodic line occupies â€” onset plus held duration,
  *  across the whole phrase (bar*16 + slot), NOT folded into one bar.
  *
  *  This used to fold everything with % 16, which threw away the bar. A melody note
- *  in bar 3 at slot 10 then blocked chord slot 10 in bars 0-3 as well — the comp
+ *  in bar 3 at slot 10 then blocked chord slot 10 in bars 0-3 as well â€” the comp
  *  went sparse, or kept hitting the same few "safe" slots for a whole phrase, and
  *  left holes where no melody note existed. The consumer folds per bar itself. */
 export function extractBusySlots16ths(
@@ -162,7 +162,7 @@ export function extractBusySlots16ths(
   return [...busy].sort((a, b) => a - b)
 }
 
-/** Kick onset slots (absolute 16ths) from a DrumHit[] — used for bass glue.
+/** Kick onset slots (absolute 16ths) from a DrumHit[] â€” used for bass glue.
  *  Times are "bar:beat:sub" strings; swing fractions floor to the slot. */
 export function extractKickSlots(
   hits: Array<{ instrument: string; time: string }>,
@@ -177,10 +177,10 @@ export function extractKickSlots(
   return [...slots].sort((a, b) => a - b)
 }
 
-// ── Section seed vocabulary (2026-08-17) ─────────────────────────────
+// â”€â”€ Section seed vocabulary (2026-08-17) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // 473eebba locked the loop by making the rhythm section a pure function of the
-// SECTION — same section, byte-identical pattern, no matter how many rebuilds
+// SECTION â€” same section, byte-identical pattern, no matter how many rebuilds
 // fire. That killed the drift, but it left the form replaying itself: the
 // arrangement is a modulo cycle with no end, so on the wrap every part whose
 // seed was the section NAME played the previous pass again note for note. Only
@@ -189,13 +189,13 @@ export function extractKickSlots(
 // Two numbers now key every locked loop, and they live here so drums, bass and
 // chords cannot drift apart on their meaning:
 //
-//   lock — which occurrence of this section WITHIN one pass. A/A': verse 2
+//   lock â€” which occurrence of this section WITHIN one pass. A/A': verse 2
 //          answers verse 1, verse 3 is verse 1 again.
-//   pass — which time through the whole form. Increments only on the wrap, so
+//   pass â€” which time through the whole form. Increments only on the wrap, so
 //          a restart is new music rather than a rewind.
 //
 // Both change ONLY at a section boundary. Nothing may fold a value into these
-// that moves mid-section — that is the drift that defeated grooveLock.
+// that moves mid-section â€” that is the drift that defeated grooveLock.
 
 /** How many distinct locks a returning section rotates through. 2 = A / A'.
  *  Higher would make every verse unique, which stops it being one beat. */
@@ -220,4 +220,13 @@ export function sectionMotifKey(
   subGenre: string,
 ): string {
   return `${part}:${section}:${variant}:${subGenre}`
+}
+
+/** Slots of a bar by how much they hold the beat: quarters, 8ths, then 16ths. */
+export const PULSE = [0, 8, 4, 12, 2, 10, 6, 14, 3, 11, 7, 15, 1, 9, 5, 13]
+
+/** The bar and 16th a written time falls in. */
+export const placeOf = (time: string) => {
+  const [bar, beat, sub] = time.split(':').map(Number)
+  return { bar: bar || 0, slot: Math.min(15, Math.floor((beat || 0) * 4 + (sub || 0))) }
 }

@@ -47,11 +47,14 @@ export interface StudioTrackInput {
   clips?: TrackClip['clips'];
   automation?: TrackClip['automation'];
   lowEq?: number;
+  lowMidEq?: number;
+  highMidEq?: number;
   highEq?: number;
+  duck?: TrackClip['duck'];
 }
 
 /** What lives on the track itself rather than in its payload. */
-const TRACK_KEYS = ['name', 'lengthBars', 'startBar', 'muted', 'solo', 'clips', 'automation', 'lowEq', 'highEq'] as const;
+const TRACK_KEYS = ['name', 'lengthBars', 'startBar', 'muted', 'solo', 'clips', 'automation', 'lowEq', 'lowMidEq', 'highMidEq', 'highEq', 'duck'] as const;
 
 const EXTRA_PAYLOAD_KEYS = [
   'type',
@@ -86,6 +89,14 @@ function buildPayload(existing: TrackClip | undefined, updates: Partial<StudioTr
   }
 
   return payload;
+}
+
+type TrackEdit = (id: string, updates: Partial<StudioTrack>) => void;
+let recordEdit: TrackEdit | null = null;
+
+/** While MIX is open, every edit made anywhere goes through it, so one undo history has them all. */
+export function recordTrackEdits(record: TrackEdit | null): void {
+  recordEdit = record;
 }
 
 export function useTracks() {
@@ -173,7 +184,10 @@ export function useTracks() {
       ...(track.clips ? { clips: track.clips } : {}),
       ...(track.automation ? { automation: track.automation } : {}),
       ...(track.lowEq ? { lowEq: track.lowEq } : {}),
+      ...(track.lowMidEq ? { lowMidEq: track.lowMidEq } : {}),
+      ...(track.highMidEq ? { highMidEq: track.highMidEq } : {}),
       ...(track.highEq ? { highEq: track.highEq } : {}),
+      ...(track.duck ? { duck: track.duck } : {}),
     };
 
     addTrack(newTrack);
@@ -194,7 +208,7 @@ export function useTracks() {
     return id;
   }, [addTrack]);
 
-  const updateStudioTrack = useCallback((id: string, updates: Partial<StudioTrack>) => {
+  const writeTrack = useCallback((id: string, updates: Partial<StudioTrack>) => {
     updateTrack(id, (track) => {
       const next: Partial<TrackClip> = { payload: buildPayload(track, updates, false) };
       for (const key of TRACK_KEYS) {
@@ -204,6 +218,10 @@ export function useTracks() {
       return next;
     });
   }, [updateTrack]);
+
+  const updateStudioTrack = useCallback<TrackEdit>((id, updates) => {
+    (recordEdit ?? writeTrack)(id, updates);
+  }, [writeTrack]);
 
   const addAndSaveTrack = useCallback(async (track: StudioTrackInput): Promise<string> => {
     const id = addStudioTrack(track);
@@ -247,6 +265,8 @@ export function useTracks() {
     addTrack: addStudioTrack,
     addAndSaveTrack,
     updateTrack: updateStudioTrack,
+    /** Straight into the store, without an undo step: for the history itself. */
+    writeTrack,
     removeTrack,
     clearTracks,
     loadTracks,

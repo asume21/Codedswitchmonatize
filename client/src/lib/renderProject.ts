@@ -4,11 +4,17 @@
  * planProject() decides what sounds when, by the same rules as pressing Play in
  * MIX: notes repeat with the piano roll's grid for as long as an audio track is
  * still going, audio tracks play once at their bar, muted tracks are silent.
- * The sounds come from voiceForNote(), the same samples MIX plays.
+ * The sounds come from voiceForNote(), the same samples MIX plays, through the
+ * same channels (mixStrip.ts): pan, EQ, effects, ducking and automation.
  */
 import * as Tone from 'tone';
 import type { StudioTrack } from '@/hooks/useTracks';
 import { arrangementScheduler } from './arrangementScheduler';
+import { automationMoves } from './mixAutomation';
+import { useMixMaster } from './mixMaster';
+import { buildReturn, DEFAULT_MASTER, MasterStage, Strip, stripSettings, type EffectReturn, type MixMaster, type SendId, type StripSettings } from './mixStrip';
+import { isKitId } from './organismInstruments';
+import { automatedLevel } from './professionalAudio';
 import type { NoteVoice } from './editorInstrumentPlayer';
 import { pianoRollScheduler } from './pianoRollScheduler';
 import { readSlide, type NoteSlide } from '@/organism/performance/noteSound';
@@ -16,8 +22,9 @@ import type { ArrangementClip } from '@/types/studioTracks';
 import { clipsOf, trackAudioUrl } from './trackClips';
 
 const SAMPLE_RATE = 48000;
-/** Room for the last note to ring out. */
+/** Room for the last note to ring out, and for its reverb and echo. */
 const TAIL_SEC = 2;
+const EFFECTS_TAIL_SEC = 4;
 /** A take that runs a hair past the loop does not start the beat over. */
 const LOOP_SLACK_BEATS = 2;
 /** Longer than this is a stray clip, not a song; it would exhaust the browser's memory. */
@@ -43,12 +50,16 @@ export interface PlannedClip {
   clip: ArrangementClip;
 }
 
+export interface PlannedChannel { settings: StripSettings; volume: number; automation?: StudioTrack['automation'] }
+
 export interface ProjectPlan {
   bpm: number;
   durationSec: number;
   notes: PlannedNote[];
   clips: PlannedClip[];
-  pan: Record<string, number>;
+  /** Each sounding track's channel. */
+  mix: Record<string, PlannedChannel>;
+  master: MixMaster;
   /** Tracks that make a sound, in project order. */
   trackIds: string[];
 }
@@ -79,6 +90,7 @@ export function planProject(
   gridSteps: number,
   /** Real length of audio whose length in bars was never recorded. */
   audioSeconds: Record<string, number> = {},
+  master: MixMaster = DEFAULT_MASTER,
 ): ProjectPlan {
   const beatSec = 60 / bpm;
   const stepSec = beatSec / 4;
@@ -124,12 +136,18 @@ export function planProject(
 
   const sounding = new Set([...notes.map((n) => n.trackId), ...clips.map((c) => c.trackId)]);
   const kept = audible.filter((t) => sounding.has(t.id));
+  const mix = Object.fromEntries(kept.map((t): [string, PlannedChannel] => [t.id, {
+    settings: stripSettings(t), volume: t.volume ?? 0.8, ...(t.automation ? { automation: t.automation } : {}),
+  }]));
+  const effects = Object.values(mix).some((c) => c.settings.sends.hall > 0 || c.settings.sends.delay > 0
+    || Object.keys(c.automation ?? {}).some((lane) => lane === 'reverb.mix' || lane === 'delay.mix'));
   return {
     bpm,
-    durationSec: endSec + TAIL_SEC,
+    durationSec: endSec + (effects ? EFFECTS_TAIL_SEC : TAIL_SEC),
     notes,
     clips,
-    pan: Object.fromEntries(kept.map((t) => [t.id, t.pan ?? 0])),
+    mix,
+    master,
     trackIds: kept.map((t) => t.id),
   };
 }
@@ -142,7 +160,7 @@ export async function planCurrentProject(tracks: StudioTrack[], bpm: number): Pr
     const buffer = await arrangementScheduler.loadAudioBuffer(url);
     if (buffer) audioSeconds[url] = buffer.duration;
   }));
-  const plan = planProject(tracks, bpm, pianoRollScheduler.patternSteps, audioSeconds);
+  const plan = planProject(tracks, bpm, pianoRollScheduler.patternSteps, audioSeconds, useMixMaster.getState());
   if (plan.durationSec > MAX_RENDER_SEC) {
     throw new Error(`The project is over ${MAX_RENDER_SEC / 60} minutes long. Check for a clip placed far to the right.`);
   }
@@ -165,27 +183,58 @@ export async function renderPlan(plan: ProjectPlan, onlyTrack?: string): Promise
   // Load everything first: an offline render does not wait for a late sample.
   const recordings = await Promise.all(clips.map((c) => arrangementScheduler.loadAudioBuffer(c.clip.audioUrl!)));
   // Imported here because it switches the audio engine on; planning a project must not.
-  const { voiceForNote } = await import('./editorInstrumentPlayer');
+  const { drumForNote, voiceForNote } = await import('./editorInstrumentPlayer');
   const voices: Array<NoteVoice | null> = [];
   for (const n of notes) voices.push(await voiceForNote(n, n.instrument, n.level, n.kit));
 
   const context = new Tone.OfflineContext(2, plan.durationSec, SAMPLE_RATE);
   const nodes: Array<{ dispose(): unknown }> = [];
-  const outputs = new Map<string, Tone.ToneAudioNode>();
+  const beatSec = 60 / plan.bpm;
+
+  // Untouched, the output stage only guards against peaks, and the caller sets the level by
+  // turning the whole song down instead. Stems never get it: they are for mixing again.
+  const raw = context.rawContext as unknown as BaseAudioContext;
+  const { returns: levels, ...stage } = plan.master;
+  const { returns: _untouched, ...plain } = DEFAULT_MASTER;
+  const mastered = onlyTrack === undefined && JSON.stringify(stage) !== JSON.stringify(plain);
+  const speakers = raw.destination;
+  const mixOut: AudioNode = mastered ? new MasterStage(raw, speakers, plan.master).input : speakers;
+  const returns = new Map<SendId, EffectReturn>();
+  const sendInput = (id: SendId) => {
+    let r = returns.get(id);
+    if (!r) returns.set(id, r = buildReturn(raw, id, mixOut, levels[id]));
+    return r.input;
+  };
+  const strips = new Map<string, { strip: Strip; into: Tone.Gain }>();
   const outputFor = (trackId: string): Tone.ToneAudioNode => {
-    let out = outputs.get(trackId);
-    if (!out) {
-      const pan = plan.pan[trackId] ?? 0;
-      // A centred panner still turns mono sounds down 3 dB, so only pan when asked.
-      out = pan === 0 ? new Tone.Gain({ context, gain: 1 }) : new Tone.Panner({ context, pan, channelCount: 2 });
-      out.connect(context.destination);
-      outputs.set(trackId, out);
-      nodes.push(out);
+    let channel = strips.get(trackId);
+    if (!channel) {
+      const { settings, volume, automation } = plan.mix[trackId];
+      const strip = new Strip(raw, mixOut, sendInput);
+      strip.apply(settings);
+      const into = new Tone.Gain({ context, gain: 1 });
+      Tone.connect(into, strip.input);
+      channel = { strip, into };
+      strips.set(trackId, channel);
+      nodes.push(into);
+      for (let step = 0; automation && step * beatSec / 4 < plan.durationSec; step++) {
+        const at = (step * beatSec) / 4;
+        for (const move of automationMoves({ volume, automation }, step / 16)) {
+          if (move.kind === 'volume') strip.setLevel(automatedLevel(move.value, volume), at);
+          else if (move.kind === 'pan') strip.setPan(move.value, at);
+          else if (move.kind === 'eq') move.bands.forEach((band) => strip.setEq(band, move.gainDb, at));
+          else strip.setSend(move.sendId, move.level, at);
+        }
+      }
+      if (settings.duck) {
+        // The drums duck this track even when only it is being rendered.
+        const hits = plan.notes.filter((n) => isKitId(n.instrument) && drumForNote(n.note, n.octave) === settings.duck!.source);
+        for (const hit of hits) strip.duck(hit.startSec, settings.duck);
+      }
     }
-    return out;
+    return channel.into;
   };
 
-  const beatSec = 60 / plan.bpm;
   clips.forEach(({ trackId, trackName, clip }, i) => {
     const buffer = recordings[i];
     if (!buffer) { missing.add(trackName); return; }

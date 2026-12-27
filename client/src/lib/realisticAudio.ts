@@ -548,6 +548,13 @@ export class RealisticAudioEngine {
         }
 
         if (audioNode) {
+          // The library takes a `destination` for each note but ignores it, so every
+          // note went straight to the speakers, past the mixer.
+          if (targetNode) {
+            const out = audioNode as unknown as AudioNode;
+            out.disconnect();
+            out.connect(targetNode);
+          }
           // Track start time and duration for cleanup
           (audioNode as any).startTime = playAt;
           (audioNode as any).duration = duration;

@@ -85,6 +85,7 @@ export function importOrganismBeat(project: StudioTrack[], snapshot: OrganismSna
       data: role === 'drum' && snapshot.kit ? { ...mark, kit: snapshot.kit } : mark,
       sendA: -60,
       sendB: -60,
+      ...snapshot.mix?.[role],
     } as StudioTrack;
   });
 

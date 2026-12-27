@@ -7,6 +7,7 @@
 
 import { audioBufferToWav } from '@/lib/stemExport';
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
+import { openMic, RAW_VOICE } from '@/lib/micChoice';
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -34,7 +35,6 @@ export interface RecorderState {
   elapsedSeconds: number;
   hasPermission: boolean;
   error: string | null;
-  selectedInputId: string | null;
   availableInputs: MediaDeviceInfo[];
 }
 
@@ -62,7 +62,6 @@ export class TimelineRecorder {
     elapsedSeconds: 0,
     hasPermission: false,
     error: null,
-    selectedInputId: null,
     availableInputs: [],
   };
 
@@ -106,7 +105,7 @@ export class TimelineRecorder {
 
   async requestPermission(): Promise<boolean> {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openMic(RAW_VOICE);
       // Stop the test stream immediately
       stream.getTracks().forEach(t => t.stop());
       this.setState({ hasPermission: true, error: null });
@@ -126,18 +125,9 @@ export class TimelineRecorder {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const audioInputs = devices.filter(d => d.kind === 'audioinput');
       this.setState({ availableInputs: audioInputs });
-
-      // Auto-select first input if none selected
-      if (!this.state.selectedInputId && audioInputs.length > 0) {
-        this.setState({ selectedInputId: audioInputs[0].deviceId });
-      }
     } catch {
       // Permissions may not be granted yet
     }
-  }
-
-  selectInput(deviceId: string): void {
-    this.setState({ selectedInputId: deviceId });
   }
 
   // ─── Start / Stop Recording ─────────────────────────────────────
@@ -160,12 +150,7 @@ export class TimelineRecorder {
       this.sampleRate = this.audioContext.sampleRate;
 
       // Get mic stream
-      const constraints: MediaStreamConstraints = {
-        audio: this.state.selectedInputId
-          ? { deviceId: { exact: this.state.selectedInputId } }
-          : true,
-      };
-      this.mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+      this.mediaStream = await openMic(RAW_VOICE);
 
       // Connect: mic → analyser (for metering) + processor (for recording)
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);

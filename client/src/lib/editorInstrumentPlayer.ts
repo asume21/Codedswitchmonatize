@@ -118,9 +118,14 @@ const DRUM_SEC: Record<EditorDrum, number> = {
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
+/** The piano-roll key as a MIDI number. */
+export function drumKey(note: string, octave: number): number {
+  return (octave + 1) * 12 + Math.max(0, NOTE_NAMES.indexOf(note.toUpperCase()))
+}
+
 /** Which drum a piano-roll key plays (General MIDI rows). */
 export function drumForNote(note: string, octave: number): string {
-  const midi = (octave + 1) * 12 + Math.max(0, NOTE_NAMES.indexOf(note.toUpperCase()))
+  const midi = drumKey(note, octave)
   if (midi <= 36) return 'kick'
   if (midi <= 40) return 'snare'
   if (midi === 46) return 'openhat'
@@ -172,18 +177,28 @@ function beatSound(kit: unknown, role: EditorDrum): DrumSound | undefined {
   return readDrumSound((kit as Record<string, unknown> | null | undefined)?.[role])
 }
 
+/** A key with a recording of its own (Beat Lab gives each of its rows one). */
+function keySound(kit: unknown, key: number | undefined): DrumSound | undefined {
+  const keys = (kit as { keys?: Record<string, unknown> } | null | undefined)?.keys
+  return key !== undefined && keys && typeof keys === 'object' ? readDrumSound(keys[key]) : undefined
+}
+
 /** Fetch the drums these beats were made with, so the first bar has them. */
 export async function prepareBeatKits(kits: unknown[]): Promise<void> {
-  await Promise.all(kits.flatMap((kit) => (Object.keys(DRUM_TRIM_DB) as EditorDrum[]).flatMap((role) => {
-    const sound = beatSound(kit, role)
-    return sound ? [sound.url, sound.clapUrl].filter((u): u is string => !!u).map(loadBeatRecording) : []
-  })))
+  await Promise.all(kits.flatMap((kit) => [
+    ...(Object.keys(DRUM_TRIM_DB) as EditorDrum[]).map((role) => beatSound(kit, role)),
+    ...Array.from({ length: 128 }, (_, key) => keySound(kit, key)),
+  ].flatMap((sound) => (sound ? [sound.url, sound.clapUrl].filter((u): u is string => !!u).map(loadBeatRecording) : []))))
 }
 
 interface DrumHit { buffer: AudioBuffer; gain: number; rate: number; sec: number }
 
 /** What a drum hit plays: the beat's own recordings when it has them, else the kit's. */
-async function kitSample(drumType: string, velocity01: number, kit?: unknown): Promise<DrumHit[] | null> {
+async function kitSample(drumType: string, velocity01: number, kit?: unknown, key?: number): Promise<DrumHit[] | null> {
+  const mine = keySound(kit, key)
+  const keyed = mine && await loadBeatRecording(mine.url)
+  // As Beat Lab plays it: straight velocity, the row's own level, ringing to its end.
+  if (keyed) return [{ buffer: keyed, gain: velocity01 * (mine.gain ?? 1), rate: mine.rate, sec: keyed.duration }]
   const role = DRUM_ROLE[String(drumType).toLowerCase()]
   if (!role) return null
   const level = velocityToGain(velocity01) * Tone.dbToGain(DRUM_TRIM_DB[role])
@@ -210,8 +225,9 @@ export async function playEditorDrum(
   targetNode?: AudioNode,
   when?: number,
   kit?: unknown,
+  key?: number,
 ): Promise<boolean> {
-  const hits = await kitSample(drumType, velocity01, kit)
+  const hits = await kitSample(drumType, velocity01, kit, key)
   if (!hits) return false
 
   const ctx = getAudioContext()
@@ -234,6 +250,26 @@ export async function playEditorDrum(
   return true
 }
 
+/** Notes sounding on a track's channel, so Stop can let go of them. */
+const heldNotes = new Set<Tone.ToneBufferSource>()
+
+/** One note of a sampler straight into a channel, shaped the way Tone.Sampler shapes it. */
+function playRecording(sampler: LoadableSampler, pitch: string, durationSec: number, velocity01: number, targetNode: AudioNode, when?: number): boolean {
+  const rec = nearestRecording(sampler, Tone.Frequency(pitch).toMidi())
+  if (!rec) return false
+  const at = Math.max(Tone.immediate(), when ?? 0)
+  const source: Tone.ToneBufferSource = new Tone.ToneBufferSource({
+    url: rec.buffer, playbackRate: rec.rate, curve: 'exponential',
+    fadeIn: SAMPLER_ENVELOPE.attack, fadeOut: SAMPLER_ENVELOPE.release,
+    onended: () => { heldNotes.delete(source); source.dispose() },
+  })
+  Tone.connect(source, targetNode)
+  heldNotes.add(source)
+  source.start(at, 0, undefined, Math.max(0.01, Math.min(1, velocity01)) * Tone.dbToGain(SAMPLER_DB))
+  source.stop(at + durationSec)
+  return true
+}
+
 function slideGesture(value: unknown): Real808Gesture {
   const slide = readSlide(value)
   if (!slide) return {}
@@ -252,18 +288,23 @@ export async function playEditorNote(
   velocity01: number,
   when?: number,
   slideValue?: unknown,
+  targetNode?: AudioNode,
 ): Promise<boolean> {
   if (!instrumentId || isKitId(instrumentId)) return false
   if (instrumentId === ORGANISM_808_VOICE) {
     const sampler = await get808()
     if (!sampler) return false
-    return tooLate(when) || sampler.triggerAttackRelease(`${note}${octave}`, durationSec, when ?? Tone.immediate(), velocity01, slideGesture(slideValue))
+    if (tooLate(when)) return true
+    sampler.setOutput(targetNode ?? Tone.getDestination())
+    return sampler.triggerAttackRelease(`${note}${octave}`, durationSec, when ?? Tone.immediate(), velocity01, slideGesture(slideValue))
   }
   const sampler = await getSampler(instrumentId)
   if (!sampler) return false
   try {
     if (!sampler.isLoaded) await Tone.loaded()
     if (tooLate(when)) return true
+    // The shared sampler has one output; a track's note goes out through the track's own channel.
+    if (targetNode) return playRecording(sampler, `${note}${octave}`, durationSec, velocity01, targetNode, when)
     sampler.triggerAttackRelease(`${note}${octave}`, durationSec, when, Math.max(0.01, Math.min(1, velocity01)))
     return true
   } catch {
@@ -284,10 +325,10 @@ export async function playTrackNote(
 ): Promise<void> {
   if (isKitId(instrument)) {
     const drum = drumForNote(note.note, note.octave)
-    if (!await playEditorDrum(drum, level01, targetNode, when, kit)) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode, when)
+    if (!await playEditorDrum(drum, level01, targetNode, when, kit, drumKey(note.note, note.octave))) await realisticAudio.playDrumSound(drum, level01, 'default', targetNode, when)
     return
   }
-  if (await playEditorNote(note.note, note.octave, durationSec, instrument, level01, when, note.slide)) return
+  if (await playEditorNote(note.note, note.octave, durationSec, instrument, level01, when, note.slide, targetNode)) return
   await realisticAudio.playNote(note.note, note.octave, durationSec, generalMidiFor(instrument), level01, true, targetNode, when)
 }
 
@@ -330,7 +371,7 @@ export async function voiceForNote(
   const drums = isKitId(instrument)
   if (drums || instrument.toLowerCase() === 'drums') {
     const drum = drums ? drumForNote(note.note, note.octave) : realisticAudio.drumForPitch(note.note, note.octave)
-    const hits = drums ? await kitSample(drum, level01, kit) : null
+    const hits = drums ? await kitSample(drum, level01, kit, drumKey(note.note, note.octave)) : null
     if (hits) {
       const [hit, layer] = hits.map(({ sec, ...h }): NoteVoice => ({ ...h, fadeIn: 0, fadeOut: DRUM_FADE_SEC, oneShot: true, maxSec: sec }))
       return layer ? { ...hit, layer } : hit
@@ -375,6 +416,7 @@ export async function prepareEditorInstruments(ids: string[]): Promise<void> {
 /** Transport stopped: let go of whatever is still held. */
 export function stopEditorInstruments(): void {
   samplerCache.forEach(s => { try { s.releaseAll() } catch { /* not loaded yet */ } })
+  heldNotes.forEach(s => { try { s.stop(Tone.immediate()) } catch { /* already ending */ } })
 }
 
 /** Test seam / teardown. */

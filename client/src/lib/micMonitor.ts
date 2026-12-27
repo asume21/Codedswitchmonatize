@@ -33,6 +33,7 @@
  */
 
 import { getAudioContext } from './audioContext'
+import { openMic } from './micChoice'
 
 let monitorStream: MediaStream | null = null
 let monitorSource: MediaStreamAudioSourceNode | null = null
@@ -62,15 +63,13 @@ export async function startMicMonitor(
     monitorStream = shared
     ownsStream = false
   } else {
-    monitorStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        // ON, deliberately, and unlike every other mic open in this codebase.
-        // Those are analysis and recording paths where the processing damages the
-        // signal. This one plays into the room, so the loop is the bigger problem.
-        echoCancellation: true,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
+    monitorStream = await openMic({
+      // ON, deliberately, and unlike every other mic open in this codebase.
+      // Those are analysis and recording paths where the processing damages the
+      // signal. This one plays into the room, so the loop is the bigger problem.
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
     })
     ownsStream = true
   }

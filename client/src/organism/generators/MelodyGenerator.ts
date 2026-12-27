@@ -26,6 +26,8 @@ import {
   defaultMelodyArticulation,
 } from '../techniques/articulations'
 import type { ArticulationContext } from '../techniques/types'
+import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
+import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
 import { getLivePartStart, livePartStartOffset, quantizeGridTime, ticksFromTransportTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import {
@@ -1247,7 +1249,7 @@ export class MelodyGenerator extends GeneratorBase {
         return midi == null ? pitch : midiToNote(
           snapNoteToScale(midi + 3, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'up') as number)
       }
-      return (playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
+      return setPartAmount((playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
         flourish: n.flourish,
         time: quantizeGridTime(n.time, loopBars),
         note: n.pitch,
@@ -1255,7 +1257,7 @@ export class MelodyGenerator extends GeneratorBase {
         vel: n.velocity,
         microShift: n.microShift,
         art: n.art,
-      }))
+      })), this.partAmount, sixteenthsOf, false)
     })())
 
     this.part.loop    = true
@@ -1389,6 +1391,14 @@ export class MelodyGenerator extends GeneratorBase {
 
     return shaped
   }
+
+  /** The Density slider (0..1, as written at the default). See partAmount.ts. */
+  setPartAmount(amount: number): void {
+    if (amount === this.partAmount) return
+    this.partAmount = amount
+    this.phraseDirty = true
+  }
+  private partAmount = DEFAULT_HAT_AMOUNT
 
   private durationSeconds(dur: string): number {
     try { return Tone.Time(dur).toSeconds() } catch { return 0 }

@@ -8,7 +8,7 @@
  * (product review A2/A3). Stepped points switch cleanly at each section
  * boundary — no fade across a section.
  */
-import type { AutoPoint } from '@/components/studio/AutomationLane';
+import type { AutoPoint } from './mixAutomation';
 
 export interface ArrangementSectionLike {
   startBar: number;

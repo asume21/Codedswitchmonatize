@@ -23,6 +23,12 @@ export function wantsBeat(text: string): boolean {
     && !/\b(?:my|the|this|that|it|is|was|sounds?)\b/i.test(ask);
 }
 
+/** A paid render, so it takes a clear order for one: "replace the bass on this track" is not. */
+export function wantsRender(text: string): boolean {
+  const ask = strip(text);
+  return !QUESTION.test(ask) && !/\?\s*$/.test(ask) && /^(?:(?:ace|final) )?(?:render|bounce)\b|\b(?:render|bounce)\b.*\bace\b/i.test(ask);
+}
+
 /** The song named in "play Night Drive", or null when it isn't that request. */
 export function songToPlay(text: string): string | null {
   const m = /^play\s+(.+)$/i.exec(strip(text));

@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { MicPicker } from './MicPicker';
 import {
-  getInputDevices,
   startRecording,
   stopRecording,
   pauseRecording,
@@ -38,8 +39,6 @@ export default function RecordingPanel({
 }: RecordingPanelProps) {
   const { toast } = useToast();
   const [state, setState] = useState<RecordingState | null>(null);
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedDevice, setSelectedDevice] = useState<string>('');
   const [monitorVolume, setMonitorVolume] = useState(0.8);
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [latencyMs, setLatencyMs] = useState(0);
@@ -66,22 +65,10 @@ export default function RecordingPanel({
     }).catch(() => setMicPermission('unknown'));
   }, []);
 
-  // Load devices once permission is granted
-  useEffect(() => {
-    if (micPermission !== 'granted') return;
-    getInputDevices().then(devs => {
-      setDevices(devs);
-      if (devs.length > 0 && !selectedDevice) {
-        setSelectedDevice(devs[0].deviceId);
-        setRecordingConfig({ inputDeviceId: devs[0].deviceId });
-      }
-    });
-  }, [micPermission, selectedDevice]);
-
   const handleRequestPermission = useCallback(async () => {
     setMicPermission('requesting');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openMic(RAW_VOICE);
       stream.getTracks().forEach(t => t.stop()); // release immediately
       setMicPermission('granted');
     } catch (err: any) {
@@ -94,15 +81,9 @@ export default function RecordingPanel({
     }
   }, [toast]);
 
-  const handleDeviceChange = useCallback((deviceId: string) => {
-    setSelectedDevice(deviceId);
-    setRecordingConfig({ inputDeviceId: deviceId });
-  }, []);
-
   const handleStartRecording = useCallback(async () => {
     try {
       await startRecording(trackId, currentBeat, {
-        inputDeviceId: selectedDevice || undefined,
         monitorInput: isMonitoring,
         monitorVolume,
         punchInBeat: punchIn,
@@ -112,7 +93,7 @@ export default function RecordingPanel({
     } catch (err) {
       toast({ title: 'Recording Failed', description: String(err), variant: 'destructive' });
     }
-  }, [trackId, currentBeat, selectedDevice, isMonitoring, monitorVolume, punchIn, punchOut, toast]);
+  }, [trackId, currentBeat, isMonitoring, monitorVolume, punchIn, punchOut, toast]);
 
   const handleStopRecording = useCallback(() => {
     stopRecording();
@@ -219,18 +200,11 @@ export default function RecordingPanel({
       {micPermission === 'granted' && (
         <div className="flex flex-col gap-1">
           <span className="text-[10px] text-zinc-500 uppercase tracking-wider">Input Device</span>
-          <Select value={selectedDevice} onValueChange={handleDeviceChange}>
-            <SelectTrigger className="h-7 text-xs bg-zinc-800 border-zinc-600">
-              <SelectValue placeholder="Select input..." />
-            </SelectTrigger>
-            <SelectContent className="bg-zinc-800 border-zinc-600">
-              {devices.map(d => (
-                <SelectItem key={d.deviceId} value={d.deviceId} className="text-xs">
-                  {d.label || `Input ${d.deviceId.slice(0, 8)}`}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MicPicker
+            disabled={isRecording}
+            className="h-8 w-full rounded border border-zinc-600 bg-zinc-800 px-2 text-xs text-white"
+            onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
+          />
         </div>
       )}
 
@@ -297,7 +271,7 @@ export default function RecordingPanel({
           <Button
             onClick={handleStartRecording}
             className="bg-red-600 hover:bg-red-700 text-white gap-1 px-6"
-            disabled={devices.length === 0}
+            disabled={micPermission !== 'granted'}
           >
             <Circle className="w-4 h-4 fill-current" /> Record
           </Button>

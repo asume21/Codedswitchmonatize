@@ -1,8 +1,11 @@
 import React, {
-  useState, useEffect, useRef, useCallback, useMemo
+  useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore
 } from 'react'
 import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
+import { keepLastTake, readLastTake } from './lastTake'
+import { onTakeOwner, takeOwner } from '../../lib/takeVault'
+import { openMic, RAW_VOICE } from '../../lib/micChoice'
 import type {
   OrganismContextValue,
   OrganismInstrumentAssignments,
@@ -85,6 +88,8 @@ import type { OrganismV2Status } from './OrganismContext'
 import { MelodicLoopPlayer } from '../../organism/loops/MelodicLoopPlayer'
 import { getConductor } from '../../organism/conductor/Conductor'
 import { requestAceStems } from './requestAceStems'
+import { mixForProject } from './live/bandMix'
+import { getLiveSettings } from './live/liveSession'
 import { AceStemLayer } from '../../organism/loops/AceStemLayer'
 import { AceHybridController } from './AceHybridController'
 import { getProducerArrangementTotalBars, getActiveProducerSlots } from '../../organism/state/ProducerArrangement'
@@ -1521,6 +1526,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     runId: dna.runId,
     label: orchestrRef.current?.getBeatName(),
     mutedParts: mixRef.current?.getMutedRoles(),
+    mix: mixForProject(getLiveSettings()),
   }) !== null, [])
 
   const sendBeatToMix = useCallback(async (): Promise<boolean> => {
@@ -2303,21 +2309,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       if (micStream) {
         ownsVocalStreamRef.current = false  // shared — don't stop tracks in stopRecording
       } else {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          // All browser processing gates disabled for a treated tracking booth:
-          // echoCancellation / noiseSuppression can mistake quiet sustained notes
-          // or whispered vocals for "noise" and auto-mute them mid-take.
-          // autoGainControl ramps the input on silence and pumps loud transients
-          // — fine for video calls, fatal for vocal capture. The raw mic signal
-          // lands in MediaRecorder unaltered. Trade-off: room noise / HVAC /
-          // monitor bleed will also be captured, so this is right for a treated
-          // space, wrong for an open laptop in a coffee shop.
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-        })
+        // Raw (RAW_VOICE): right for headphones or a quiet room; on open speakers
+        // the beat and the room are recorded too.
+        micStream = await openMic(RAW_VOICE)
         ownsVocalStreamRef.current = true
         // Re-assert AudioContext after getUserMedia — Windows suspends it due to audio session contention
         try { await Tone.start() } catch { /* ignore */ }
@@ -2464,8 +2458,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       })()
     }
 
-    // Persist session metadata to localStorage (blobs stay in memory)
+    // The recordings go to the take vault; the list keeps only descriptions
     setLastSavedSession(session)
+    void keepLastTake(session)
     setSavedSessions(prev => {
       const next = [session, ...prev].slice(0, 50)
       try {
@@ -2518,6 +2513,17 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     setLastSharedPostUrl(null)
     setLastSessionDNA(null)
   }, [userId, stopRecording])
+
+  // The last take is still here after a refresh.
+  const vaultOwner = useSyncExternalStore(onTakeOwner, takeOwner, () => null)
+  useEffect(() => {
+    if (vaultOwner === null) return
+    let gone = false
+    void readLastTake().then((session) => {
+      if (!gone && session) setLastSavedSession((now) => now ?? session)
+    })
+    return () => { gone = true }
+  }, [vaultOwner])
 
   const lockChordProgression = useCallback(() => {
     orchestrRef.current?.lockChordProgression()

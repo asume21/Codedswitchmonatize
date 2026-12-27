@@ -27,6 +27,7 @@ import { astutelyGenreEnforcer, type GenreProfile } from '@/lib/astutelyGenreEnf
 import { useTransport } from '@/contexts/TransportContext';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
+import { useTracks } from '@/hooks/useTracks';
 import type { TrackClip } from '@/types/studioTracks';
 import {
   astutelyGenerate,
@@ -277,6 +278,9 @@ function applyOrganismBackoff(role: OrganismRole, backingOff: boolean): void {
 export function AstutelyCoreProvider({ children }: { children: ReactNode }) {
   const transport = useTransport();
   const trackStore = useTrackStore();
+  const { tracks: studioTracks, updateTrack: updateStudioTrack } = useTracks();
+  // Astutely mixes the project's own tracks, so what it does is saved, exported and can be undone.
+  useEffect(() => { astutelyMixerBridge.connect(studioTracks, updateStudioTrack); }, [studioTracks, updateStudioTrack]);
 
   // ── State ──
   const [isGeneratingPattern, setIsGeneratingPattern] = useState(false);
@@ -758,8 +762,8 @@ export function AstutelyCoreProvider({ children }: { children: ReactNode }) {
   }, [trackStore]);
 
   const muteTrack = useCallback((trackId: string, muted: boolean) => {
-    trackStore.updateTrack(trackId, { muted });
-  }, [trackStore]);
+    updateStudioTrack(trackId, { muted });
+  }, [updateStudioTrack]);
 
   const removeTrack = useCallback((trackId: string) => {
     trackStore.removeTrack(trackId);

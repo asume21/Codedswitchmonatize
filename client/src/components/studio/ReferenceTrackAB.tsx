@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { FileMusic, Play, Pause, Volume2, VolumeX, ToggleLeft, ToggleRight, Upload, X } from 'lucide-react';
 import { professionalAudio } from '@/lib/professionalAudio';
+import { useMixMaster } from '@/lib/mixMaster';
 import { getAudioContext } from '@/lib/audioContext';
 
 interface ReferenceTrackABProps {
@@ -222,7 +223,7 @@ export default function ReferenceTrackAB({ className = '' }: ReferenceTrackABPro
               }
               const masterBus = professionalAudio.getMasterBus();
               if (masterBus) {
-                masterBus.gain.value = willBeActive ? 0 : 1;
+                masterBus.gain.value = willBeActive ? 0 : useMixMaster.getState().level;
               }
             }}
             className={`h-6 text-[10px] px-2 gap-1 ${isABActive ? 'bg-purple-600 hover:bg-purple-700' : ''}`}

@@ -2,22 +2,15 @@
 // slider's default, so opening the app never changes it. Hats leave and arrive
 // in a fixed order, so the same slider spot always gives the same pattern.
 import { DrumInstrument, type DrumHit } from '../types'
-import { swungTime } from './utils'
+import { placeOf, PULSE, swungTime } from './utils'
 
 export const DEFAULT_HAT_AMOUNT = 0.6
 
-/** Slots of a bar by how much they hold the beat: quarters, 8ths, then 16ths. */
-const PULSE = [0, 8, 4, 12, 2, 10, 6, 14, 3, 11, 7, 15, 1, 9, 5, 13]
 /** Where hats double into a roll once every 16th is full: the ends of a phrase first. */
 const ROLLS = [15, 7, 14, 6]
 /** Quieter than the written hats, and under the level that reads as an open hat. */
 const ADDED_LEVEL = 0.7
 const ADDED_MAX = 0.4
-
-const placeOf = (time: string) => {
-  const [bar, beat, sub] = time.split(':').map(Number)
-  return { bar: bar || 0, slot: Math.min(15, Math.floor((beat || 0) * 4 + (sub || 0))) }
-}
 
 /** Halfway from a slot to the next one, wherever swing has put them both. */
 const rollTime = (bar: number, slot: number, swing: number) => {

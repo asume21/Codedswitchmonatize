@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { arrangementToVolumeAutomation } from '../arrangementAutomation';
-import { valueAt } from '@/components/studio/AutomationLane';
+import { valueAt } from '../mixAutomation';
 
 // Product review A2/A3: "Apply full arrangement" did nothing (and said it
 // worked). The song shape is written as stepped volume automation per track:

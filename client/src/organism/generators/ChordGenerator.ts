@@ -24,6 +24,8 @@ import { createSoundfontSampler, createMultisampleSampler, type LoadableSampler 
 import { getRealInstrumentNotes } from '../instruments/realInstruments'
 import { getTechnique, DEFAULT_TECHNIQUE_ID, defaultTechniqueForMode } from '../techniques/library'
 import type { TechniqueContext } from '../techniques/types'
+import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
+import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
 import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import { retirePart } from './partLifecycle'
@@ -648,6 +650,14 @@ export class ChordGenerator extends GeneratorBase {
   private lastLeftHandRoot = 48
   private static readonly MIN_REBUILD_INTERVAL_MS = 900
 
+  /** The Density slider (0..1, as written at the default). See partAmount.ts. */
+  setPartAmount(amount: number): void {
+    if (amount === this.partAmount) return
+    this.partAmount = amount
+    this.conductorChordDirty = true
+  }
+  private partAmount = DEFAULT_HAT_AMOUNT
+
   private rebuildPart(reason = 'unknown'): boolean {
     this.lastRebuildReason = reason
     if (this._loopMode) return false
@@ -891,11 +901,10 @@ export class ChordGenerator extends GeneratorBase {
 
     // TANK BUILD: cap at 20 chord events — more floods the scheduler
     const cappedEvents = events.length > 20 ? events.slice(0, 20) : events
-    const quantizedEvents = cappedEvents.map((event, hitIndex) => ({
-      ...event,
-      hitIndex,
-      time: quantizeGridTime(event.time, loopBars),
-    }))
+    const quantizedEvents = setPartAmount(
+      cappedEvents.map((event) => ({ ...event, time: quantizeGridTime(event.time, loopBars) })),
+      this.partAmount, sixteenthsOf, true,
+    ).map((event, hitIndex) => ({ ...event, hitIndex }))
 
     const startAt = getLivePartStart(this.hasStartedPlayback)
 

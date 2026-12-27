@@ -19,7 +19,6 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { useLocation } from 'wouter';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { getAudioContext } from '@/lib/audioContext';
 import { Button } from '@/components/ui/button';
@@ -31,7 +30,6 @@ import { useTransport } from '@/contexts/TransportContext';
 // useMutation removed — AI beat generation moved to Astutely Create tab
 import { apiRequest } from '@/lib/queryClient';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
-import { useSessionDestination } from '@/contexts/SessionDestinationContext';
 import { AstutelyFader, AstutelyKnob, AstutelyMeter } from '@/components/astutely/AstutelyControls';
 // AIProviderSelector removed — AI beat generation moved to Astutely Create tab
 import { realisticAudio } from '@/lib/realisticAudio';
@@ -51,7 +49,7 @@ import {
   DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { useTracks } from '@/hooks/useTracks';
+import { emptyStep, packBeatLab, patternForMix, patternHits, unpackBeatLab, type DrumStep, type DrumTrack } from './beatLabPattern';
 
 const BEAT_STORAGE_KEY = 'probeat-pattern-state';
 
@@ -98,14 +96,32 @@ async function loadSample(ctx: AudioContext, url: string): Promise<AudioBuffer |
   return promise;
 }
 
-function playSampleBuffer(ctx: AudioContext, buffer: AudioBuffer, velocity: number, volume: number, masterVol: number, destination: AudioNode) {
+function playSampleBuffer(ctx: BaseAudioContext, buffer: AudioBuffer, level: number, destination: AudioNode, when = 0, pan = 0, pitch = 0) {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
+  source.playbackRate.value = 2 ** (pitch / 12);
   const gain = ctx.createGain();
-  gain.gain.value = (velocity / 127) * (volume / 100) * (masterVol / 100);
+  gain.gain.value = level;
   source.connect(gain);
-  gain.connect(destination);
-  source.start();
+  if (pan) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, pan / 50));
+    gain.connect(panner).connect(destination);
+  } else {
+    gain.connect(destination);
+  }
+  source.start(when);
+}
+
+function playClick(ctx: AudioContext, when: number, first: boolean, level: number) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.frequency.value = first ? 1200 : 800;
+  gain.gain.setValueAtTime(Math.max(0.001, level * 0.6), when);
+  gain.gain.exponentialRampToValueAtTime(0.001, when + 0.04);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(when);
+  osc.stop(when + 0.05);
 }
 
 // Deterministic white-noise fill for synthesized drum voices (hats, claps,
@@ -256,32 +272,6 @@ const applyGrooveModeToRow = (
 
   return next;
 };
-
-// Types
-interface DrumStep {
-  active: boolean;
-  velocity: number;
-  probability: number;
-  flam: boolean;      // Double hit
-  roll: number;       // 0 = none, 2 = 2x, 3 = 3x, 4 = 4x
-  pitch: number;      // -12 to +12 semitones
-}
-
-interface DrumTrack {
-  id: string;
-  name: string;
-  color: string;
-  pattern: DrumStep[];
-  volume: number;
-  pan: number;
-  muted: boolean;
-  solo: boolean;
-  // Per-track effects
-  pitch: number;      // Global pitch shift
-  decay: number;      // Envelope decay
-  filterFreq: number; // Low-pass filter
-  filterRes: number;  // Filter resonance
-}
 
 type AiNote = {
   time?: number;
@@ -518,14 +508,7 @@ const PRESETS: Record<string, Record<string, PresetStep[]>> = {
   },
 };
 
-const createEmptyStep = (): DrumStep => ({ 
-  active: false, 
-  velocity: 100, 
-  probability: 100,
-  flam: false,
-  roll: 0,
-  pitch: 0,
-});
+const createEmptyStep = emptyStep;
 
 const createPattern = (len: number) => Array(len).fill(null).map(() => createEmptyStep());
 
@@ -538,15 +521,26 @@ const initTracks = (len: number, kitId: string = '808'): DrumTrack[] => {
     pan: 0, 
     muted: false, 
     solo: false,
-    pitch: 0,
-    decay: 100,
-    filterFreq: 20000,
-    filterRes: 0,
   }));
 };
 
+/** Rows by kit, and the recording each kit plays for a drum. */
+const blankKit = (kit: string, length: number) => (KIT_ORDER.includes(kit) ? initTracks(length, kit) : null);
+const KIT_ORDER = Object.keys(DRUM_KITS);
+function soundFor(rowId: string, kit: string): string | undefined {
+  const urls = DRUM_SAMPLE_MAP[DRUM_ID_TO_TYPE[rowId.toLowerCase()] ?? rowId.toLowerCase()];
+  return urls?.[Math.max(0, KIT_ORDER.indexOf(kit)) % urls.length];
+}
+
+function readSaved() {
+  try { return unpackBeatLab(localStorage.getItem(BEAT_STORAGE_KEY), blankKit); } catch { return null; }
+}
+
+/** A pattern on its way to MIX. */
+export interface PatternForMix extends ReturnType<typeof patternForMix> { bpm: number; bars: number }
+
 interface Props {
-  onPatternChange?: (tracks: DrumTrack[], bpm: number) => void;
+  onSendToMix?: (pattern: PatternForMix) => void;
   /** True when Beat Lab tab is the active view — controls MIDI drum mode routing */
   isActive?: boolean;
 }
@@ -558,12 +552,9 @@ type ExternalBeatPatternEvent = {
   silent?: boolean;
 };
 
-export default function ProBeatMaker({ onPatternChange, isActive = false }: Props) {
+export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
   const { toast } = useToast();
   const { tempo } = useTransport();
-  const { addAndSaveTrack } = useTracks();
-  const { requestDestination } = useSessionDestination();
-  const [, setLocation] = useLocation();
   const { lastNote, activeNotes, isConnected: midiConnected, setDrumMode } = useMIDI();
   const { generateRealAudio, playGeneratedAudio } = useAstutelyCore();
   const pendingBeatGrid = useStudioStore((s) => s.pendingBeatGrid);
@@ -778,7 +769,9 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     };
   }, [applyExternalBeatPattern, isActive, toast]);
   
+  const [saved] = useState(readSaved);
   const [tracks, setTracks] = useState<DrumTrack[]>(() => {
+    if (saved) return saved.rows;
     const initial = initTracks(16);
     const preset = PRESETS['Hip-Hop'];
     return initial.map(t => {
@@ -796,24 +789,24 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
       };
     });
   });
-  const [bpm, setBpm] = useState(90);
-  const [patternLength, setPatternLength] = useState(16);
-  const [swing, setSwing] = useState(0);
-  const [groove, setGroove] = useState(0);
-  const [humanize, setHumanize] = useState(0);
-  const [masterVol, setMasterVol] = useState(80);
+  const [bpm, setBpm] = useState(saved?.bpm ?? 90);
+  const [patternLength, setPatternLength] = useState(saved?.length ?? 16);
+  const [swing, setSwing] = useState(saved?.swing ?? 0);
+  const [groove, setGroove] = useState(saved?.groove ?? 0);
+  const [humanize, setHumanize] = useState(saved?.humanize ?? 0);
+  const [masterVol, setMasterVol] = useState(saved?.masterVol ?? 80);
   const [useRealisticDrums, setUseRealisticDrums] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
   const [selectedStep, setSelectedStep] = useState<{t: number, s: number} | null>(null);
-  const [history, setHistory] = useState<DrumTrack[][]>([]);
-  const [historyIdx, setHistoryIdx] = useState(-1);
-  const [selectedKit, setSelectedKit] = useState('808');
+  const [past, setPast] = useState<DrumTrack[][]>([]);
+  const [future, setFuture] = useState<DrumTrack[][]>([]);
+  const [selectedKit, setSelectedKit] = useState(saved?.kit ?? '808');
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [metronomeVol, setMetronomeVol] = useState(30);
   const [copiedTrack, setCopiedTrack] = useState<DrumStep[] | null>(null);
-  const [patternVariation, setPatternVariation] = useState<'A' | 'B'>('A');
-  const [variationB, setVariationB] = useState<DrumTrack[] | null>(null);
+  const [patternVariation, setPatternVariation] = useState<'A' | 'B'>(saved?.variation ?? 'A');
+  const [variationB, setVariationB] = useState<DrumTrack[] | null>(saved?.other ?? null);
   const [tapTimes, setTapTimes] = useState<number[]>([]);
   const [tapCount, setTapCount] = useState(0);
   const [showMidiMappingPanel, setShowMidiMappingPanel] = useState(false);
@@ -826,14 +819,10 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
   });
   const [midiLearnMode, setMidiLearnMode] = useState(false);
   const [midiLearnTarget, setMidiLearnTarget] = useState<string | null>(null);
-  const [selectedGenre, setSelectedGenre] = useState('Hip-Hop');
+  const [selectedGenre, setSelectedGenre] = useState(saved && Object.keys(PRESETS).includes(saved.genre) ? saved.genre : 'Hip-Hop');
   
   const audioCtx = useRef<AudioContext | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Drift compensation: track when the scheduling effect last ran so we can
-  // subtract elapsed React/render time from the next step's delay.
-  const lastScheduleRef = useRef<number | null>(null);
 
   useEffect(() => {
     audioCtx.current = getAudioContext();
@@ -846,29 +835,62 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     }
   }, []);
 
-  useEffect(() => { if (tempo) setBpm(Math.round(tempo)); }, [tempo]);
+  // The project's tempo leads, except over one you set here since it last changed.
+  const projectBpm = Math.round(tempo) || 0;
+  const followedBpm = useRef(saved?.projectBpm ?? 0);
+  useEffect(() => {
+    if (!projectBpm || followedBpm.current === projectBpm) return;
+    followedBpm.current = projectBpm;
+    setBpm(projectBpm);
+  }, [projectBpm]);
+
+  // Written on every change, never on the way out: signing out must stay erased.
+  const openedAsRef = useRef<string | null>(null);
+  useEffect(() => {
+    const now = {
+      kit: selectedKit, length: patternLength, rows: tracks, other: variationB, variation: patternVariation,
+      bpm, projectBpm: followedBpm.current, swing, groove, humanize, masterVol, genre: selectedGenre,
+    };
+    // Following the project's tempo is not an edit, so an untouched starter pattern is never kept as yours.
+    const made = packBeatLab({ ...now, bpm: 0, projectBpm: 0 });
+    if (openedAsRef.current === null) { openedAsRef.current = made; return; }
+    if (made === openedAsRef.current && bpm === followedBpm.current && !localStorage.getItem(BEAT_STORAGE_KEY)) return;
+    try {
+      localStorage.setItem(BEAT_STORAGE_KEY, packBeatLab(now));
+    } catch { /* browser storage full */ }
+  }, [selectedKit, patternLength, tracks, variationB, patternVariation, bpm, swing, groove, humanize, masterVol, selectedGenre]);
 
   const saveHistory = useCallback(() => {
     const copy = JSON.parse(JSON.stringify(tracks));
-    setHistory(h => [...h.slice(0, historyIdx + 1), copy].slice(-30));
-    setHistoryIdx(i => i + 1);
-  }, [tracks, historyIdx]);
+    setPast(h => [...h, copy].slice(-30));
+    setFuture([]);
+  }, [tracks]);
+
+  /** A step in the history may have another kit's rows or another length. */
+  const restoreRows = (rows: DrumTrack[]) => {
+    const kit = KIT_ORDER.find((id) => DRUM_KITS[id].tracks.length === rows.length && DRUM_KITS[id].tracks.every((t, i) => t.name === rows[i].name));
+    if (kit) setSelectedKit(kit);
+    setPatternLength(rows[0]?.pattern.length ?? patternLength);
+    setTracks(rows);
+  };
 
   const undo = () => {
-    if (historyIdx > 0) {
-      setTracks(JSON.parse(JSON.stringify(history[historyIdx - 1])));
-      setHistoryIdx(i => i - 1);
-    }
+    const before = past[past.length - 1];
+    if (!before) return;
+    setPast(h => h.slice(0, -1));
+    setFuture(h => [tracks, ...h]);
+    restoreRows(before);
   };
 
   const redo = () => {
-    if (historyIdx < history.length - 1) {
-      setTracks(JSON.parse(JSON.stringify(history[historyIdx + 1])));
-      setHistoryIdx(i => i + 1);
-    }
+    const next = future[0];
+    if (!next) return;
+    setFuture(h => h.slice(1));
+    setPast(h => [...h, tracks]);
+    restoreRows(next);
   };
 
-  const playSound = useCallback(async (id: string, vel: number, vol: number) => {
+  const playSound = useCallback(async (id: string, vel: number, vol: number, when = 0, pan = 0, pitch = 0) => {
     const normalizedId = id.toLowerCase();
     const drumType = DRUM_ID_TO_TYPE[normalizedId] || 'snare';
     const kitKey = selectedKit.toLowerCase();
@@ -879,16 +901,13 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     if (ctx.state === 'suspended') await ctx.resume();
 
     // Try sample-based playback first (producer-grade Cymatics WAVs)
-    const sampleUrls = DRUM_SAMPLE_MAP[drumType] || DRUM_SAMPLE_MAP[normalizedId];
-    if (sampleUrls && sampleUrls.length > 0) {
-      const url = sampleUrls[0];
-      const buffer = sampleBufferCache.get(url);
-      if (buffer) {
-        const dest = mixerChannel?.input || ctx.destination;
-        playSampleBuffer(ctx, buffer, vel, vol, masterVol, dest);
-        return;
-      }
+    const buffer = sampleBufferCache.get(soundFor(normalizedId, selectedKit) ?? '');
+    if (buffer) {
+      playSampleBuffer(ctx, buffer, (vel / 127) * (vol / 100) * (masterVol / 100), mixerChannel?.input || ctx.destination, when, pan, pitch);
+      return;
     }
+    // The built sounds below start the moment they are called.
+    if (when > ctx.currentTime) await new Promise((r) => setTimeout(r, (when - ctx.currentTime) * 1000));
 
     // Fall back to realisticAudio synthesis if samples not loaded
     if (useRealisticDrums) {
@@ -1109,50 +1128,39 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     }
   }, [masterVol, useRealisticDrums, selectedKit]);
 
+  /** What the player reads: always the latest, so an edit never restarts the beat. */
+  const liveRef = useRef({ tracks, patternLength, bpm, swing, groove, metronomeOn, metronomeVol, playSound });
+  liveRef.current = { tracks, patternLength, bpm, swing, groove, metronomeOn, metronomeVol, playSound };
+
+  // Hits are placed on the audio clock a little ahead of time, so a busy page
+  // can delay the drawing but never the beat.
   useEffect(() => {
-    if (!isPlaying) {
-      lastScheduleRef.current = null;
-      return;
-    }
-    const baseMs = (60 / bpm / 4) * 1000;
-    const ms = currentStep % 2 === 1 && swing > 0 ? baseMs + baseMs * swing / 100 * 0.33 : baseMs;
-
-    // Drift compensation: subtract time already elapsed since last schedule
-    const now = performance.now();
-    const alreadyElapsed = lastScheduleRef.current !== null ? (now - lastScheduleRef.current) : 0;
-    lastScheduleRef.current = now;
-    const adjustedMs = Math.max(1, ms - alreadyElapsed);
-
-    intervalRef.current = setTimeout(() => {
-      const hasSolo = tracks.some(t => t.solo);
-      tracks.forEach(track => {
-        const step = track.pattern[currentStep];
-        if (step?.active && !track.muted && (!hasSolo || track.solo)) {
-          if (Math.random() * 100 <= step.probability) {
-            const backbeat = currentStep % 4 === 2 || currentStep % 4 === 3;
-            const boost = groove > 0 ? 1 + (groove / 200) * (backbeat ? 1 : -0.3) : 1;
-            const vel = Math.min(127, step.velocity * boost);
-            
-            playSound(track.id, vel, track.volume);
-            
-            if (step.flam) {
-              setTimeout(() => playSound(track.id, vel * 0.6, track.volume), 30);
-            }
-            
-            if (step.roll > 0) {
-              const rollInterval = (baseMs) / step.roll;
-              for (let r = 1; r < step.roll; r++) {
-                setTimeout(() => playSound(track.id, vel * (0.9 - r * 0.1), track.volume), rollInterval * r);
-              }
-            }
-          }
+    const ctx = audioCtx.current;
+    if (!isPlaying || !ctx) return;
+    void ctx.resume();
+    let step = 0;
+    let at = ctx.currentTime + 0.06;
+    const drawings = new Set<ReturnType<typeof setTimeout>>();
+    const tick = () => {
+      const live = liveRef.current;
+      const stepSec = 60 / Math.max(20, live.bpm) / 4;
+      if (at < ctx.currentTime) at = ctx.currentTime + 0.02; // the tab was asleep
+      while (at < ctx.currentTime + 0.12) {
+        const now = step % live.patternLength;
+        for (const h of patternHits(live.tracks, now, { ...live, bpm: Math.max(20, live.bpm) })) {
+          void live.playSound(h.row.id, h.velocity, h.row.volume, at + h.at * stepSec, h.row.pan, h.pitch);
         }
-      });
-      setCurrentStep(s => (s + 1) % patternLength);
-    }, adjustedMs);
-    
-    return () => { if (intervalRef.current) clearTimeout(intervalRef.current); };
-  }, [isPlaying, currentStep, tracks, bpm, swing, groove, patternLength, playSound]);
+        if (live.metronomeOn && now % 4 === 0) playClick(ctx, at, now % 16 === 0, live.metronomeVol / 100);
+        const drawing = setTimeout(() => { drawings.delete(drawing); setCurrentStep(now); }, Math.max(0, (at - ctx.currentTime) * 1000));
+        drawings.add(drawing);
+        step = now + 1;
+        at += stepSec;
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 25);
+    return () => { clearInterval(timer); drawings.forEach(clearTimeout); };
+  }, [isPlaying]);
 
   const toggleStep = (ti: number, si: number) => {
     saveHistory();
@@ -1227,15 +1235,24 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
   const changeKit = (id: string) => {
     saveHistory();
     setSelectedKit(id);
-    setTracks(initTracks(patternLength, id));
+    // The beat stays; only the rows the new kit doesn't have go.
+    const onto = (rows: DrumTrack[]) => initTracks(patternLength, id).map(row => {
+      const same = rows.find(t => t.id === row.id);
+      return same ? { ...same, name: row.name, color: row.color } : row;
+    });
+    setTracks(onto);
+    setVariationB(b => b && onto(b));
     toast({ title: `${DRUM_KITS[id].name} Kit Loaded` });
   };
 
   const changeLength = (len: number) => {
+    saveHistory();
     setPatternLength(len);
-    setTracks(prev => prev.map(t => ({
+    const resize = (rows: DrumTrack[]) => rows.map(t => ({
       ...t, pattern: Array(len).fill(null).map((_, i) => t.pattern[i] || createEmptyStep())
-    })));
+    }));
+    setTracks(resize);
+    setVariationB(b => b && resize(b));
   };
 
   const randomize = () => {
@@ -1323,47 +1340,21 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     
     try {
       const sampleRate = 44100;
-      const secondsPerBeat = 60 / bpm;
-      const secondsPerStep = secondsPerBeat / 4;
+      const secondsPerStep = 60 / bpm / 4;
       const totalDuration = patternLength * secondsPerStep + 1; // +1s for tail
       
       const offlineCtx = new OfflineAudioContext(2, Math.ceil(totalDuration * sampleRate), sampleRate);
       
-      // Rendering loop
       for (let stepIdx = 0; stepIdx < patternLength; stepIdx++) {
-        const startTime = stepIdx * secondsPerStep;
-        
-        tracks.forEach(track => {
-          const step = track.pattern[stepIdx];
-          if (step?.active && !track.muted) {
-            if (Math.random() * 100 <= step.probability) {
-              const drumType = DRUM_ID_TO_TYPE[track.id.toLowerCase()] || 'snare';
-              const vel = step.velocity / 127;
-              const vol = track.volume / 100;
-              const finalGain = vel * vol * (masterVol / 100);
-              
-              // Try sample-based rendering first
-              const sampleUrls = DRUM_SAMPLE_MAP[drumType] || DRUM_SAMPLE_MAP[track.id.toLowerCase()];
-              const sampleBuffer = sampleUrls ? sampleBufferCache.get(sampleUrls[0]) : null;
-              
-              if (sampleBuffer) {
-                renderOfflineSample(offlineCtx, sampleBuffer, startTime, finalGain);
-              } else {
-                renderOfflineDrum(offlineCtx, drumType, startTime, finalGain);
-              }
-              
-              if (step.flam) {
-                if (sampleBuffer) {
-                  renderOfflineSample(offlineCtx, sampleBuffer, startTime + 0.03, finalGain * 0.6);
-                } else {
-                  renderOfflineDrum(offlineCtx, drumType, startTime + 0.03, finalGain * 0.6);
-                }
-              }
-            }
-          }
-        });
+        for (const h of patternHits(tracks, stepIdx, { bpm, swing, groove })) {
+          const time = (stepIdx + h.at) * secondsPerStep;
+          const level = (h.velocity / 127) * (h.row.volume / 100) * (masterVol / 100);
+          const sample = sampleBufferCache.get(soundFor(h.row.id, selectedKit) ?? '');
+          if (sample) playSampleBuffer(offlineCtx, sample, level, offlineCtx.destination, time, h.row.pan, h.pitch);
+          else renderOfflineDrum(offlineCtx, DRUM_ID_TO_TYPE[h.row.id.toLowerCase()] || 'snare', time, level);
+        }
       }
-      
+
       const renderedBuffer = await offlineCtx.startRendering();
       const wavBlob = audioBufferToWav(renderedBuffer);
       
@@ -1383,16 +1374,6 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     }
   };
   
-  // Render a cached sample into an OfflineAudioContext
-  const renderOfflineSample = (ctx: OfflineAudioContext, buffer: AudioBuffer, time: number, gainValue: number) => {
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainValue, time);
-    gain.connect(ctx.destination);
-    source.connect(gain);
-    source.start(time);
-  };
 
   // Helper for offline drum synthesis (fallback when samples not available)
   const renderOfflineDrum = (ctx: OfflineAudioContext, type: DrumEngineType, time: number, gainValue: number) => {
@@ -1553,8 +1534,6 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
     }
   };
 
-  const savePattern = () => toast({ title: 'Pattern Archived in Signal Vault' });
-
   // MIDI learning logic
   useEffect(() => {
     if (!lastNote || !midiLearnMode || !midiLearnTarget) return;
@@ -1663,8 +1642,8 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
         <Button variant="ghost" onClick={clearAll} className="h-10 bg-white/5 border border-white/10 text-white/60 hover:bg-red-500/10 hover:text-red-400 rounded-xl font-black uppercase text-[10px] tracking-widest px-4"><RotateCcw className="w-4 h-4 mr-2" />Clear</Button>
         
         <div className="flex gap-1.5 ml-1">
-          <Button variant="ghost" onClick={undo} disabled={historyIdx <= 0} className="h-10 w-10 p-0 bg-white/5 border border-white/10 text-white/40 hover:text-white rounded-xl disabled:opacity-20 transition-all"><Undo2 className="w-4 h-4" /></Button>
-          <Button variant="ghost" onClick={redo} disabled={historyIdx >= history.length - 1} className="h-10 w-10 p-0 bg-white/5 border border-white/10 text-white/40 hover:text-white rounded-xl disabled:opacity-20 transition-all"><Redo2 className="w-4 h-4" /></Button>
+          <Button variant="ghost" onClick={undo} disabled={past.length === 0} aria-label="Undo" className="h-10 w-10 p-0 bg-white/5 border border-white/10 text-white/40 hover:text-white rounded-xl disabled:opacity-20 transition-all"><Undo2 className="w-4 h-4" /></Button>
+          <Button variant="ghost" onClick={redo} disabled={future.length === 0} aria-label="Redo" className="h-10 w-10 p-0 bg-white/5 border border-white/10 text-white/40 hover:text-white rounded-xl disabled:opacity-20 transition-all"><Redo2 className="w-4 h-4" /></Button>
         </div>
         
         <Button variant="ghost" onClick={() => generateFill()} title="Generate drum fill (F)" className="h-10 bg-white/5 border border-white/10 text-white/60 hover:bg-blue-500/10 hover:text-blue-400 rounded-xl font-black uppercase text-[10px] tracking-widest px-4">🥁 Fill</Button>
@@ -1867,18 +1846,14 @@ export default function ProBeatMaker({ onPatternChange, isActive = false }: Prop
 
       {/* Commit & Route */}
       <div className="mt-8 flex gap-3 relative z-10">
-        <Button className="h-14 flex-1 bg-green-600 hover:bg-green-500 text-white font-black uppercase tracking-widest rounded-2xl shadow-[0_0_20px_rgba(34,197,94,0.3)] transition-all border border-white/20" onClick={async () => {
-          const destination = await requestDestination({ suggestedName: 'ProBeat Session' });
-          if (!destination) return;
-          const stepDuration = 0.25;
-          const drumNotes: any[] = [];
-          tracks.forEach(track => { track.pattern.forEach((step, stepIndex) => { if (step.active) { drumNotes.push({ id: `drum-${track.id}-${stepIndex}-${Date.now()}`, note: 'C', octave: 2, time: stepIndex * stepDuration, duration: stepDuration, velocity: step.velocity, drumType: track.id }); } }); });
-          addAndSaveTrack({ id: `beat-${Date.now()}`, type: 'beat', name: 'ProBeat Drums', notes: drumNotes, bpm, source: 'probeat-maker', color: '#ef4444', lengthBars: Math.max(1, Math.ceil(patternLength / 16)) });
-          onPatternChange?.(tracks, bpm);
-          toast({ title: 'SIGNAL COMMITTED', description: 'Beat group injected into production timeline' });
-          setLocation('/studio');
+        <Button disabled={!onSendToMix} className="h-14 flex-1 bg-green-600 hover:bg-green-500 text-white font-black uppercase tracking-widest rounded-2xl shadow-[0_0_20px_rgba(34,197,94,0.3)] transition-all border border-white/20" onClick={() => {
+          onSendToMix?.({
+            ...patternForMix(tracks, patternLength, { bpm, swing, groove }, masterVol, (id) => soundFor(id, selectedKit)),
+            bpm,
+            bars: Math.max(1, Math.ceil(patternLength / 16)),
+          });
         }}>
-          <Send className="w-5 h-5 mr-3 drop-shadow-[0_0_5px_white]" />DE-MULTIPLEX TO TIMELINE
+          <Send className="w-5 h-5 mr-3 drop-shadow-[0_0_5px_white]" />Send to MIX
         </Button>
         <Button className="h-14 flex-1 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-black uppercase tracking-widest rounded-2xl border-2 border-blue-500/50 transition-all" onClick={() => { window.dispatchEvent(new CustomEvent('navigateToTab', { detail: 'mixer' })); toast({ title: 'SIGNAL ROUTED', description: 'Monitoring output via Mix Studio' }); }}>
           <RotateCcw className="w-5 h-5 mr-3" />CROSS-ROUTE TO MIXER

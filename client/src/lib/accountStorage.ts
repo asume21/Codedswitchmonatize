@@ -36,6 +36,7 @@ export const ACCOUNT_LOCAL_KEYS: readonly string[] = [
   'piano-roll-patterns',
   'pro-audio-best-take-v1',
   'pro-audio-settings-v1',
+  'probeat-pattern-state',
   'recentProjects',
 ];
 /** One key per component: `audio_export_<componentId>`. */

@@ -1440,9 +1440,12 @@ export class GeneratorOrchestrator {
 
   // ── Reactive mutation methods (Section 05) ────────────────────────
 
-  /** The Density slider: how many hats play. */
-  setHatAmount(amount: number): void {
+  /** The Density slider: how much the band plays. The kick and snare always hold the beat. */
+  setDensityAmount(amount: number): void {
     this.drum.setHatAmount(amount)
+    this.bass.setPartAmount(amount)
+    this.chord.setPartAmount(amount)
+    this.melody.setPartAmount(amount)
   }
 
   setHatDensityMultiplier(multiplier: number): void {

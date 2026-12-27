@@ -7,6 +7,7 @@
  */
 import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { BAND_ROLES, type BeatRecipe } from '../../../organism/generators/playingBeat'
+import { readBandMix } from './bandMix'
 import { readScene, type LiveScene } from './liveModel'
 import type { LiveSettings } from './liveSession'
 import { usePlayedBeats, type PlayedBeats } from './playedBeats'
@@ -17,7 +18,7 @@ const MAX_CHARS = 64_000
 const ROLES: readonly PerfRole[] = ['drum', 'bass', 'chord', 'melody', 'texture']
 const SEATS = ['drums', 'bass', 'chord', 'melody', 'texture'] as const
 
-export type BeatSettings = Omit<LiveScene, 'name'> & Pick<LiveSettings, 'muted'>
+export type BeatSettings = Omit<LiveScene, 'name'> & Pick<LiveSettings, 'muted' | 'mix'>
 export interface PlayedBeat { beat: BeatRecipe; settings: BeatSettings }
 
 const isCount = (n: unknown, max: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= max
@@ -40,7 +41,7 @@ function read(raw: unknown): PlayedBeat | null {
   const given = (settings?.muted ?? {}) as Record<string, unknown>
   const muted: LiveSettings['muted'] = {}
   for (const role of ROLES) if (given[role] === true) muted[role] = true
-  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band }, settings: { ...rest, muted } }
+  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
 }
 
 function load(): PlayedBeat[] {
@@ -55,8 +56,8 @@ function load(): PlayedBeat[] {
 }
 
 export function recordBeat(beat: BeatRecipe, settings: LiveSettings): void {
-  const { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted } = settings
-  const played: PlayedBeat = { beat, settings: { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted } }
+  const { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted, mix } = settings
+  const played: PlayedBeat = { beat, settings: { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted, mix } }
   const beats = load() // another tab may have added some
   const at = beats.findIndex((b) => b.beat.seed === beat.seed)
   if (at === -1) beats.unshift(played)

@@ -1,8 +1,11 @@
 /**
- * AstutelyMixerBridge — Thin wrapper around the professionalAudio singleton
- * giving Astutely's brain clean access to read mixer state and control mix parameters.
+ * Astutely's hands on the MIX mixer: it reads the meters and changes the same
+ * saved track settings the faders do.
  */
 
+import type { StudioTrack } from '@/hooks/useTracks';
+import { changeMixMaster, useMixMaster } from './mixMaster';
+import { EQ_FIELD, sendDb, type EqBand } from './mixStrip';
 import { professionalAudio } from './professionalAudio';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -23,7 +26,7 @@ export interface MixerSnapshot {
   masterLevel: number;
 }
 
-export type EQBand = 'low' | 'lowMid' | 'highMid' | 'high';
+export type EQBand = EqBand;
 
 export interface GenreMixPreset {
   name: string;
@@ -40,11 +43,18 @@ export interface GenreMixPreset {
 
 class AstutelyMixerBridge {
   private baselineEQs: Record<string, Record<EQBand, number>> = {};
+  private tracks: StudioTrack[] = [];
+  private change: (id: string, updates: Partial<StudioTrack>) => void = () => {};
+
+  connect(tracks: StudioTrack[], change: (id: string, updates: Partial<StudioTrack>) => void): void {
+    this.tracks = tracks;
+    this.change = change;
+  }
 
   // ── Read ────────────────────────────────────────────────────────────────
 
   getChannelEQ(channelId: string, band: EQBand): number {
-    return professionalAudio.getChannelEQ(channelId, band);
+    return this.tracks.find((t) => t.id === channelId)?.[EQ_FIELD[band]] ?? 0;
   }
 
   getBaselineEQ(channelId: string, band: EQBand): number {
@@ -52,22 +62,12 @@ class AstutelyMixerBridge {
   }
 
   getSnapshot(): MixerSnapshot {
-    const channels = professionalAudio.getChannels().map(ch => {
-      const meters = professionalAudio.getChannelMeters(ch.id);
-      return {
-        id: ch.id,
-        name: ch.name,
-        volume: ch.volume,
-        pan: ch.pan,
-        muted: ch.muted,
-        solo: ch.solo,
-        peak: meters.peak,
-        rms: meters.rms,
-      };
-    });
     return {
-      channels,
-      masterLevel: (professionalAudio as unknown as { masterLevel: number }).masterLevel ?? 0.8,
+      channels: this.tracks.map((t) => ({
+        id: t.id, name: t.name, volume: t.volume, pan: t.pan, muted: Boolean(t.muted), solo: Boolean(t.solo),
+        ...professionalAudio.getChannelMeters(t.id),
+      })),
+      masterLevel: useMixMaster.getState().level,
     };
   }
 
@@ -78,31 +78,33 @@ class AstutelyMixerBridge {
   // ── Write ───────────────────────────────────────────────────────────────
 
   setChannelVolume(channelId: string, volume: number): void {
-    professionalAudio.setChannelVolume(channelId, volume);
+    this.change(channelId, { volume: Math.max(0, Math.min(1, volume)) });
   }
 
   setChannelPan(channelId: string, pan: number): void {
-    professionalAudio.setChannelPan(channelId, pan);
+    this.change(channelId, { pan: Math.max(-1, Math.min(1, pan)) });
   }
 
   setChannelEQ(channelId: string, band: EQBand, gain: number): void {
-    professionalAudio.setChannelEQ(channelId, band, gain);
+    this.change(channelId, { [EQ_FIELD[band]]: gain });
   }
 
   muteChannel(channelId: string, muted: boolean): void {
-    professionalAudio.muteChannel(channelId, muted);
+    this.change(channelId, { muted });
   }
 
   soloChannel(channelId: string, solo: boolean): void {
-    professionalAudio.soloChannel(channelId, solo);
+    this.change(channelId, { solo });
   }
 
   setMasterLevel(level: number): void {
-    professionalAudio.setMasterLevel(level);
+    changeMixMaster({ level });
   }
 
   setSendLevel(channelId: string, sendId: string, level: number): void {
-    professionalAudio.setSendLevel(channelId, sendId, level);
+    if (sendId === 'hall') this.change(channelId, { sendA: sendDb(level) });
+    else if (sendId === 'delay') this.change(channelId, { sendB: sendDb(level) });
+    else if (sendId === 'chorus') this.change(channelId, { sendLevels: { ...this.tracks.find((t) => t.id === channelId)?.sendLevels, chorus: level } });
   }
 
   // ── Genre presets ───────────────────────────────────────────────────────

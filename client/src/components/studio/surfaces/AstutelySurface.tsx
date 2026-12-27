@@ -17,6 +17,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useOrganismActivation } from '@/features/organism/GlobalOrganismWrapper';
 import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useTransport } from '@/contexts/TransportContext';
 import { useToast } from '@/hooks/use-toast';
@@ -71,6 +72,9 @@ export default function AstutelySurface() {
   const { tracks, updateTrack } = useTracks();
   const { toast } = useToast();
   const masteringAnalyzer = useMasteringAnalyzer();
+  // Astutely runs the band, so it has to be loaded. Up front: loading it remounts this page.
+  const { activate } = useOrganismActivation();
+  useEffect(() => { activate(); }, [activate]);
   const [activeTab, setActiveTab] = useState<AstutelyTab>(() => {
     if (typeof window === 'undefined') return 'brain';
     const requested = new URLSearchParams(window.location.search).get('tool') as AstutelyTab | null;
