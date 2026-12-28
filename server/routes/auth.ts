@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { IStorage } from "../storage";
 import { grantTrialCredits } from "../middleware/trialCredits";
 import { signUserToken } from "../lib/jwt";
+import { errorLabel } from "../lib/errorLabel";
 import { confirmEmail, sendConfirmation } from "../lib/emailConfirm";
 import { canSendEmail, sendSignupCode } from "../services/email";
 import { dropSignup, holdSignup, mayEmail, takeSignup } from "../lib/pendingSignup";
@@ -22,7 +23,7 @@ const RESEND_WAIT_MS = 60_000;
 const lastSent = new Map<string, number>();
 
 const registerSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().max(254).email(),
   password: z.string().min(8, "Password must be at least 8 characters"),
   username: z.string().trim().max(60).optional().refine((name) => !name || name.length >= 3, "Username must be at least 3 characters"),
   /** Only a real `true` counts as permission. */
@@ -30,7 +31,7 @@ const registerSchema = z.object({
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string(),
 });
 
@@ -72,7 +73,7 @@ export function createAuthRoutes(storage: IStorage) {
       }
       res.status(202).json({ signupId: id, message: "Enter the code we emailed you." });
     } catch (error) {
-      console.error("Registration error:", error);
+      console.error("Registration error:", errorLabel(error));
       res.status(500).json({ message: "Failed to create account" });
     }
   });
@@ -103,7 +104,7 @@ export function createAuthRoutes(storage: IStorage) {
 
       // Grant trial credits to new user (async, don't wait)
       grantTrialCredits(storage, user.id).catch(err => {
-        console.error('Failed to grant trial credits:', err);
+        console.error('Failed to grant trial credits:', errorLabel(err));
       });
 
       // Create session
@@ -126,7 +127,7 @@ export function createAuthRoutes(storage: IStorage) {
         token: signUserToken(user.id)
       });
     } catch (error) {
-      console.error("Registration error:", error);
+      console.error("Registration error:", errorLabel(error));
       res.status(500).json({ message: "Failed to create account" });
     }
   });
@@ -178,7 +179,7 @@ export function createAuthRoutes(storage: IStorage) {
             });
           });
         } catch (sessionError) {
-          console.warn("Session regenerate/save failed (token auth still works):", sessionError);
+          console.warn("Session regenerate/save failed (token auth still works):", errorLabel(sessionError));
         }
       }
 
@@ -191,8 +192,7 @@ export function createAuthRoutes(storage: IStorage) {
         token: signUserToken(user.id)
       });
     } catch (error: any) {
-      console.error("Login error:", error?.message || error);
-      console.error("Login error stack:", error?.stack);
+      console.error("Login error:", errorLabel(error));
       // Never send the raw error: DB failures carry the SQL and its params.
       res.status(500).json({ message: "Sign-in is temporarily unavailable. Please try again." });
     }
@@ -225,7 +225,7 @@ export function createAuthRoutes(storage: IStorage) {
       if (created) {
         // Same as /register: async, don't block the login on it
         grantTrialCredits(storage, user.id).catch(err => {
-          console.error('Failed to grant trial credits:', err);
+          console.error('Failed to grant trial credits:', errorLabel(err));
         });
       }
 
@@ -247,7 +247,7 @@ export function createAuthRoutes(storage: IStorage) {
             });
           });
         } catch (sessionError) {
-          console.warn("Session regenerate/save failed (token auth still works):", sessionError);
+          console.warn("Session regenerate/save failed (token auth still works):", errorLabel(sessionError));
         }
       }
 
@@ -262,7 +262,7 @@ export function createAuthRoutes(storage: IStorage) {
       if (error instanceof GoogleAuthError) {
         return res.status(error.status).json({ message: error.message });
       }
-      console.error("Google login error:", error?.message || error);
+      console.error("Google login error:", errorLabel(error));
       res.status(500).json({ message: "Google login failed" });
     }
   });
@@ -315,7 +315,7 @@ export function createAuthRoutes(storage: IStorage) {
     if (req.session) {
       req.session.destroy((err: Error | null) => {
         if (err) {
-          console.error("Logout error:", err);
+          console.error("Logout error:", errorLabel(err));
           return res.status(500).json({ message: "Logout failed" });
         }
         res.clearCookie('codedswitch.sid');
@@ -386,7 +386,7 @@ export function createAuthRoutes(storage: IStorage) {
         isOwner: true
       });
     } catch (error) {
-      console.error("Special access login error:", error);
+      console.error("Special access login error:", errorLabel(error));
       res.status(500).json({ message: "Login failed" });
     }
   });
@@ -400,7 +400,7 @@ export function createAuthRoutes(storage: IStorage) {
       await storage.updateUser(req.userId, { onboardingCompleted: true });
       res.json({ success: true });
     } catch (error) {
-      console.error("Onboarding error:", error);
+      console.error("Onboarding error:", errorLabel(error));
       res.status(500).json({ message: "Failed to save onboarding" });
     }
   });
@@ -421,7 +421,7 @@ export function createAuthRoutes(storage: IStorage) {
       const { password: _, ...userWithoutPassword } = user;
       res.json({ user: userWithoutPassword });
     } catch (error) {
-      console.error("Get user error:", error);
+      console.error("Get user error:", errorLabel(error));
       res.status(500).json({ message: "Failed to get user" });
     }
   });

@@ -138,6 +138,32 @@ describe('the email somebody signs up with', () => {
     expect((await confirm(second, mail.codes[1].code)).status).toBe(409);
   });
 
+  it('is one person however they type their capitals', async () => {
+    const { userId } = await signUp({ email: ' MC@Test.dev ' });
+    expect((await storage.getUser(userId))!.email).toBe('mc@test.dev');
+    expect((await register({ email: 'Mc@test.DEV' })).status).toBe(409);
+    expect((await call('/login', { email: 'MC@test.dev', password: 'Whatever-123' })).body.userId).toBe(userId);
+    await expect(findOrCreateGoogleUser(storage, { email: 'MC@Test.dev', emailVerified: true, sub: '1' } as any)).rejects.toThrow('already exists');
+  });
+
+  it('keeps two old accounts that differ only by capitals apart', async () => {
+    const big = await storage.createUser({ email: 'Old@test.dev', password: 'x', username: 'big' });
+    const small = await storage.createUser({ email: 'old@test.dev', password: 'x', username: 'small' });
+    expect((await storage.getUserByEmail('old@test.dev'))!.id).toBe(small.id);
+    expect((await storage.getUserByEmail('Old@test.dev'))!.id).toBe(big.id);
+  });
+
+  it('never writes an address or a password to the log', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { signupId } = (await register()).body;
+    vi.spyOn(storage, 'createUser').mockRejectedValue(Object.assign(new Error('Failed query: insert params: mc@test.dev,$2b$hash'), { cause: { code: '08006', detail: 'mc@test.dev' } }));
+    expect((await confirm(signupId, mail.codes.at(-1)!.code)).status).toBe(500);
+    const written = JSON.stringify(log.mock.calls);
+    expect(written).toContain('08006');
+    expect(written).not.toMatch(/test\.dev|\$2b/);
+    log.mockRestore();
+  });
+
   it('confirms an older account by its own link', async () => {
     const { userId, token } = await oldAccount();
     expect(mail.sent[0].to).toBe('old@test.dev');

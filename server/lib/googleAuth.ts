@@ -101,7 +101,7 @@ export async function findOrCreateGoogleUser(storage: IStorage, profile: GoogleP
   for (const username of [base, `${base}-${crypto.randomBytes(3).toString("hex")}`]) {
     try {
       const user = await storage.createUser({
-        email: profile.email,
+        email: profile.email.toLowerCase(),
         password: unusablePassword,
         username,
         emailVerifiedAt: new Date(), // Google checked it

@@ -3,6 +3,7 @@
  * Grants one-time trial credits to new users
  */
 
+import { errorLabel } from '../lib/errorLabel';
 import type { IStorage } from "../storage";
 import { getCreditService, CreditTransactionType } from "../services/credits";
 
@@ -46,7 +47,7 @@ export async function grantTrialCredits(storage: IStorage, userId: string): Prom
 
     console.log(`🎁 Granted ${TRIAL_CREDITS} trial credits to new user ${userId}`);
   } catch (error) {
-    console.error(`Error granting trial credits to user ${userId}:`, error);
+    console.error(`Error granting trial credits to user ${userId}:`, errorLabel(error));
   }
 }
 

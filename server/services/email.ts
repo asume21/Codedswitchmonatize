@@ -70,7 +70,7 @@ export async function sendActivationKeyEmail(
       return false;
     }
 
-    console.log(`Activation key email sent to ${email}, message ID: ${data?.id}`);
+    console.log(`Activation key email sent, message ID: ${data?.id}`);
     return true;
   } catch (err) {
     console.error('Error sending activation key email:', err);
