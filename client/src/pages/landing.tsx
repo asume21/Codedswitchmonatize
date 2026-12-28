@@ -88,17 +88,17 @@ export default function Landing() {
 
       {/* Nav */}
       <nav className={`fixed top-0 left-0 right-0 z-[100] transition-all duration-300 ${scrolled ? 'bg-black/80 backdrop-blur-xl border-b border-white/10 py-3' : 'bg-transparent py-6'}`}>
-        <div className="container mx-auto px-6 flex items-center justify-between">
+        <div className="container mx-auto px-6 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-black/70 border border-cyan-500/40 flex items-center justify-center shadow-[0_0_20px_rgba(6,182,212,0.35)]">
               <LogoMark className="w-6 h-6 text-cyan-300" />
             </div>
             <span className="flex flex-col leading-none">
               <span className="text-2xl font-black tracking-tighter uppercase italic">CodedSwitch</span>
-              <span className="text-[9px] font-bold uppercase tracking-[0.28em] text-cyan-400/70">AI Godfather</span>
+              <span className="text-[9px] font-bold uppercase tracking-[0.14em] whitespace-nowrap text-cyan-400/70">Your voice leads</span>
             </span>
           </div>
-          <div className="hidden md:flex items-center gap-8">
+          <div className="hidden md:flex items-center gap-6">
             <a href="#what-is-it" className="text-sm font-bold uppercase tracking-widest text-white/60 hover:text-cyan-400 transition-colors">Platform</a>
             <a href="#organism" className="text-sm font-bold uppercase tracking-widest text-white/60 hover:text-cyan-400 transition-colors">Organism</a>
             <a href="#pricing" className="text-sm font-bold uppercase tracking-widest text-white/60 hover:text-cyan-400 transition-colors">Pricing</a>
@@ -161,7 +161,7 @@ export default function Landing() {
         <div className="container mx-auto px-6 relative z-20 text-center">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-8">
             <Mic className="w-4 h-4 text-cyan-400" />
-            <span className="text-[10px] uppercase tracking-[0.2em] font-black text-cyan-100">AI Music Studio · Beat Maker · Social Platform</span>
+            <span className="text-[10px] uppercase tracking-[0.2em] font-black text-cyan-100">A Band That Follows Your Voice</span>
           </div>
 
           <h1 className="text-5xl sm:text-6xl md:text-8xl lg:text-9xl font-black tracking-tighter uppercase mb-6 leading-[0.9]">
@@ -170,7 +170,7 @@ export default function Landing() {
           </h1>
 
           <p className="max-w-2xl mx-auto text-lg md:text-xl text-white/60 mb-4">
-            CodedSwitch is an AI music studio where your voice, your code, and your creativity become real music — live, in the browser, no equipment needed.
+            CodedSwitch gives you a live band that follows your voice. Start a beat, rap or sing over it, and the drums, bass, chords and melody react to you, right in your browser.
           </p>
           <p className="max-w-xl mx-auto text-sm text-cyan-300/60 font-semibold mb-10 uppercase tracking-widest">
             Beat Maker · Piano Roll · AI Generation · Voice-to-Beat · Code Translator · Social Hub
@@ -220,7 +220,7 @@ export default function Landing() {
               Three Platforms. <span className="text-cyan-400">One Studio.</span>
             </h2>
             <p className="max-w-xl mx-auto text-white/40 text-lg">
-              CodedSwitch connects music production, AI generation, and community into one place — built for producers, freestylers, and coders who make sound.
+              CodedSwitch connects a live band, a full studio, and community into one place — built for producers, freestylers, and coders who make sound.
             </p>
           </div>
 
@@ -229,7 +229,7 @@ export default function Landing() {
               {
                 icon: Radio,
                 color: "cyan",
-                title: "Organism AI Engine",
+                title: "The Organism",
                 subtitle: "Voice → Beat, Live",
                 desc: "Say a rhythm into your mic. The Organism hears you and generates drums, bass, and melody in real time — no music knowledge needed. Your voice IS the instrument.",
                 badge: "Free, no limit",
@@ -293,7 +293,7 @@ export default function Landing() {
               {
                 icon: Mic,
                 title: "Freestylers & Rappers",
-                desc: "Speak over a live AI beat that responds to your energy, key, and rhythm in real time.",
+                desc: "Rap over a live beat that responds to your energy, key, and rhythm in real time.",
                 color: "cyan",
               },
               {
@@ -311,7 +311,7 @@ export default function Landing() {
               {
                 icon: Heart,
                 title: "Anyone Who Wants to Create",
-                desc: "No music theory required. Say 'boom boom clap' and the AI builds the rest.",
+                desc: "No music theory required. Say 'boom boom clap' and the band builds the rest.",
                 color: "pink",
               },
             ].map((audience) => (
@@ -332,7 +332,7 @@ export default function Landing() {
         <div className="absolute inset-0 bg-gradient-to-b from-transparent via-cyan-500/5 to-transparent" />
         <div className="container mx-auto px-6 relative z-10">
           <div className="text-center mb-20 space-y-4">
-            <Badge variant="outline" className="border-cyan-500/50 text-cyan-400 uppercase tracking-[0.3em] font-black py-1 px-4">The AI Music Agent</Badge>
+            <Badge variant="outline" className="border-cyan-500/50 text-cyan-400 uppercase tracking-[0.3em] font-black py-1 px-4">The Live Band</Badge>
             <h2 className="text-5xl md:text-8xl font-black tracking-tighter uppercase">
               Meet the <span className="text-cyan-400">Organism</span>
             </h2>
@@ -652,7 +652,7 @@ export default function Landing() {
                 <span className="text-xl font-black tracking-tighter uppercase italic">CodedSwitch</span>
               </div>
               <p className="text-white/40 max-w-sm">
-                The AI music studio where your voice, code, and creativity become real music. Make beats. Switch worlds.
+                A live band that follows your voice. Make beats. Switch worlds.
               </p>
               <div className="flex gap-4">
                 <Button variant="ghost" size="icon" className="text-white/40 hover:text-[#5865F2]" asChild>
@@ -664,7 +664,7 @@ export default function Landing() {
             <div className="space-y-6">
               <h4 className="text-sm font-black uppercase tracking-[0.2em] text-white">Platform</h4>
               <ul className="space-y-4 text-sm text-white/40 font-bold tracking-tight">
-                <li><Link href="/organism" className="hover:text-cyan-400 transition-colors">Organism AI</Link></li>
+                <li><Link href="/organism" className="hover:text-cyan-400 transition-colors">Organism</Link></li>
                 <li><Link href="/studio" className="hover:text-cyan-400 transition-colors">Launch Studio</Link></li>
                 <li><Link href="/social-hub" className="hover:text-cyan-400 transition-colors">Social Hub</Link></li>
                 <li><Link href="/vulnerability-scanner" className="hover:text-cyan-400 transition-colors">Code Scanner</Link></li>

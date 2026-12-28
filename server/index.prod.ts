@@ -498,14 +498,14 @@ app.use((req, res, next) => {
       image: "/codebeat-og.png",
     },
     "/organism": {
-      title: "The Organism — AI band that jams with you live | CodedSwitch",
+      title: "The Organism: a band that follows your voice | CodedSwitch",
       description:
-        "A live AI band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no time limit, no signup needed.",
+        "A live band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no time limit, no signup needed.",
     },
     "/pricing": {
       title: "Pricing — Plans & credits | CodedSwitch",
       description:
-        "Simple plans for AI music production. Start free, then pay only for the credits you use across beat generation, stem separation, and full song rendering.",
+        "Simple plans for making music. Start free, then pay only for the credits you use across beat generation, stem separation, and full song rendering.",
     },
     "/developers": {
       title: "Developers — Music generation API | CodedSwitch",
@@ -513,13 +513,13 @@ app.use((req, res, next) => {
         "Build with the CodedSwitch API. Generate beats, melodies, and full arrangements programmatically, with credit-based pricing and straightforward REST endpoints.",
     },
     "/blog": {
-      title: "Blog — AI music production guides | CodedSwitch",
+      title: "Blog: beat making and music guides | CodedSwitch",
       description:
-        "Tutorials and deep dives on AI music production: building beats, arranging songs, mixing, and getting the most out of the CodedSwitch studio.",
+        "Tutorials and deep dives on making music: building beats, arranging songs, mixing, and getting the most out of the CodedSwitch studio.",
     },
     "/sitemap": {
       title: "Sitemap — All pages | CodedSwitch",
-      description: "Browse every public page on CodedSwitch, from the studio and live AI band to pricing, developer docs, and guides.",
+      description: "Browse every public page on CodedSwitch, from the studio and live band to pricing, developer docs, and guides.",
     },
     "/login": {
       title: "Log in | CodedSwitch",
@@ -528,7 +528,7 @@ app.use((req, res, next) => {
     "/signup": {
       title: "Sign up free | CodedSwitch",
       description:
-        "Create a free CodedSwitch account and start making AI-powered beats, melodies, and full songs in your browser. No card required.",
+        "Create a free CodedSwitch account and make beats in your browser with a live band that follows your voice. No card required.",
     },
   };
 

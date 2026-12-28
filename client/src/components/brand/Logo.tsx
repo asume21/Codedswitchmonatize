@@ -99,7 +99,7 @@ export function Logo({ className, size = 32, wordmark = true, tagline = false, a
               className="font-heading font-semibold uppercase text-cyan-400/80"
               style={{ fontSize: size * 0.24, letterSpacing: '0.22em', marginTop: size * 0.09 }}
             >
-              AI Godfather
+              Your voice leads
             </span>
           )}
         </span>

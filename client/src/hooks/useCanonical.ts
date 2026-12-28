@@ -49,12 +49,12 @@ const NO_INDEX_PATHS = new Set([
  */
 const PAGE_META: Record<string, { title: string; description: string }> = {
   "/organism": {
-    title: "AI Music Organism — Live Beat Demo | CodedSwitch",
+    title: "The Organism: A Band That Follows Your Voice | CodedSwitch",
     description:
-      "Play the CodedSwitch AI Organism free, no login. A living band that builds beats, melodies, and basslines in real time as you perform. Try the guest demo.",
+      "Play the CodedSwitch Organism free, no login. A living band that builds beats, melodies, and basslines in real time as you perform. Try the guest demo.",
   },
   "/pricing": {
-    title: "Pricing & Plans | CodedSwitch AI Music Studio",
+    title: "Pricing & Plans | CodedSwitch",
     description:
       "Simple credit-based pricing for CodedSwitch. Start free, then pay only for the AI music generation you use — beats, stems, vocals, and full songs. Compare plans.",
   },
@@ -64,24 +64,24 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
       "Build with the CodedSwitch music API: generate beats, melodies, stems, and vocals programmatically. Docs, endpoints, and credits for developers.",
   },
   "/blog": {
-    title: "Blog — AI Music Production Tips | CodedSwitch",
+    title: "Blog: Beat Making & Music Tips | CodedSwitch",
     description:
-      "Guides, tutorials, and updates on AI music production, beat making, mixing, and the CodedSwitch studio. Learn to make better music with AI.",
+      "Guides, tutorials, and updates on beat making, recording, mixing, and the CodedSwitch studio.",
   },
   "/signup": {
-    title: "Sign Up Free | CodedSwitch AI Music Studio",
+    title: "Sign Up Free | CodedSwitch",
     description:
-      "Create a free CodedSwitch account and start making studio-quality beats, melodies, and full songs with AI. No credit card required to begin.",
+      "Create a free CodedSwitch account and make beats with a live band that follows your voice. No credit card required to begin.",
   },
   "/login": {
-    title: "Log In | CodedSwitch AI Music Studio",
+    title: "Log In | CodedSwitch",
     description:
-      "Log in to CodedSwitch to access your AI music studio, saved projects, beats, and credits.",
+      "Log in to CodedSwitch to access your studio, saved projects, beats, and credits.",
   },
   "/sitemap": {
     title: "Site Map | CodedSwitch",
     description:
-      "Browse every public page on CodedSwitch — the AI music studio, live Organism demo, pricing, developer API, and blog.",
+      "Browse every public page on CodedSwitch: the studio, live Organism demo, pricing, developer API, and blog.",
   },
 };
 
