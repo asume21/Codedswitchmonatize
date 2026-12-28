@@ -44,6 +44,9 @@ export class AudioAnalysisEngine {
   private readonly reopened = new Set<() => void>()
 
   private running = false
+  /** The start() in progress. stop() clears it, which tells it to close the mic it was opening. */
+  private opening: Promise<void> | null = null
+  private turn = 0
   private stopFollowingChoice: () => void = () => {}
   private frameIndex = 0
   private lastFrame: AnalysisFrame | null = null
@@ -117,11 +120,19 @@ export class AudioAnalysisEngine {
     this.buildAnalyzers()
   }
 
-  async start(): Promise<void> {
-    if (this.running) {
-      return
-    }
+  /** Resolves once the mic is live, or once stop() called it off: check isRunning(). */
+  start(): Promise<void> {
+    if (this.running) return Promise.resolve()
+    if (this.opening) return this.opening
+    const turn = ++this.turn
+    const opening = this.open(() => turn !== this.turn).finally(() => {
+      if (this.opening === opening) this.opening = null
+    })
+    this.opening = opening
+    return opening
+  }
 
+  private async open(calledOff: () => boolean): Promise<void> {
     // NO forced sampleRate. This is the same rule audioContext.ts already applies
     // to the OUTPUT, measured 2026-07-16: pinning 44100 when the hardware runs at
     // 48000 makes Chrome resample every quantum forever, on exactly the audio
@@ -141,16 +152,26 @@ export class AudioAnalysisEngine {
     // Beat bleed, the only reason to want this on an analysis path, is handled
     // by that adaptive threshold. See AudioAnalysisEngine.micProcessing.test.ts.
     // A headset that leaks the beat into its own mic is the one exception (micLeak.ts).
-    this.stream = await openLiveMic({ channelCount: 1 })
+    const stream = await openLiveMic({ channelCount: 1 })
+    const close = () => stream.getTracks().forEach((track) => track.stop())
+    if (calledOff()) return close()
 
-    await resumeAudioContext()
-    this.audioContext = getAudioContext()
+    let context: AudioContext
+    try {
+      await resumeAudioContext()
+      context = getAudioContext()
+      await context.audioWorklet.addModule('/organism/worklets/analysis-worklet-processor.js?v=2')
+    } catch (err) {
+      close()
+      throw err
+    }
+    if (calledOff()) return close()
+    this.stream = stream
+    this.audioContext = context
 
     // The stream is resampled INTO this context, so the context's rate is the one
     // the analyzers will actually see — never the constant they were built with.
     this.syncSampleRate(this.audioContext.sampleRate)
-
-    await this.audioContext.audioWorklet.addModule('/organism/worklets/analysis-worklet-processor.js?v=2')
 
     this.sourceNode = this.audioContext.createMediaStreamSource(this.stream)
     this.analyserNode = this.audioContext.createAnalyser()
@@ -192,6 +213,7 @@ export class AudioAnalysisEngine {
     const reopen = () => {
       this.stop()
       void this.start().then(() => {
+        if (!this.running) return // turned off while it reopened
         this.recalibrate()
         this.reopened.forEach((l) => l())
       }).catch((err) => console.warn('[AudioAnalysisEngine] the mic did not reopen:', err))
@@ -201,6 +223,8 @@ export class AudioAnalysisEngine {
   }
 
   stop(): void {
+    this.turn++
+    this.opening = null
     if (!this.running) {
       return
     }

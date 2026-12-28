@@ -632,7 +632,7 @@ export default function Landing() {
               <div className="flex flex-wrap items-center justify-center gap-6 pt-4 text-xs text-white/30 uppercase tracking-[0.15em] font-bold">
                 <span className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> No account needed to start</span>
                 <span className="flex items-center gap-2"><Zap className="w-3.5 h-3.5 text-cyan-400" /> Runs in your browser</span>
-                <span className="flex items-center gap-2"><Star className="w-3.5 h-3.5 text-yellow-400" /> Free tier forever</span>
+                <span className="flex items-center gap-2"><Star className="w-3.5 h-3.5 text-yellow-400" /> Free to start</span>
               </div>
             </div>
             <div className="absolute -bottom-20 -right-20 w-64 h-64 bg-cyan-500/20 rounded-full blur-[80px]" />
