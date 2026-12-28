@@ -22,6 +22,7 @@ import { setLiveMute, useLiveSession } from '@/features/organism/live/liveSessio
 import { registerAudioDebugSource } from '@/lib/audioDebugBridge'
 import { openMic, RAW_VOICE } from '@/lib/micChoice'
 import { openLiveMic } from '@/lib/micLeak'
+import { giveFile } from '@/lib/giveFile';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -772,9 +773,7 @@ export default function RecordingBooth() {
     setIsMixing(take.id)
     try {
       const wav = await mixBlobsToWav(take.vocalBlob, take.beatBlob)
-      const url = URL.createObjectURL(wav)
-      const a = document.createElement('a'); a.href = url; a.download = `${take.name}-mixed.wav`; a.click()
-      URL.revokeObjectURL(url)
+      if (!giveFile(wav, `${take.name}-mixed.wav`)) return;
       toast({ title: 'Mixed! Downloading WAV' })
     } catch {
       toast({ title: 'Mix failed', variant: 'destructive' })
@@ -825,7 +824,7 @@ export default function RecordingBooth() {
   }, [toast, selectedBeat, setLocation]);
 
   const downloadTrack = useCallback((url: string, name: string) => {
-    const a = document.createElement('a'); a.href = url; a.download = name; a.click()
+    giveFile(url, name);
   }, [])
 
   const deleteTake = useCallback((id: string) => {

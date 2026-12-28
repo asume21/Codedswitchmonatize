@@ -1,9 +1,14 @@
+import { randomBytes } from "crypto";
 import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import type { IStorage } from "../storage";
 import { grantTrialCredits } from "../middleware/trialCredits";
 import { signUserToken } from "../lib/jwt";
+import { confirmEmail, sendConfirmation } from "../lib/emailConfirm";
+import { canSendEmail, sendSignupCode } from "../services/email";
+import { dropSignup, holdSignup, mayEmail, takeSignup } from "../lib/pendingSignup";
+import { requireAuth } from "../middleware/auth";
 import {
   createGoogleVerifier,
   findOrCreateGoogleUser,
@@ -12,10 +17,16 @@ import {
   type GoogleTokenVerifier,
 } from "../lib/googleAuth";
 
+/** One confirmation email a minute per account, so nobody's inbox can be flooded. */
+const RESEND_WAIT_MS = 60_000;
+const lastSent = new Map<string, number>();
+
 const registerSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8, "Password must be at least 8 characters"),
-  username: z.string().min(3).optional(),
+  username: z.string().trim().max(60).optional().refine((name) => !name || name.length >= 3, "Username must be at least 3 characters"),
+  /** Only a real `true` counts as permission. */
+  emailNews: z.boolean().optional(),
 });
 
 const loginSchema = z.object({
@@ -26,7 +37,7 @@ const loginSchema = z.object({
 export function createAuthRoutes(storage: IStorage) {
   const router = Router();
 
-  // Register new user
+  // Register: nothing is created until the emailed code comes back.
   router.post("/register", async (req: Request, res: Response) => {
     try {
       const parsed = registerSchema.safeParse(req.body);
@@ -37,7 +48,7 @@ export function createAuthRoutes(storage: IStorage) {
         });
       }
 
-      const { email, password, username } = parsed.data;
+      const { email, password, username, emailNews } = parsed.data;
 
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
@@ -45,14 +56,49 @@ export function createAuthRoutes(storage: IStorage) {
         return res.status(409).json({ message: "Email already registered" });
       }
 
-      // Hash password
-      const hashedPassword = await bcrypt.hash(password, 10);
+      if (username && (await storage.getUserByUsername(username))) {
+        return res.status(400).json({ message: "That username is taken. Pick another one." });
+      }
+      if (!canSendEmail()) {
+        return res.status(503).json({ message: "Signing up by email is not working right now. Use Google, or try again later." });
+      }
+      const wait = mayEmail(email, req.ip ?? "");
+      if (wait) return res.status(429).json({ message: wait });
 
-      // Create user
-      const user = await storage.createUser({
-        email,
-        password: hashedPassword,
-        username: username || email.split('@')[0],
+      const { id, code } = holdSignup({ email, password: await bcrypt.hash(password, 10), username: username || undefined, emailNews: emailNews === true });
+      if (!(await sendSignupCode(email, code))) {
+        dropSignup(id);
+        return res.status(503).json({ message: "We could not send an email to that address. Check it and try again." });
+      }
+      res.status(202).json({ signupId: id, message: "Enter the code we emailed you." });
+    } catch (error) {
+      console.error("Registration error:", error);
+      res.status(500).json({ message: "Failed to create account" });
+    }
+  });
+
+  // The account is made here, by whoever can read that inbox.
+  router.post("/register/confirm", async (req: Request, res: Response) => {
+    try {
+      const id = typeof req.body?.signupId === "string" ? req.body.signupId.slice(0, 100) : "";
+      const code = typeof req.body?.code === "string" ? req.body.code.replace(/\s/g, "").slice(0, 10) : "";
+      const signup = takeSignup(id, code);
+      if (signup === "wrong") return res.status(400).json({ message: "That code is not right. Check the email and try again." });
+      if (signup === "gone") return res.status(410).json({ message: "That code no longer works. Send a new one." });
+      if (await storage.getUserByEmail(signup.email)) return res.status(409).json({ message: "Email already registered" });
+
+      // Names are unique, and two people can both be john@somewhere: a taken name
+      // gets a few letters added instead of failing the signup.
+      const name = signup.username || signup.email.split('@')[0];
+      const create = (username: string) => storage.createUser({
+        email: signup.email, password: signup.password, username,
+        emailVerifiedAt: new Date(), marketingOptInAt: signup.emailNews ? new Date() : null,
+      });
+      const user = await create(name).catch((error: any) => {
+        const cause = error?.cause ?? error;
+        const nameTaken = cause?.code === '23505' && /username/.test(`${cause.constraint_name} ${cause.constraint} ${cause.detail}`);
+        if (!nameTaken) throw error;
+        return create(`${name}-${randomBytes(3).toString('hex')}`);
       });
 
       // Grant trial credits to new user (async, don't wait)
@@ -174,7 +220,7 @@ export function createAuthRoutes(storage: IStorage) {
         return res.status(401).json({ message: "Invalid Google credential" });
       }
 
-      const { user, created } = await findOrCreateGoogleUser(storage, profile);
+      const { user, created } = await findOrCreateGoogleUser(storage, profile, req.body?.emailNews === true);
 
       if (created) {
         // Same as /register: async, don't block the login on it
@@ -219,6 +265,49 @@ export function createAuthRoutes(storage: IStorage) {
       console.error("Google login error:", error?.message || error);
       res.status(500).json({ message: "Google login failed" });
     }
+  });
+
+  router.post("/confirm-email", async (req: Request, res: Response) => {
+    try {
+      const token = typeof req.body?.token === "string" ? req.body.token.slice(0, 2000) : "";
+      if (!(await confirmEmail(storage, token))) return res.status(400).json({ message: "This link is too old or incomplete." });
+      res.json({ ok: true });
+    } catch {
+      console.error("Confirming an email failed");
+      res.status(500).json({ message: "Could not confirm it. Please try again." });
+    }
+  });
+
+  // /api/auth is open to guests, so each of these checks for the account itself.
+  router.get("/email", requireAuth(), async (req: Request, res: Response) => {
+    const user = await storage.getUser(req.userId!).catch(() => undefined);
+    if (!user) return res.status(404).json({ message: "Account not found" });
+    res.json({ email: user.email, confirmed: !!user.emailVerifiedAt, news: !!user.marketingOptInAt, canSend: canSendEmail() });
+  });
+
+  router.post("/email-news", requireAuth(), async (req: Request, res: Response) => {
+    if (typeof req.body?.on !== "boolean") return res.status(400).json({ message: "Say on or off." });
+    try {
+      await storage.updateUser(req.userId!, { marketingOptInAt: req.body.on ? new Date() : null });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ message: "Could not save that. Please try again." });
+    }
+  });
+
+  router.post("/resend-confirmation", requireAuth(), async (req: Request, res: Response) => {
+    const user = await storage.getUser(req.userId!).catch(() => undefined);
+    if (!user) return res.status(404).json({ message: "Account not found" });
+    if (user.emailVerifiedAt) return res.json({ ok: true });
+    const now = Date.now();
+    for (const [id, at] of lastSent) if (now - at > RESEND_WAIT_MS) lastSent.delete(id);
+    if (lastSent.has(user.id)) return res.status(429).json({ message: "One was just sent. Wait a minute, then try again." });
+    lastSent.set(user.id, now);
+    if (!(await sendConfirmation(user))) {
+      lastSent.delete(user.id);
+      return res.status(503).json({ message: "The email could not be sent. Please try again later." });
+    }
+    res.json({ ok: true });
   });
 
   // Logout

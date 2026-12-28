@@ -38,6 +38,7 @@ import {
 } from '@/lib/lyricVideoCanvas';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { cn } from '@/lib/utils';
+import { giveFile } from '@/lib/giveFile';
 
 interface UploadedAudio {
   url: string;
@@ -525,12 +526,7 @@ export default function LyricVideoMaker() {
       if (lastExport) URL.revokeObjectURL(lastExport.url);
       setLastExport({ url, filename });
       
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      if (!giveFile(url, filename)) return;
 
       toast({ title: 'Video exported', description: 'MP4 ready to share.' });
     } catch (error) {
@@ -712,14 +708,14 @@ export default function LyricVideoMaker() {
             <div className="flex flex-wrap items-center gap-3 rounded-md border border-cyan-500/20 bg-cyan-500/5 px-3 py-2 text-xs text-cyan-100">
               {renderStatus && <span>{renderStatus}</span>}
               {lastExport && !renderStatus && (
-                <a
-                  href={lastExport.url}
-                  download={lastExport.filename}
+                <button
+                  type="button" onClick={() => { giveFile(lastExport.url, lastExport.filename); }}
+                  
                   className="inline-flex items-center gap-2 font-semibold text-cyan-200 underline-offset-4 hover:underline"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download MP4
-                </a>
+                </button>
               )}
             </div>
           )}

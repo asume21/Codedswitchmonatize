@@ -10,6 +10,7 @@ import { audioBufferToWav } from './stemExport';
 
 export interface ProjectBounce {
   blob: Blob;
+  buffer: AudioBuffer;
   url: string;
   trackCount: number;
   /** Sounds that would not load and are NOT in the WAV. */
@@ -25,5 +26,5 @@ export async function bounceProjectAudio(tracks: StudioTrack[], bpm: number): Pr
   if (gain === 1 && missing.length) throw new Error(`Could not load: ${missing.join(', ')}`);
   applyGain(buffer, gain);
   const blob = audioBufferToWav(buffer);
-  return { blob, url: URL.createObjectURL(blob), trackCount: plan.trackIds.length, missing };
+  return { blob, buffer, url: URL.createObjectURL(blob), trackCount: plan.trackIds.length, missing };
 }

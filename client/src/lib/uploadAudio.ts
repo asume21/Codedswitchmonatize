@@ -7,6 +7,8 @@
  * Same two-step flow as the Song Uploader: ask /api/objects/upload for a key,
  * PUT the bytes there; the same path then serves the file (GET).
  */
+import { useAccountGate } from '@/lib/accountGate';
+import { keepLocalAudio } from '@/lib/localAudio';
 import { apiRequest } from '@/lib/queryClient';
 
 const EXT_BY_TYPE: Record<string, string> = {
@@ -19,7 +21,9 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/mp4': 'm4a',
 };
 
+/** Without an account it stays on this device (lib/localAudio.ts), and the address says so. */
 export async function uploadAudioBlob(blob: Blob, baseName: string): Promise<string> {
+  if (!useAccountGate.getState().hasAccount) return keepLocalAudio(blob, baseName);
   const mime = (blob.type || '').split(';')[0].trim().toLowerCase();
   const ext = EXT_BY_TYPE[mime] ?? 'webm';
   const safeName = baseName.replace(/[^a-zA-Z0-9-_]+/g, '_').slice(0, 60) || 'take';

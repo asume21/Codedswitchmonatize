@@ -7,6 +7,7 @@ import type { Track, Note } from '@/components/studio/types/pianoRollTypes';
 import { getAudioContext } from './audioContext';
 import type { ArrangementClip, TrackClip } from '@/types/studioTracks';
 import type { AutomationLane, AutomationPoint } from './projectManager';
+import { giveFile } from '@/lib/giveFile';
 
 // Audio rendering constants
 const DEFAULT_SAMPLE_RATE = 44100;
@@ -326,16 +327,8 @@ export async function exportStems(
  */
 export function downloadStem(stem: RenderedStem, prefix: string = ''): void {
   const filename = `${prefix}${stem.trackName.replace(/[^a-z0-9]/gi, '_')}.wav`;
-  const url = URL.createObjectURL(stem.blob);
   
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  
-  URL.revokeObjectURL(url);
+  giveFile(stem.blob, filename);
 }
 
 /**
@@ -397,14 +390,7 @@ export async function exportAndDownloadStems(
   const zipBlob = await exportStemsAsZip(tracks, projectName, options);
   
   if (zipBlob) {
-    const url = URL.createObjectURL(zipBlob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${projectName}_stems.zip`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    giveFile(zipBlob, `${projectName}_stems.zip`);
   }
 }
 
@@ -470,14 +456,7 @@ export async function exportAndDownloadMaster(
 ): Promise<void> {
   const blob = await renderMasterMix(tracks, options);
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename.endsWith('.wav') ? filename : `${filename}.wav`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  giveFile(blob, filename.endsWith('.wav') ? filename : `${filename}.wav`);
 }
 
 // ─── Arrangement-Aware Export ─────────────────────────────────────────────────

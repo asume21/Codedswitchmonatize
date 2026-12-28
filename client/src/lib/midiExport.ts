@@ -4,6 +4,7 @@
  */
 
 import type { Note, Track } from '@/components/studio/types/pianoRollTypes';
+import { giveFile } from '@/lib/giveFile';
 
 // MIDI Constants
 const MIDI_HEADER = [0x4D, 0x54, 0x68, 0x64]; // "MThd"
@@ -432,16 +433,8 @@ export function exportTracksToMidi(
 export function downloadMidi(data: Uint8Array, filename: string = 'export.mid'): void {
   // Create blob directly from the Uint8Array
   const blob = new Blob([new Uint8Array(data)], { type: 'audio/midi' });
-  const url = URL.createObjectURL(blob);
   
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename.endsWith('.mid') ? filename : `${filename}.mid`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  
-  URL.revokeObjectURL(url);
+  giveFile(blob, filename.endsWith('.mid') ? filename : `${filename}.mid`);
 }
 
 /**

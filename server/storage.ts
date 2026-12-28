@@ -92,6 +92,7 @@ export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
+  getUserByUsername(username: string): Promise<User | undefined>;
   getUserByStripeCustomerId(customerId: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateStripeCustomerId(userId: string, customerId: string): Promise<User>;
@@ -440,6 +441,8 @@ export class MemStorage implements IStorage {
       credits: 10, // Free credits on signup
       totalCreditsSpent: 0,
       onboardingCompleted: false,
+      emailVerifiedAt: null,
+      marketingOptInAt: null,
       createdAt: new Date(),
     };
     this.users.set(defaultUser.id, defaultUser);
@@ -466,6 +469,10 @@ export class MemStorage implements IStorage {
     return Array.from(this.users.values()).find((user) => user.email === email);
   }
 
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    return [...this.users.values()].find((user) => user.username === username);
+  }
+
   async getUserByStripeCustomerId(customerId: string): Promise<User | undefined> {
     return Array.from(this.users.values()).find((user) => user.stripeCustomerId === customerId);
   }
@@ -487,6 +494,8 @@ export class MemStorage implements IStorage {
       credits: 10, // Free credits on signup
       totalCreditsSpent: 0,
       onboardingCompleted: false,
+      emailVerifiedAt: insertUser.emailVerifiedAt ?? null,
+      marketingOptInAt: insertUser.marketingOptInAt ?? null,
       createdAt: new Date(),
     };
     this.users.set(id, user);
@@ -1616,6 +1625,10 @@ export class DatabaseStorage implements IStorage {
   async getUserByEmail(email: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.email, email));
     return user || undefined;
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    return (await db.select().from(users).where(eq(users.username, username)).limit(1))[0];
   }
 
   async getUserByStripeCustomerId(customerId: string): Promise<User | undefined> {

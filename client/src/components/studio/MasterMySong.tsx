@@ -5,16 +5,17 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { useTracks } from '@/hooks/useTracks';
 import { useStudioStore } from '@/stores/useStudioStore';
-import { apiRequest } from '@/lib/queryClient';
 import { bounceProjectAudio } from '@/lib/bounceProject';
+import { giveFile } from '@/lib/giveFile';
+import { TARGET_LUFS, masterBuffer } from '@/lib/master';
+import { audioBufferToWav } from '@/lib/stemExport';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
 import { sendToProject } from '@/lib/projectInbox';
 
 /**
- * "Master my song": bounce the arrangement → real mastering
- * (/api/songs/auto-master: loudness-normalised, true-peak limited) → A/B the
- * result → add it to the project. Before this, ASTUTELY's "Master" opened an
- * LLM that returned text advice from meter numbers (product review A5).
+ * "Master my song": mix the arrangement, bring it to streaming loudness, compare
+ * the two, take it home. All in this browser (lib/master.ts), so it is free and
+ * needs no account. Only the download asks for one.
  */
 export default function MasterMySong() {
   const { toast } = useToast();
@@ -22,11 +23,11 @@ export default function MasterMySong() {
   const bpm = useStudioStore((s) => s.bpm) || 120;
   const [stage, setStage] = useState<'idle' | 'bouncing' | 'mastering'>('idle');
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
-  const [masteredUrl, setMasteredUrl] = useState<string | null>(null);
+  const [mastered, setMastered] = useState<{ blob: Blob; url: string; before: number; after: number } | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
 
   const master = async () => {
-    setMasteredUrl(null);
+    setMastered(null);
     setStage('bouncing');
     try {
       const bounce = await bounceProjectAudio(tracks, bpm);
@@ -36,14 +37,15 @@ export default function MasterMySong() {
       }
       setMissing(bounce.missing);
       setOriginalUrl(bounce.url);
-      const songUrl = await uploadAudioBlob(bounce.blob, 'mix-for-mastering');
-
       setStage('mastering');
-      const res = await apiRequest('POST', '/api/songs/auto-master', { songUrl });
-      const data = await res.json();
-      if (!data?.fixedAudioUrl) throw new Error(data?.error || 'Mastering returned no file');
-      setMasteredUrl(data.fixedAudioUrl);
-      toast({ title: 'Mastered', description: data.explanation || 'Compare it with your mix below.' });
+      await new Promise((resolve) => setTimeout(resolve, 50)); // let the button say so first
+      const result = masterBuffer(bounce.buffer);
+      if (!result) {
+        toast({ title: 'Nothing to master yet', description: 'The mix is silent. Turn a track up in MIX first.' });
+        return;
+      }
+      const blob = audioBufferToWav(result.buffer);
+      setMastered({ blob, url: URL.createObjectURL(blob), before: result.before, after: result.after });
     } catch (err) {
       toast({ title: 'Mastering failed', description: String((err as Error)?.message ?? err), variant: 'destructive' });
     } finally {
@@ -51,18 +53,22 @@ export default function MasterMySong() {
     }
   };
 
-  const addToProject = () => {
-    if (!masteredUrl) return;
-    sendToProject({
-      kind: 'audio',
-      trackId: `master-${Date.now()}`,
-      name: 'Mastered mix',
-      audioUrl: masteredUrl,
-      bpm,
-      color: '#facc15',
-      source: 'auto-master',
-    });
-    toast({ title: 'Sent to MIX', description: 'The mastered mix will be in your arrangement when you open MIX.' });
+  const addToProject = async () => {
+    if (!mastered) return;
+    try {
+      sendToProject({
+        kind: 'audio',
+        trackId: `master-${Date.now()}`,
+        name: 'Mastered mix',
+        audioUrl: await uploadAudioBlob(mastered.blob, 'mastered-mix'),
+        bpm,
+        color: '#facc15',
+        source: 'auto-master',
+      });
+      toast({ title: 'Sent to MIX', description: 'The mastered mix will be in your arrangement when you open MIX.' });
+    } catch (err) {
+      toast({ title: 'Could not add it', description: String((err as Error)?.message ?? err), variant: 'destructive' });
+    }
   };
 
   const busy = stage !== 'idle';
@@ -76,7 +82,7 @@ export default function MasterMySong() {
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          Mixes everything in your MIX project and masters it to streaming loudness. Costs credits only when a master is produced.
+          Mixes everything in your MIX project and masters it to streaming loudness. Free, and it never leaves your browser.
         </p>
         <Button onClick={master} disabled={busy} className="w-full gap-2">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -90,19 +96,21 @@ export default function MasterMySong() {
         {originalUrl && (
           <div className="space-y-2">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Your mix</div>
-            <audio controls src={originalUrl} className="w-full h-8" />
+            <audio controls controlsList="nodownload" src={originalUrl} className="w-full h-8" />
           </div>
         )}
-        {masteredUrl && (
+        {mastered && (
           <div className="space-y-2">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Mastered</div>
-            <audio controls src={masteredUrl} className="w-full h-8" />
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              Mastered: {mastered.after.toFixed(1)} LUFS (your mix was {mastered.before.toFixed(1)}, streaming aims for {TARGET_LUFS})
+            </div>
+            <audio controls controlsList="nodownload" src={mastered.url} className="w-full h-8" />
             <div className="flex gap-2">
               <Button size="sm" variant="outline" onClick={addToProject} className="gap-1">
                 <Plus className="h-3 w-3" /> Add to project
               </Button>
-              <Button size="sm" variant="ghost" asChild>
-                <a href={masteredUrl} download="mastered-mix.mp3">Download MP3</a>
+              <Button size="sm" variant="ghost" onClick={() => { giveFile(mastered.blob, 'mastered-mix.wav'); }}>
+                Download WAV
               </Button>
             </div>
           </div>

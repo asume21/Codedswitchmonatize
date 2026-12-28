@@ -20,6 +20,7 @@ import {
 import { buildStemsZip } from '@/lib/exportStems';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
 import { sendToProject } from '@/lib/projectInbox';
+import { giveFile } from '@/lib/giveFile';
 
 interface SampleSlicerPanelProps {
   audioUrl?: string;
@@ -125,12 +126,7 @@ export default function SampleSlicerPanel({
         fileName: f.name.endsWith('.wav') ? f.name : `${f.name}.wav`,
         data: new Uint8Array(await f.blob.arrayBuffer()),
       }))));
-      const url = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: 'application/zip' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(sample.sourceName || 'slices').replace(/[^a-zA-Z0-9-_]+/g, '_')}-slices.zip`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (!giveFile(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${(sample.sourceName || 'slices').replace(/[^a-zA-Z0-9-_]+/g, '_')}-slices.zip`)) return;
       toast({ title: 'Exported', description: `${files.length} slices in one zip` });
     } catch (err) {
       toast({ title: 'Export Failed', description: String(err), variant: 'destructive' });

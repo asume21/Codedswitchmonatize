@@ -30,6 +30,7 @@ import { useTracks } from "@/hooks/useTracks";
 import { Textarea } from "@/components/ui/textarea";
 import { professionalAudio } from "@/lib/professionalAudio";
 import { AudioPremixCache } from "@/lib/audioPremix";
+import { giveFile } from '@/lib/giveFile';
 
 interface UploadContext {
   name?: string;
@@ -1574,12 +1575,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                           onClick={() => {
                             const audioUrl = song.accessibleUrl || song.originalUrl || (song as any).songURL;
                             if (audioUrl) {
-                              const link = document.createElement('a');
-                              link.href = audioUrl;
-                              link.download = song.name || 'song';
-                              document.body.appendChild(link);
-                              link.click();
-                              document.body.removeChild(link);
+                              if (!giveFile(audioUrl, song.name || 'song')) return;
                               toast({ title: "Download Started", description: `Downloading ${song.name}` });
                             }
                           }}

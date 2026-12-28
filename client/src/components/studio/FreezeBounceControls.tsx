@@ -13,6 +13,7 @@ import {
   evaluateBounceParity,
   type BounceConfig,
 } from '@/lib/freezeBounce';
+import { giveFile } from '@/lib/giveFile';
 
 const BOUNCE_SETTINGS_KEY = 'studio:bounce:settings:v1';
 
@@ -148,12 +149,7 @@ export default function FreezeBounceControls({
         onBounceComplete?.(result.url, result.blob);
 
         // Auto-download
-        const a = document.createElement('a');
-        a.href = result.url;
-        a.download = 'master-bounce.wav';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        if (!giveFile(result.blob, 'master-bounce.wav')) return;
 
         const parity = evaluateBounceParity(goldenFingerprint, result.metrics);
         if (parity && !parity.matches) {
@@ -204,12 +200,7 @@ export default function FreezeBounceControls({
         const result = await bounceTracks(config, trackDataMap);
         onBounceComplete?.(result.url, result.blob);
 
-        const a = document.createElement('a');
-        a.href = result.url;
-        a.download = 'bounce.wav';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        if (!giveFile(result.blob, 'bounce.wav')) return;
 
         const parity = evaluateBounceParity(goldenFingerprint, result.metrics);
         if (parity && !parity.matches) {

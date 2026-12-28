@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, ReactNode } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { GUEST_CLIENT_STATE_OWNER } from '@/lib/clientStateOwner';
 import { studioBackupKeys } from "@/lib/studioBackupStorage";
 
 // Auto-save configuration
@@ -104,9 +105,10 @@ const createId = () => {
 };
 
 export function StudioSessionProvider({ children }: StudioSessionProviderProps) {
-  // Per account. ProtectedRoute remounts this provider when the account changes.
-  const userId = useAuth().subscription?.userId ?? null;
-  const keys = useMemo(() => (userId ? studioBackupKeys(userId) : null), [userId]);
+  // Per person. ProtectedRoute remounts this provider when somebody else signs in; a
+  // guest who makes an account stays, and clientStateOwner has moved their copy over.
+  const owner = useAuth().subscription?.userId ?? GUEST_CLIENT_STATE_OWNER;
+  const keys = useMemo(() => studioBackupKeys(owner), [owner]);
   const [currentSongId, setCurrentSongId] = useState<string | null>(null);
   const [currentSongName, setCurrentSongName] = useState<string | null>(null);
   const [lyrics, setLyricsState] = useState<string>("");
@@ -147,7 +149,6 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
 
   // Load persisted session on mount
   useEffect(() => {
-    if (!keys) return;
     try {
       const raw = window.localStorage.getItem(keys.session);
       if (!raw) return;
@@ -209,7 +210,6 @@ export function StudioSessionProvider({ children }: StudioSessionProviderProps) 
   // Persist session whenever core fields change — debounced to avoid sync writes on every keystroke
   const lsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!keys) return;
     if (lsDebounceRef.current) clearTimeout(lsDebounceRef.current);
     lsDebounceRef.current = setTimeout(() => {
       try {

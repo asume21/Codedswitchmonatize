@@ -43,6 +43,11 @@ export async function runMigrations() {
     await sql`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN DEFAULT false
     `;
+    await sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS marketing_opt_in_at TIMESTAMP
+    `;
     console.log('✅ Migration: users table ensured');
 
     await sql`

@@ -44,7 +44,9 @@ shared browser handing one account's takes to the next.)
 
 ## Project Overview
 
-**CodedSwitch Studio** — an AI-powered music creation SaaS platform. Users compose multi-track music (beat maker, piano roll, melody composer, mixer), use AI to generate/layer audio, scan code for vulnerabilities, and share songs socially. Billing is via Stripe with a credit system.
+**CodedSwitch Studio** — a live, rule-based band for rappers, in the browser. The beat is made by rules, not AI; AI tools (song generation, stems, voices) are optional extras paid with prepaid credits via Stripe. Code to music and the code scanner are part of the product too.
+
+**Who can do what (2026-12-28):** making beats, recording, mixing and mastering need no account. Saving a project or getting a file needs a free account: every download goes through `client/src/lib/giveFile.ts`, every save through `needAccountTo()` in `accountGate.ts`. A guest's work stays on their device (`localAudio.ts`) and moves into the account when they sign up. An email account exists only after the emailed 6-digit code is typed in (`server/lib/pendingSignup.ts`). Never write "unlimited", "no limit" or "forever" in anything users read.
 
 ## Commands
 
@@ -96,7 +98,7 @@ All three share one root `package.json` and `tsconfig.json`.
 Uses Wouter. Routes split into three tiers:
 1. **No providers** — `/`, `/login`, `/signup`
 2. **Lightweight providers** — `/dashboard`, `/social-hub`, `/settings`, `/ai-assistant`, `/vulnerability-scanner`, etc.
-3. **Full audio provider stack** — `/studio` only (and `/lyric-lab` which opens studio to the lyrics tab)
+3. **Full audio provider stack** — `/studio` only, open to guests (and `/lyric-lab` which opens studio to the lyrics tab)
 
 All legacy studio routes (`/beat-studio`, `/melody-composer`, `/piano-roll`, etc.) redirect to `/studio`.
 

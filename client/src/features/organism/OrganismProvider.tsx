@@ -94,6 +94,9 @@ import { getLiveSettings } from './live/liveSession'
 import { AceStemLayer } from '../../organism/loops/AceStemLayer'
 import { AceHybridController } from './AceHybridController'
 import { getProducerArrangementTotalBars, getActiveProducerSlots } from '../../organism/state/ProducerArrangement'
+import { giveFile } from '@/lib/giveFile';
+import { useAccountGate } from '@/lib/accountGate';
+import { usePerson } from '@/hooks/usePerson';
 
 interface Props {
   children:  React.ReactNode
@@ -220,6 +223,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   // Stable refs for values used in callbacks but not needed as deps
   const userIdRef = useRef(userId)
+  /** Engines and takes belong to a person: signing up as a guest changes neither. */
+  const person = usePerson(isGuest ? null : userId)
+  const personRef = useRef(person)
+  personRef.current = person
   const recomputeProfileRef = useRef(recomputeProfile)
   userIdRef.current = userId
   recomputeProfileRef.current = recomputeProfile
@@ -933,7 +940,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // swaps just the InputSource instance. Profile is applied via another
   // effect above to avoid engine teardown during async profile fetch.
    
-  }, [userId])
+  }, [person])
+
+  useEffect(() => { captureRef.current?.setUserId(userId, !isGuest) }, [userId, isGuest, person])
 
   // Input-source effect — swap the InputSource without touching the
   // orchestrator, mix, capture, or any Tone.js audio nodes. This is the
@@ -1030,7 +1039,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       input.stop()
       lastSyncedBpmRef.current = 0
     }
-  }, [userId, inputSource, autoEnergy, processWowFrame])
+  }, [person, inputSource, autoEnergy, processWowFrame])
 
   // Capture Monitor preflight: when the user enables monitoring before starting
   // the Organism, open the same mic input source so the monitor can prove the
@@ -2304,11 +2313,11 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     return Math.max(0, transport.getTicksAtTime(Math.max(0, Tone.immediate() - delay)) / (transport.PPQ / 4))
   }
 
-  const recordingOwnerRef = useRef(userId)
+  const recordingOwnerRef = useRef(person)
   const recordingTicketRef = useRef(takeTicket())
   const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
     if (isRecording) return
-    recordingOwnerRef.current = userIdRef.current
+    recordingOwnerRef.current = personRef.current
     recordingTicketRef.current = takeTicket()
     const endPhase = orgPhase('recording:start', 500)
 
@@ -2440,7 +2449,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     beatRecorderRef.current = null
 
     // The account changed mid-take: it is not the new person's to keep or hear.
-    const notTheirs = () => recordingOwnerRef.current !== userIdRef.current || !ticketIsMine(recordingTicketRef.current)
+    const notTheirs = () => recordingOwnerRef.current !== personRef.current || !ticketIsMine(recordingTicketRef.current)
     const discard = () => {
       setIsRecording(false)
       endPhase({ discarded: true })
@@ -2471,7 +2480,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
 
     // Persist DNA to server so profile can learn from this session
-    if (dna && userIdRef.current) {
+    if (dna && useAccountGate.getState().hasAccount) {
       void (async () => {
         try {
           const response = await fetch('/api/organism/sessions', {
@@ -2535,16 +2544,16 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   // Takes belong to one account. This provider outlives a sign-out, so on a
   // shared browser the next person would otherwise find the last one's voice.
-  const takesOwnerRef = useRef(userId)
+  const takesOwnerRef = useRef(person)
   useEffect(() => {
-    if (takesOwnerRef.current === userId) return
-    takesOwnerRef.current = userId
+    if (takesOwnerRef.current === person) return
+    takesOwnerRef.current = person
     void stopRecording()
     setLastSavedSession(null)
     setSavedSessions([])
     setLastSharedPostUrl(null)
     setLastSessionDNA(null)
-  }, [userId, stopRecording])
+  }, [person, stopRecording])
 
   // The last take is still here after a refresh.
   const vaultOwner = useSyncExternalStore(onTakeOwner, takeOwner, () => null)
@@ -2651,43 +2660,23 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
     // Download beat audio
     if (session.beatBlob) {
-      const url = URL.createObjectURL(session.beatBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${prefix}-beat.${recordingExtension(session.beatBlob)}`
-      a.click()
-      URL.revokeObjectURL(url)
+      giveFile(session.beatBlob, `${prefix}-beat.${recordingExtension(session.beatBlob)}`);
     }
 
     // Download vocal audio
     if (session.vocalBlob) {
-      const url = URL.createObjectURL(session.vocalBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${prefix}-vocals.${recordingExtension(session.vocalBlob)}`
-      a.click()
-      URL.revokeObjectURL(url)
+      giveFile(session.vocalBlob, `${prefix}-vocals.${recordingExtension(session.vocalBlob)}`);
     }
 
     // Download MIDI
     if (session.midiBlob) {
-      const url = URL.createObjectURL(session.midiBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${prefix}-session.mid`
-      a.click()
-      URL.revokeObjectURL(url)
+      giveFile(session.midiBlob, `${prefix}-session.mid`);
     }
 
     // Download lyrics
     if (session.lyrics) {
       const blob = new Blob([session.lyrics], { type: 'text/plain' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${prefix}-lyrics.txt`
-      a.click()
-      URL.revokeObjectURL(url)
+      giveFile(blob, `${prefix}-lyrics.txt`);
     }
   }, [])
 

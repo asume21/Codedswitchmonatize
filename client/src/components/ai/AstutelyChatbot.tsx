@@ -36,6 +36,7 @@ import { AstroHUD } from './AstroHUD';
 import AstutelyBrainContent from '@/components/studio/AstutelyBrainPanel';
 import { AIProviderSelector } from '@/components/ui/ai-provider-selector';
 import { sendToProject } from '@/lib/projectInbox';
+import { giveFile } from '@/lib/giveFile';
 
 type AstutelyTab = 'chat' | 'brain' | 'create';
 
@@ -1950,13 +1951,13 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                           />
                           <div className="flex items-center justify-between mt-1">
                             <span className="text-[8px] text-cyan-500/60 font-mono uppercase">AI Generated Audio</span>
-                            <a
-                              href={msg.audioUrl}
-                              download="astutely-beat.wav"
+                            <button
+                              type="button" onClick={() => { giveFile(msg.audioUrl!, 'astutely-beat.wav'); }}
+                              
                               className="text-[8px] text-cyan-400 hover:text-cyan-300 font-mono uppercase"
                             >
                               Download
-                            </a>
+                            </button>
                           </div>
                         </div>
                       )}
@@ -2620,13 +2621,13 @@ function AstutelyCreateContent({
             >
               {isPlayingGenerated ? <><Pause className="w-3.5 h-3.5" /> Pause</> : <><Play className="w-3.5 h-3.5" /> Play</>}
             </button>
-            <a
-              href={generatedAudioUrl}
-              download={`astutely-generated-${Date.now()}.mp3`}
+            <button
+              type="button" onClick={() => { giveFile(generatedAudioUrl, `astutely-generated-${Date.now()}.mp3`); }}
+              
               className="py-2 px-3 rounded-lg bg-white/10 border border-white/20 text-white/70 text-xs font-bold hover:bg-white/20 transition-all"
             >
               Download
-            </a>
+            </button>
           </div>
         </div>
       )}

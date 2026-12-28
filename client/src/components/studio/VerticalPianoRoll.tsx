@@ -57,6 +57,7 @@ import { chordPitches, nextEmptyBar, type Pitch } from "@/lib/chordSymbols";
 import { playTrackNote, prepareBeatKits, prepareEditorInstruments, stopEditorInstruments } from "@/lib/editorInstrumentPlayer";
 import { StudioVocalRecorder, type VocalTake } from "./StudioVocalRecorder";
 import { getAudioContext } from "@/lib/audioContext";
+import { giveFile } from '@/lib/giveFile';
 
 /** The drums an Organism beat was made with. */
 const kitOf = (track: Track): unknown => (track as { data?: { kit?: unknown } }).data?.kit;
@@ -1105,12 +1106,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     
     // Download
     const blob = new Blob([new Uint8Array(midiData)], { type: 'audio/midi' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `piano-roll-${Date.now()}.mid`;
-    link.click();
-    URL.revokeObjectURL(url);
+    if (!giveFile(blob, `piano-roll-${Date.now()}.mid`)) return;
     
     toast({ title: '🎹 MIDI Exported', description: `${allNotes.length} notes exported` });
   }, [tracks, bpm, toast]);

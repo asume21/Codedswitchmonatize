@@ -43,15 +43,17 @@ interface GoogleSignInButtonProps {
   /** Receives the parsed /api/auth/google response body on success. */
   onSuccess: (data: any) => void;
   onError: (message: string) => void;
+  /** They ticked the news box on this form. */
+  emailNews?: boolean;
 }
 
-export default function GoogleSignInButton({ onSuccess, onError }: GoogleSignInButtonProps) {
+export default function GoogleSignInButton({ onSuccess, onError, emailNews = false }: GoogleSignInButtonProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   // The callbacks live in a ref so the GIS initialize (run once) always calls
   // the latest handlers without re-initializing on every render.
-  const handlersRef = useRef({ onSuccess, onError });
-  handlersRef.current = { onSuccess, onError };
+  const handlersRef = useRef({ onSuccess, onError, emailNews });
+  handlersRef.current = { onSuccess, onError, emailNews };
 
   useEffect(() => {
     if (!CLIENT_ID || !containerRef.current) return;
@@ -67,7 +69,7 @@ export default function GoogleSignInButton({ onSuccess, onError }: GoogleSignInB
               const response = await fetch("/api/auth/google", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ credential }),
+                body: JSON.stringify({ credential, emailNews: handlersRef.current.emailNews }),
                 credentials: "include",
               });
               const text = await response.text();

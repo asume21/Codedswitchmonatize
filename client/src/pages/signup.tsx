@@ -7,6 +7,9 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { useToast } from "@/hooks/use-toast";
 import { Music, Loader2 } from "lucide-react";
 import GoogleSignInButton from "@/components/auth/GoogleSignInButton";
+import { EmailCode } from "@/components/auth/EmailCode";
+import { EmailNews } from "@/components/auth/EmailNews";
+import { askForCode, type SignUpFields } from "@/lib/signUp";
 import { safeNextPath } from "@/lib/safeNext";
 import { useCompleteSignIn } from "@/hooks/useCompleteSignIn";
 
@@ -15,12 +18,14 @@ export default function Signup() {
   const completeSignIn = useCompleteSignIn();
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+  const [waiting, setWaiting] = useState<{ signupId: string; fields: SignUpFields } | null>(null);
   const [formData, setFormData] = useState({
     email: "",
     username: "",
     password: "",
     confirmPassword: "",
     activationKey: "",
+    emailNews: false,
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,22 +54,25 @@ export default function Signup() {
     setIsLoading(true);
 
     try {
-      const response = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: formData.email,
-          username: formData.username,
-          password: formData.password,
-        }),
+      const fields = {
+        email: formData.email.trim(),
+        username: formData.username.trim() || undefined,
+        password: formData.password,
+        emailNews: formData.emailNews,
+      };
+      setWaiting({ signupId: await askForCode(fields), fields });
+    } catch (error: any) {
+      toast({
+        title: "Registration Failed",
+        description: error.message || "Could not create account",
+        variant: "destructive",
       });
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Registration failed");
-      }
-
+  const finish = async (data: any) => {
       // Token + seeded auth cache, so the next route guard sees a signed-in user.
       completeSignIn(data, 'signup');
 
@@ -105,15 +113,6 @@ export default function Signup() {
       }
 
       setLocation(safeNextPath(window.location.search, "/studio/make"));
-    } catch (error: any) {
-      toast({
-        title: "Registration Failed",
-        description: error.message || "Could not create account",
-        variant: "destructive",
-      });
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   return (
@@ -132,7 +131,12 @@ export default function Signup() {
             Join CodedSwitch and start creating music
           </CardDescription>
         </CardHeader>
-        <form onSubmit={handleSubmit}>
+        {waiting && (
+          <CardContent>
+            <EmailCode {...waiting} onDone={finish} onBack={() => setWaiting(null)} />
+          </CardContent>
+        )}
+        <form onSubmit={handleSubmit} hidden={!!waiting}>
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email" className="text-gray-200">Email</Label>
@@ -188,6 +192,8 @@ export default function Signup() {
               />
             </div>
             
+            <EmailNews checked={formData.emailNews} disabled={isLoading} onChange={(emailNews) => setFormData({ ...formData, emailNews })} />
+
             <div className="border-t border-gray-700 pt-4">
               <div className="space-y-2">
                 <Label htmlFor="activationKey" className="text-gray-200">
@@ -224,6 +230,7 @@ export default function Signup() {
               )}
             </Button>
             <GoogleSignInButton
+              emailNews={formData.emailNews}
               onSuccess={(data) => {
                 completeSignIn(data, 'google-login');
                 toast({

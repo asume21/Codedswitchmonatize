@@ -70,7 +70,10 @@ import { useNotePlayback } from '@/lib/useNotePlayback';
 import { pasteClip, trackAudioUrl, type TrackEdit } from '@/lib/trackClips';
 import 'react-resizable/css/styles.css';
 import { replayForMix } from '@/lib/mixEvents';
-import { readClientStateOwner } from '@/lib/clientStateOwner';
+import { GUEST_CLIENT_STATE_OWNER, readClientStateOwner } from '@/lib/clientStateOwner';
+import { needAccountTo } from '@/lib/accountGate';
+import { loadLocalAudio, uploadLocalAudio, withLiveAudio } from '@/lib/localAudio';
+import { uploadAudioBlob } from '@/lib/uploadAudio';
 import {
   isBlankProject, projectFingerprint, readAutosave, readCheckpoints, requestProjectInMix, takeRequestedProject, uniqueVersions,
 } from '@/lib/projectRecovery';
@@ -88,9 +91,9 @@ import { WindowManagerProvider } from '@/contexts/WindowManagerContext';
 import WindowLauncher from './WindowLauncher';
 const StudioWindowRenderer = React.lazy(() => import('./StudioWindowRenderer'));
 import UndoRedoControls from './UndoRedoControls';
-import { useMasteringAnalyzer } from '@/hooks/useMasteringAnalyzer';
 import { bounceMaster } from '@/lib/freezeBounce';
 import { StudioListenPanel } from './StudioListenPanel';
+import { giveFile } from '@/lib/giveFile';
 
 function TabLoadingFallback() {
   return (
@@ -499,12 +502,12 @@ export default function UnifiedStudioWorkspace() {
   const currentKey = useStudioStore((s) => s.key);
   const { toast } = useToast();
   const { subscription } = useAuth();
-  const backupOwnerId = subscription?.userId ?? null;
-  const backupKeys = useMemo(() => backupOwnerId ? studioBackupKeys(backupOwnerId) : null, [backupOwnerId]);
+  const backupOwnerId = subscription?.userId ?? GUEST_CLIENT_STATE_OWNER;
+  const backupKeys = useMemo(() => studioBackupKeys(backupOwnerId), [backupOwnerId]);
   const [undoTimelineLoadedKey, setUndoTimelineLoadedKey] = useState<string | null>(null);
   // Nothing is saved, and nothing arrives, until the project on screen is the right one.
   const [autosaveRecoveryReadyKey, setAutosaveRecoveryReadyKey] = useState<string | null>(null);
-  const projectReady = backupKeys !== null && autosaveRecoveryReadyKey === backupKeys.autosave;
+  const projectReady = autosaveRecoveryReadyKey === backupKeys.autosave;
   const [recovery, setRecovery] = useState<{ versions: RecoveryChoice[]; starting: boolean } | null>(null);
   const {
     tempo,
@@ -882,6 +885,8 @@ export default function UnifiedStudioWorkspace() {
   }, [setTransportTempo, setActiveView, toast]);
   // Clips, markers, and session/grid state
   const [clips, setClips] = useState<TrackClip[]>([]);
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [gridSettings, setGridSettings] = useState<GridSettings>({ division: '1/16', triplet: false });
 
@@ -1010,12 +1015,6 @@ export default function UnifiedStudioWorkspace() {
     }
      
   }, []);
-  const masteringAnalyzer = useMasteringAnalyzer();
-  useEffect(() => {
-    if (activeView === 'ai-studio' && !masteringAnalyzer.isAnalyzing) {
-      masteringAnalyzer.analyze();
-    }
-  }, [activeView]);
   useEffect(() => {
     if (!audioContextRef.current) {
       audioContextRef.current = getAudioContext();
@@ -1672,7 +1671,7 @@ export default function UnifiedStudioWorkspace() {
       : item.kind === 'audio' ? { ...item, sessionId: item.trackId }
       : { notes: item.notes, bpm: item.bpm, key: item.key };
     try {
-      inboxHandlersRef.current[item.kind]!(new CustomEvent(`inbox:${item.kind}`, { detail }));
+      inboxHandlersRef.current[item.kind]!(new CustomEvent(`inbox:${item.kind}`, { detail: withLiveAudio(detail) }));
     } catch (err) {
       console.error('[projectInbox] import failed', item, err);
       toast({ title: 'Could not add to project', description: String((err as Error)?.message ?? err), variant: 'destructive' });
@@ -1690,11 +1689,8 @@ export default function UnifiedStudioWorkspace() {
         toast({ title: 'Nothing to save yet', description: 'Add notes or audio first, or unmute a track.' });
         return;
       }
-      const a = document.createElement('a');
-      a.href = bounce.url;
-      a.download = `beat-mix-${Date.now()}.wav`;
-      a.click();
       URL.revokeObjectURL(bounce.url);
+      if (!giveFile(bounce.blob, `beat-mix-${Date.now()}.wav`)) return;
       toast(bounce.missing.length
         ? { title: 'Beat saved, with sounds missing', description: `Could not load: ${bounce.missing.join(', ')}`, variant: 'destructive' }
         : { title: '✓ Beat saved', description: `${bounce.trackCount} tracks mixed to WAV` });
@@ -2427,15 +2423,11 @@ export default function UnifiedStudioWorkspace() {
   const downloadProject = (data: any) => {
     const dataStr = JSON.stringify(data, null, 2);
     const dataBlob = new Blob([dataStr], { type: 'application/json' });
-    const url = URL.createObjectURL(dataBlob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `CodedSwitch-Project-${Date.now()}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
+    return giveFile(dataBlob, `CodedSwitch-Project-${Date.now()}.json`);
   };
 
-  const applyProjectData = useCallback((projectData: any) => {
+  const applyProjectData = useCallback((saved: any) => {
+    const projectData = withLiveAudio(saved);
     const normalizedTracks: StudioTrack[] = (projectData.tracks ?? []).map((t: any) => ({
       ...t,
       id: t.id ?? `track-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
@@ -2483,7 +2475,8 @@ export default function UnifiedStudioWorkspace() {
 
   const saveAutosaveSnapshot = useCallback(() => {
     // Signed out or replaced, here or in another tab: don't write a backup back.
-    if (!backupKeys || readClientStateOwner() !== backupOwnerId) return;
+    // Not before this owner's project is open: a guest's empty studio must not replace it.
+    if (projectOpenedFor !== backupKeys.autosave || readClientStateOwner() !== backupOwnerId) return;
     try {
       const snapshot = {
         savedAt: Date.now(),
@@ -2498,7 +2491,7 @@ export default function UnifiedStudioWorkspace() {
   }, [backupKeys, backupOwnerId, buildProjectData, cloudProject, warnLocalStorageFull]);
 
   const pushProjectCheckpoint = useCallback((reason: 'autosave' | 'manual-save' | 'restore') => {
-    if (!backupKeys || readClientStateOwner() !== backupOwnerId) return;
+    if (readClientStateOwner() !== backupOwnerId) return;
     try {
       const raw = localStorage.getItem(backupKeys.checkpoints);
       const existing = raw ? JSON.parse(raw) as Array<{ createdAt: number; reason: string; projectData: unknown }> : [];
@@ -2539,6 +2532,17 @@ export default function UnifiedStudioWorkspace() {
     };
   }, [projectReady]);
 
+  /** An account project must open anywhere, so audio that is only on this device goes up first. */
+  const withUploadedAudio = async (data: any) => {
+    await uploadLocalAudio(data, uploadAudioBlob);
+    const moved = withLiveAudio(data);
+    if (moved !== data) {
+      setTracks(withLiveAudio(tracksRef.current) as StudioTrack[]);
+      setClips((prev: any) => withLiveAudio(prev));
+    }
+    return moved;
+  };
+
   // Account autosave: once a project lives in the user's account, keep it
   // current every 30s when something changed. The browser snapshot above stays
   // as the offline fallback.
@@ -2546,10 +2550,11 @@ export default function UnifiedStudioWorkspace() {
     // Only a project that was really opened: the link outlives a reload, its tracks don't.
     if (!cloudProject || !projectReady) return;
     const timer = window.setInterval(async () => {
-      const data = buildProjectData();
-      const serialized = projectFingerprint(data);
-      if (serialized === lastCloudSaveRef.current) return;
+      let data = buildProjectData();
+      if (projectFingerprint(data) === lastCloudSaveRef.current) return;
       try {
+        data = await withUploadedAudio(data);
+        const serialized = projectFingerprint(data);
         await saveProjectToCloud({ id: cloudProject.id, name: cloudProject.name, data });
         lastCloudSaveRef.current = serialized;
         cloudAutosaveFailedRef.current = false;
@@ -2590,7 +2595,19 @@ export default function UnifiedStudioWorkspace() {
   // Decide what is on screen as MIX opens. See lib/projectRecovery.ts.
   const startProject = async (keys: StudioBackupKeys, cancelled: () => boolean) => {
     const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+    await loadLocalAudio();
+    if (cancelled()) return;
     const wanted = takeRequestedProject();
+    // Made as a guest, and now they have an account: it is the project on screen, and
+    // not the account project their last visit left linked.
+    const guests = studioBackupKeys(GUEST_CLIENT_STATE_OWNER).autosave;
+    const joined = projectOpenedFor === guests && keys.autosave !== guests
+      && !isBlankProject({ tracks: tracksRef.current, clips: clipsRef.current });
+    if (joined && !wanted) {
+      setCloudProject(null);
+      if (autosaveRecoveryReadyKey === guests) return finishOpening(keys.autosave);
+      projectOpenedFor = keys.autosave;
+    }
     const local = readAutosave(read(keys.autosave));
 
     if (!wanted && projectOpenedFor === keys.autosave) {
@@ -2643,14 +2660,12 @@ export default function UnifiedStudioWorkspace() {
   const startProjectRef = useRef(startProject);
   startProjectRef.current = startProject;
   useEffect(() => {
-    if (!backupKeys) return;
     let gone = false;
     void startProjectRef.current(backupKeys, () => gone);
     return () => { gone = true; };
   }, [backupKeys]);
 
   const handleShowVersions = () => {
-    if (!backupKeys) return;
     let raw: string | null = null;
     try { raw = localStorage.getItem(backupKeys.checkpoints); } catch { /* storage unavailable */ }
     const versions = uniqueVersions(readCheckpoints(raw));
@@ -2678,9 +2693,10 @@ export default function UnifiedStudioWorkspace() {
   // everyone — product review M1/M3). Creates the project on first save.
   const handleSaveProject = async () => {
     if (!projectReady) return; // still opening: there is nothing of theirs on screen yet
-    const projectData = buildProjectData();
+    if (!needAccountTo('save this project', () => void saveProjectRef.current())) return;
     pushProjectCheckpoint('manual-save');
     try {
+      const projectData = await withUploadedAudio(buildProjectData());
       const saved = await saveProjectToCloud({
         id: cloudProject?.id,
         name: cloudProject?.name || `Untitled ${new Date().toLocaleDateString()}`,
@@ -2720,7 +2736,7 @@ export default function UnifiedStudioWorkspace() {
   }, []);
 
   const handleDownloadProjectFile = () => {
-    downloadProject(buildProjectData());
+    if (!downloadProject(buildProjectData())) return;
     toast({ title: "Project file downloaded", description: "Open it later with File → Open Project File…" });
   };
 
@@ -4467,11 +4483,7 @@ export default function UnifiedStudioWorkspace() {
             <div className="flex-1 overflow-y-auto bg-gray-900 pt-14 p-4">
               <React.Suspense fallback={<TabLoadingFallback />}>
               <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 mb-4">
-                <AIMasteringCard
-                  peakLevel={masteringAnalyzer.peakLevel}
-                  rmsLevel={masteringAnalyzer.rmsLevel}
-                  frequencyData={masteringAnalyzer.frequencyData}
-                />
+                <AIMasteringCard />
                 <AIArrangementBuilder
                   currentBpm={tempo}
                   currentKey="C"

@@ -1,3 +1,5 @@
+import { readAutosave } from './projectRecovery';
+
 export const STUDIO_AUTOSAVE_BASE_KEY = 'unifiedStudioAutosave';
 export const STUDIO_CHECKPOINTS_BASE_KEY = 'unifiedStudioCheckpoints';
 export const STUDIO_UNDO_TIMELINE_BASE_KEY = 'unifiedStudioUndoTimeline';
@@ -120,4 +122,42 @@ export function migrateLegacyStudioBackupStateForUser(userId: string, storage: S
       storage.setItem(scopedKey, legacyValue);
     }
   }
+}
+
+function readObject(storage: Storage, key: string): any {
+  try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; }
+}
+
+/**
+ * A guest made an account, or signed in to one: their work becomes that account's.
+ * What the account already had here is not lost, it moves to its earlier versions.
+ */
+export function adoptStudioBackupState(from: string, to: string, storage: Storage = localStorage): void {
+  const guest = studioBackupKeys(from);
+  const mine = studioBackupKeys(to);
+
+  const theirs = readAutosave(storage.getItem(guest.autosave));
+  if (theirs) {
+    const old = readAutosave(storage.getItem(mine.autosave));
+    const { savedAt: createdAt, ...rest } = old ?? { savedAt: 0 };
+    const versions = [
+      ...readList(storage, guest.checkpoints),
+      ...(old ? [{ createdAt, reason: 'replaced', ...rest }] : []),
+      ...readList(storage, mine.checkpoints),
+    ];
+    const project = JSON.stringify(theirs);
+    // Out before in: a nearly full browser has no room for both copies.
+    for (const key of [guest.autosave, guest.checkpoints, guest.undoTimeline, mine.undoTimeline]) storage.removeItem(key);
+    if (versions.length) saveCheckpoints(mine, versions.slice(0, 20), storage);
+    saveAutosave(mine, project, storage);
+  }
+
+  const words = readObject(storage, guest.session);
+  if (typeof words?.lyrics === 'string' && words.lyrics.trim()) {
+    const before = readObject(storage, mine.session);
+    const drafts = (s: any) => (Array.isArray(s?.lyricsVersions) ? s.lyricsVersions : []);
+    storage.removeItem(guest.session);
+    put(storage, mine.session, JSON.stringify({ ...words, lyricsVersions: [...drafts(words), ...drafts(before)] }));
+  }
+  for (const key of Object.values(guest)) storage.removeItem(key);
 }

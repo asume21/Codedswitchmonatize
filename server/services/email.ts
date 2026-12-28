@@ -2,7 +2,8 @@ import { Resend } from 'resend';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
-const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'CodedSwitch Studio <servicehelp@codedswitch.com>';
+const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'CodedSwitch <hello@updates.codedswitch.com>';
+const REPLY_TO = 'servicehelp@codedswitch.com';
 
 export async function sendActivationKeyEmail(
   email: string,
@@ -17,6 +18,7 @@ export async function sendActivationKeyEmail(
   try {
     const { data, error } = await resend.emails.send({
       from: FROM_EMAIL,
+      replyTo: REPLY_TO,
       to: email,
       subject: 'Your CodedSwitch Studio Pro Activation Key',
       html: `
@@ -72,6 +74,51 @@ export async function sendActivationKeyEmail(
     return true;
   } catch (err) {
     console.error('Error sending activation key email:', err);
+    return false;
+  }
+}
+
+export const canSendEmail = (): boolean => resend !== null;
+
+/** `link` is built by us. No name or other typed text goes in: strangers can type in anyone's address. */
+export async function sendConfirmEmail(email: string, link: string): Promise<boolean> {
+  if (!resend) {
+    console.warn('Confirmation email not sent: RESEND_API_KEY missing');
+    return false;
+  }
+  try {
+    const { error } = await resend.emails.send({
+      from: FROM_EMAIL,
+      replyTo: REPLY_TO,
+      to: email,
+      subject: 'Confirm your email for CodedSwitch',
+      text: `Someone made a free CodedSwitch account with this address. If it was you, confirm it here:\n\n${link}\n\nThe link works for 7 days. If it was not you, ignore this email.`,
+      html: `<p>Someone made a free CodedSwitch account with this address. If it was you, confirm it here:</p><p><a href="${link}">Confirm my email</a></p><p>The link works for 7 days. If it was not you, ignore this email.</p>`,
+    });
+    if (error) console.error('Confirmation email failed:', error.name);
+    return !error;
+  } catch (err) {
+    console.error('Confirmation email failed:', err instanceof Error ? err.name : 'unknown');
+    return false;
+  }
+}
+
+/** No typed text goes in: strangers can type in anyone's address. */
+export async function sendSignupCode(email: string, code: string): Promise<boolean> {
+  if (!resend) return false;
+  try {
+    const { error } = await resend.emails.send({
+      from: FROM_EMAIL,
+      replyTo: REPLY_TO,
+      to: email,
+      subject: `${code} is your CodedSwitch code`,
+      text: `Your CodedSwitch sign-up code is ${code}\n\nIt works for 15 minutes. If you did not ask for it, ignore this email and no account will be made.`,
+      html: `<p>Your CodedSwitch sign-up code is</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px">${code}</p><p>It works for 15 minutes. If you did not ask for it, ignore this email and no account will be made.</p>`,
+    });
+    if (error) console.error('Sign-up code failed:', error.name);
+    return !error;
+  } catch (err) {
+    console.error('Sign-up code failed:', err instanceof Error ? err.name : 'unknown');
     return false;
   }
 }

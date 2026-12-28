@@ -44,6 +44,7 @@ import {
 import { renderAstutelyToStems, audioBufferToWav } from '@/lib/astutelyAudioRenderer';
 import { resumeAudioContext } from '@/lib/audioContext';
 import { sendToProject } from '@/lib/projectInbox';
+import { giveFile } from '@/lib/giveFile';
 
 // Living Glyph / Presence module removed — these no-op shims preserve the
 // 15+ existing call shapes inside music-generation paths so those code paths
@@ -824,12 +825,7 @@ export function AstutelyCoreProvider({ children }: { children: ReactNode }) {
   // ═══════════════════════════════════════════════════════════════════════════
 
   const downloadAudio = useCallback((audioUrl: string, filename: string) => {
-    const a = document.createElement('a');
-    a.href = audioUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    giveFile(audioUrl, filename);
   }, []);
 
   // ═══════════════════════════════════════════════════════════════════════════

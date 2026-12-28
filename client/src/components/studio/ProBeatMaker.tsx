@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { emptyStep, packBeatLab, patternForMix, patternHits, unpackBeatLab, type DrumStep, type DrumTrack } from './beatLabPattern';
+import { giveFile } from '@/lib/giveFile';
 
 const BEAT_STORAGE_KEY = 'probeat-pattern-state';
 
@@ -1364,14 +1365,7 @@ export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
       const renderedBuffer = await offlineCtx.startRendering();
       const wavBlob = audioBufferToWav(renderedBuffer);
       
-      const url = URL.createObjectURL(wavBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `CodedSwitch_Beat_${selectedGenre}_${bpm}BPM.wav`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      if (!giveFile(wavBlob, `CodedSwitch_Beat_${selectedGenre}_${bpm}BPM.wav`)) return;
       
       toast({ title: '✅ Signal Export Complete', description: 'WAV file ready for production' });
     } catch (error) {

@@ -19,7 +19,10 @@ export default async function globalSetup(_config: FullConfig) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, username: 'playwright-test' }),
     });
-    if (!res.ok && res.status !== 409) {
+    if (res.status === 202) {
+      // Accounts need the emailed code, so a new database has no test user until one is confirmed.
+      console.warn('[setup] no test account here yet: tests that need a login will skip');
+    } else if (!res.ok && res.status !== 409) {
       console.warn('[setup] register:', res.status, await res.text());
     }
   } catch {

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Play, Pause, Volume2, VolumeX, Download } from 'lucide-react';
+import { giveFile } from '@/lib/giveFile';
 
 interface AudioPlayerProps {
   audioUrl: string;
@@ -105,12 +106,7 @@ export function AudioPlayer({
   };
 
   const handleDownload = () => {
-    const link = document.createElement('a');
-    link.href = audioUrl;
-    link.download = `${title.replace(/\s+/g, '_')}.wav`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    giveFile(audioUrl, `${title.replace(/\s+/g, '_')}.wav`);
   };
 
   const formatTime = (seconds: number) => {

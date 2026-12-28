@@ -26,6 +26,7 @@ import { setPlayingBeat } from '@/organism/generators/playingBeat';
 import { forgetPlayedBeats } from '@/features/organism/live/playedBeats';
 import { eraseOtherTakes, handOverTakes, setTakeOwner } from '@/lib/takeVault';
 import {
+  adoptStudioBackupState,
   migrateLegacyStudioBackupStateForUser,
   removeLegacyStudioBackupState,
   removeOtherStudioBackupState,
@@ -174,6 +175,7 @@ export function bindClientStateToUser(userId: string | null): void {
     signedOutOnPurpose = false;
     eraseParkedStorage(userId);
     void eraseOtherTakes(userId, previous === GUEST_CLIENT_STATE_OWNER ? GUEST_CLIENT_STATE_OWNER : null);
+    if (previous === GUEST_CLIENT_STATE_OWNER) attempt(() => adoptStudioBackupState(GUEST_CLIENT_STATE_OWNER, userId));
     attempt(() => removeOtherStudioBackupState(userId));
     if (previousUser === userId) {
       attempt(() => migrateLegacyStudioBackupStateForUser(userId));

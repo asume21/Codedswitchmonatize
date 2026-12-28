@@ -16,6 +16,7 @@ import FloatingAudioMonitor from "@/components/ui/FloatingAudioMonitor";
 import { GlobalOrganismWrapper } from "@/features/organism/GlobalOrganismWrapper";
 import { IOSAudioEnable } from "@/components/IOSAudioEnable";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { AccountGate } from "@/components/auth/AccountGate";
 import { CommandPalette } from "@/components/CommandPalette";
 import { DesktopBridgeProvider } from "@/contexts/DesktopBridgeContext";
 
@@ -98,6 +99,7 @@ const DawLayoutLanding = React.lazy(() => import("@/pages/daw-layout").catch(() 
 const SongStructureLanding = React.lazy(() => import("@/pages/song-structure").catch(() => ({ default: ChunkReloadFallback })));
 const DemoPage = React.lazy(() => import("@/pages/DemoPage").catch(() => ({ default: ChunkReloadFallback })));
 const PrivacyPage = React.lazy(() => import("@/pages/privacy").catch(() => ({ default: ChunkReloadFallback })));
+const ConfirmEmailPage = React.lazy(() => import("@/pages/confirm-email").catch(() => ({ default: ChunkReloadFallback })));
 const TermsPage = React.lazy(() => import("@/pages/terms").catch(() => ({ default: ChunkReloadFallback })));
 
 
@@ -290,6 +292,7 @@ function App() {
             <Toaster />
             {/* Cmd/Ctrl+K command palette — available everywhere, mounts only the dialog shell until invoked */}
             <CommandPalette />
+            <AccountGate />
             {/* GLOBAL NAVIGATION — every page EXCEPT the studio (see FloatingGlobalNav).
                 z-index scale (keep these tiers coordinated app-wide):
                   z-40  persistent chrome  — GlobalNav, studio rail, transport bar
@@ -308,6 +311,7 @@ function App() {
               <Route path="/" component={Landing} />
               <Route path="/demo" component={DemoPage} />
               <Route path="/privacy" component={PrivacyPage} />
+              <Route path="/confirm-email" component={ConfirmEmailPage} />
               <Route path="/terms" component={TermsPage} />
               
               {/* ============================================
@@ -393,7 +397,7 @@ function App() {
                   ============================================ */}
               <Route path="/studio"><RedirectPreservingQuery to="/studio/mix" /></Route>
               <Route path="/studio/:surface*">
-                <ProtectedRoute>
+                <ProtectedRoute guests>
                   <StudioProviders>
                     <AIMessageProvider>
                       <AppLayout><StudioShell /></AppLayout>
@@ -408,7 +412,7 @@ function App() {
               <Route path="/organism"><OrganismGuestPage /></Route>
               <Route path="/codebeat"><CodebeatLanding /></Route>
               <Route path="/recording-booth">
-                <ProtectedRoute><AppLayout><RecordingBoothPage /></AppLayout></ProtectedRoute>
+                <ProtectedRoute guests><AppLayout><RecordingBoothPage /></AppLayout></ProtectedRoute>
               </Route>
 
               {/* ============================================

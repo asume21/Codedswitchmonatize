@@ -3,7 +3,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { apiRequest } from '@/lib/queryClient';
 import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useLocation } from 'wouter';
 import { 
@@ -37,6 +36,10 @@ import {
   type ToolRecommendation
 } from './index';
 import { sendToProject } from '@/lib/projectInbox';
+import { getAudioContext } from '@/lib/audioContext';
+import { masterBuffer } from '@/lib/master';
+import { audioBufferToWav } from '@/lib/stemExport';
+import { giveFile } from '@/lib/giveFile';
 
 interface AudioToolRouterProps {
   songUrl?: string;
@@ -134,10 +137,7 @@ export function AudioToolRouter({ songUrl, songName, recommendations = [], onAud
       });
       return;
     }
-    const link = document.createElement('a');
-    link.href = songUrl;
-    link.download = songName || 'song';
-    link.click();
+    giveFile(songUrl, songName || 'song');
   };
 
   const handleAutoFix = async () => {
@@ -151,31 +151,15 @@ export function AudioToolRouter({ songUrl, songName, recommendations = [], onAud
     }
     setIsAutoFixing(true);
     try {
+      const response = await fetch(songUrl);
+      if (!response.ok) throw new Error(`Could not read the song (${response.status})`);
+      const result = masterBuffer(await getAudioContext().decodeAudioData(await response.arrayBuffer()));
+      if (!result) throw new Error('The song is silent');
+      if (!giveFile(audioBufferToWav(result.buffer), `${songName || 'song'}-MASTERED.wav`)) return;
       toast({
-        title: "AI Auto Fix Started",
-        description: "Analyzing and processing your track...",
+        title: 'Mastered',
+        description: `From ${result.before.toFixed(1)} to ${result.after.toFixed(1)} LUFS. Check the download.`,
       });
-
-      // Call AI analysis endpoint
-      const response = await apiRequest('POST', '/api/songs/auto-master', {
-        songUrl,
-        songName,
-      });
-
-      const result = await response.json();
-
-      toast({
-        title: "AI Auto Fix Complete!",
-        description: `Applied ${result.fixesApplied || 0} improvements. Check the download.`,
-      });
-
-      // Download the fixed file
-      if (result.fixedAudioUrl) {
-        const a = document.createElement('a');
-        a.href = result.fixedAudioUrl;
-        a.download = `${songName}-MASTERED.mp3`;
-        a.click();
-      }
     } catch (error) {
       console.error('Auto fix error:', error);
       toast({

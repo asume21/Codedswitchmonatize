@@ -22,7 +22,6 @@ import { useAstutelyCore } from '@/contexts/AstutelyCoreContext';
 import { useTransport } from '@/contexts/TransportContext';
 import { useToast } from '@/hooks/use-toast';
 import { useTracks } from '@/hooks/useTracks';
-import { useMasteringAnalyzer } from '@/hooks/useMasteringAnalyzer';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { cn } from '@/lib/utils';
 import { useLocation } from 'wouter';
@@ -71,7 +70,6 @@ export default function AstutelySurface() {
   const { tempo } = useTransport();
   const { tracks, updateTrack } = useTracks();
   const { toast } = useToast();
-  const masteringAnalyzer = useMasteringAnalyzer();
   // Astutely runs the band, so it has to be loaded. Up front: loading it remounts this page.
   const { activate } = useOrganismActivation();
   useEffect(() => { activate(); }, [activate]);
@@ -103,14 +101,6 @@ export default function AstutelySurface() {
     const requested = new URLSearchParams(window.location.search).get('tool') as AstutelyTab | null;
     if (requested && requested in TAB_META) setActiveTab(requested);
   }, [location]);
-
-  useEffect(() => {
-    if (!masteringAnalyzer.isAnalyzing) {
-      masteringAnalyzer.analyze();
-    }
-    // The analyzer object is intentionally not a dependency; this is a surface-focus kick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const effectiveBpm = tempo || studioBpm || 120;
   const musicalKey = `${currentKey} ${keyMode}`;
@@ -359,11 +349,7 @@ export default function AstutelySurface() {
                 <Suspense fallback={<TabLoadingFallback />}>
                   <MasterMySong />
                   <div className="grid gap-4 xl:grid-cols-2">
-                    <AIMasteringCard
-                      peakLevel={masteringAnalyzer.peakLevel}
-                      rmsLevel={masteringAnalyzer.rmsLevel}
-                      frequencyData={masteringAnalyzer.frequencyData}
-                    />
+                    <AIMasteringCard />
                     <AIStemSeparation />
                   </div>
                 </Suspense>

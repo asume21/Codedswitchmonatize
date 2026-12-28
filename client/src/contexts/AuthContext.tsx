@@ -1,3 +1,4 @@
+import { setHasAccount } from "@/lib/accountGate";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, ApiError } from "@/lib/queryClient";
@@ -19,6 +20,8 @@ interface AuthContextValue {
   status: AuthStatus;
   subscription?: SubscriptionStatus;
   isAuthenticated: boolean;
+  /** Someone was signed in on this page and no longer is: their work is still in memory. */
+  expired: boolean;
   isPro: boolean;
   refresh: () => Promise<void>;
 }
@@ -92,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const owner = checked === "loading" ? undefined : checked === "authenticated" ? signedInUserId : null;
   const [boundOwner, setBoundOwner] = useState<string | null | undefined>(undefined);
   const lastUserRef = useRef<string | null>(null);
+  const everSignedInRef = useRef(false);
   useLayoutEffect(() => {
     if (owner === undefined || (owner === null && checked === "authenticated")) return;
     bindClientStateToUser(owner);
@@ -102,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void queryClient.resetQueries({ predicate: mine, type: "active" });
     }
     lastUserRef.current = owner;
+    if (owner !== null) everSignedInRef.current = true;
     setBoundOwner(owner);
   }, [owner, checked, queryClient]);
   // Another tab changed accounts: ask the server who we are now.
@@ -109,20 +114,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => onOwnerChangedElsewhere(() => void queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY })),
     [queryClient],
   );
-  const status: AuthStatus = owner !== undefined && boundOwner === owner ? checked : "loading";
+  const settled = owner !== undefined && boundOwner === owner;
+  // A guest who just made an account: nothing on screen belongs to anyone else, so
+  // they stay a guest for this one render instead of losing the studio to a spinner.
+  const joining = boundOwner === null && typeof owner === "string";
+  const status: AuthStatus = settled ? checked : joining ? "unauthenticated" : "loading";
+  const expired = status === "unauthenticated" && everSignedInRef.current;
+  useEffect(() => { if (status !== "loading") setHasAccount(status === "authenticated"); }, [status]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       subscription,
       isAuthenticated: status === "authenticated",
+      expired,
       isPro:
         subscription?.tier === "pro" || subscription?.hasActiveSubscription === true,
       refresh: async () => {
         await queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY });
       },
     }),
-    [queryClient, status, subscription],
+    [queryClient, status, subscription, expired],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

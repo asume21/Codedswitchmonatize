@@ -16,6 +16,9 @@ function storageStub(existing: Array<{ email: string; username: string; password
       users.push(user)
       return user
     },
+    async updateUser(id: string, data: any) {
+      return Object.assign(users.find((u: any) => u.id === id) ?? users[0], data)
+    },
   }
   return { storage: stub as unknown as IStorage, users }
 }

@@ -35,6 +35,7 @@ import { addBoothTake, useBoothTakes } from './boothTakesStore';
 import { takeTicket } from '@/lib/takeVault';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
+import { giveFile } from '@/lib/giveFile';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -603,12 +604,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   const downloadTake = useCallback(async (take: VocalTake) => {
     try {
       const wav = await encodeWav(take.blob);
-      const url = URL.createObjectURL(wav);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${take.name.replace(/\s+/g, '_')}.wav`;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (!giveFile(wav, `${take.name.replace(/\s+/g, '_')}.wav`)) return;
     } catch {
       toast({ title: 'Export failed', variant: 'destructive' });
     }

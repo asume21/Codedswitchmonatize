@@ -23,6 +23,7 @@ import { useStudioStore } from "@/stores/useStudioStore";
 import { professionalAudio } from "@/lib/professionalAudio";
 import { getAudioContext } from "@/lib/audioContext";
 import { apiRequest } from "@/lib/queryClient";
+import { giveFile } from '@/lib/giveFile';
 
 const PACK_HISTORY_KEY = "pack-generator-history";
 
@@ -368,12 +369,7 @@ export default function PackGenerator() {
       const sample = pack.samples.find((s) => Boolean(getSamplePlaybackUrl(s)));
       const sampleUrl = sample ? getSamplePlaybackUrl(sample) : null;
       if (sampleUrl) {
-        const link = document.createElement('a');
-        link.href = sampleUrl;
-        link.download = `${pack.title.replace(/[^a-z0-9]/gi, '_')}.wav`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        giveFile(sampleUrl, `${pack.title.replace(/[^a-z0-9]/gi, '_')}.wav`);
         await new Promise(r => setTimeout(r, 500));
       }
     }
@@ -608,12 +604,7 @@ export default function PackGenerator() {
     const sample = pack.samples.find((s) => Boolean(getSamplePlaybackUrl(s)));
     const sampleUrl = sample ? getSamplePlaybackUrl(sample) : null;
     if (!sampleUrl) return;
-    const link = document.createElement("a");
-    link.href = sampleUrl;
-    link.download = `${pack.title}.wav`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    giveFile(sampleUrl, `${pack.title}.wav`);
   };
 
   const handleSaveToLibrary = (pack: GeneratedPack) => {

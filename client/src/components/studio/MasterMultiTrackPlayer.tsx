@@ -62,6 +62,7 @@ import { TunerModal } from './TunerModal';
 import { MTPHeaderContainer } from './MTPHeaderContainer';
 import { getMixEngine, MixEngineState } from '@/lib/mixEngine';
 import { openLiveMic } from '@/lib/micLeak';
+import { giveFile } from '@/lib/giveFile';
 
 interface MidiNote {
   id: string;
@@ -2132,14 +2133,7 @@ export default function MasterMultiTrackPlayer() {
       const renderedBuffer = await offlineCtx.startRendering();
       const wavBlob = audioBufferToWav(renderedBuffer);
       
-      const url = URL.createObjectURL(wavBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${projectName.replace(/[^a-zA-Z0-9]/g, '_')}-${Date.now()}.wav`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      if (!giveFile(wavBlob, `${projectName.replace(/[^a-zA-Z0-9]/g, '_')}-${Date.now()}.wav`)) return;
       
       toast({ title: '✅ Export Complete', description: 'WAV file downloaded' });
     } catch (error) {
@@ -2586,13 +2580,8 @@ export default function MasterMultiTrackPlayer() {
     const session = buildSessionPayload();
     const payload = { ...session, template: !!asTemplate };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
     const name = asTemplate ? `${projectName || 'Session'}-template.cws.json` : `${projectName || 'Session'}.cws.json`;
-    link.download = name;
-    link.click();
-    URL.revokeObjectURL(url);
+    giveFile(blob, name);
     try {
       const recentRaw = localStorage.getItem('recentProjects');
       const recent = recentRaw ? JSON.parse(recentRaw) : [];
@@ -2760,12 +2749,7 @@ export default function MasterMultiTrackPlayer() {
     ];
     const all = new Uint8Array([...header, ...trackHeader, ...trackBytes]);
     const blob = new Blob([all], { type: 'audio/midi' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${projectName || 'session'}.mid`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (!giveFile(blob, `${projectName || 'session'}.mid`)) return;
     toast({ title: 'MIDI exported', description: 'Saved .mid file' });
   };
 

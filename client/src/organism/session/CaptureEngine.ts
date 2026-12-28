@@ -14,6 +14,7 @@ import type {
 import type { PhysicsState }  from '../physics/types'
 import type { OrganismState } from '../state/types'
 import type { TransitionEvent } from '../state/types'
+import { giveFile } from '@/lib/giveFile';
 
 export class CaptureEngine {
   private readonly config:   CaptureConfig
@@ -32,7 +33,10 @@ export class CaptureEngine {
 
   // ── Lifecycle ─────────────────────────────────────────────────────
 
-  setUserId(userId: string): void { this.userId = userId }
+  setUserId(userId: string, saveToServer = this.config.saveToServer): void {
+    this.userId = userId
+    this.config.saveToServer = saveToServer
+  }
 
   startSession(): void {
     this.recorder.start()
@@ -80,12 +84,7 @@ export class CaptureEngine {
   downloadMidi(): void {
     const result = this.exportMidi()
     if (!result) return
-    const url = URL.createObjectURL(result.blob)
-    const a   = document.createElement('a')
-    a.href    = url
-    a.download = result.filename
-    a.click()
-    URL.revokeObjectURL(url)
+    giveFile(result.blob, result.filename);
   }
 
   async downloadStems(): Promise<void> {
@@ -94,12 +93,7 @@ export class CaptureEngine {
 
     for (const [name, blob] of Object.entries(result.stems)) {
       if (!blob) continue
-      const url = URL.createObjectURL(blob)
-      const a   = document.createElement('a')
-      a.href    = url
-      a.download = `organism-${name}-${this.lastDNA.sessionId}.webm`
-      a.click()
-      URL.revokeObjectURL(url)
+      giveFile(blob, `organism-${name}-${this.lastDNA.sessionId}.webm`);
     }
   }
 

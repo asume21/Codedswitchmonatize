@@ -34,10 +34,10 @@ export function OrganismGuestPage() {
       {!isAuthenticated && (
         <p className="border-b border-[#1b4557] px-4 py-3 text-sm text-[#94a3b8]">
           Free to play.{' '}
-          <Link href="/signup?next=%2Fstudio%2Fmake" className="font-semibold text-[#22d3ee] underline underline-offset-4">
-            Create a free account
+          <Link href="/studio/make" className="font-semibold text-[#22d3ee] underline underline-offset-4">
+            Open the studio
           </Link>{' '}
-          to save your takes and send them to the studio.
+          to record, mix and master. Also free, no account needed.
         </p>
       )}
       <OrganismLive />

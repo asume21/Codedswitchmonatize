@@ -16,7 +16,7 @@ import { LogoMark } from '@/components/brand/Logo';
 // Primary items: always visible in all nav variants
 const PRIMARY_NAV = [
   { icon: Home, label: 'Home', path: '/', featured: false },
-  { icon: LayoutDashboard, label: 'Studio', path: '/studio', featured: false },
+  { icon: LayoutDashboard, label: 'Studio', path: '/studio/make', featured: false },
   { icon: Users, label: 'Social Hub', path: '/social-hub', featured: true },
   { icon: MessageSquare, label: 'Astutely', path: '/studio/mix?modal=assistant', featured: false },
 ];

@@ -9,7 +9,7 @@ if (isProduction && !process.env.AUTH_TOKEN_SECRET) {
   process.exit(1);
 }
 
-const SECRET =
+export const AUTH_SECRET =
   process.env.AUTH_TOKEN_SECRET || "dev_auth_token_secret_change_me";
 
 const TOKEN_TTL = "7d";
@@ -19,14 +19,14 @@ export interface AuthTokenPayload {
 }
 
 export function signUserToken(userId: string): string {
-  return jwt.sign({ userId } satisfies AuthTokenPayload, SECRET, {
+  return jwt.sign({ userId } satisfies AuthTokenPayload, AUTH_SECRET, {
     expiresIn: TOKEN_TTL,
   });
 }
 
 export function verifyUserToken(token: string): string | null {
   try {
-    const decoded = jwt.verify(token, SECRET) as AuthTokenPayload | string;
+    const decoded = jwt.verify(token, AUTH_SECRET) as AuthTokenPayload | string;
     if (typeof decoded === "string" || !decoded?.userId) return null;
     return decoded.userId;
   } catch {

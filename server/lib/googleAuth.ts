@@ -67,7 +67,7 @@ export function usernameFromProfile(profile: GoogleProfile): string {
  * pre-hijacking/account takeover.
  * Returns the user and whether it was just created (caller grants credits).
  */
-export async function findOrCreateGoogleUser(storage: IStorage, profile: GoogleProfile) {
+export async function findOrCreateGoogleUser(storage: IStorage, profile: GoogleProfile, wantsNews = false) {
   if (!profile.emailVerified) {
     throw new GoogleAuthError("Google account email is not verified", 403);
   }
@@ -75,7 +75,12 @@ export async function findOrCreateGoogleUser(storage: IStorage, profile: GoogleP
   const existing = await storage.getUserByEmail(profile.email);
   if (existing) {
     if (isGoogleManagedPassword(existing.password)) {
-      return { user: existing, created: false };
+      if (existing.emailVerifiedAt && !(wantsNews && !existing.marketingOptInAt)) return { user: existing, created: false };
+      const user = await storage.updateUser(existing.id, {
+        emailVerifiedAt: existing.emailVerifiedAt ?? new Date(), // Google checked it
+        ...(wantsNews && !existing.marketingOptInAt ? { marketingOptInAt: new Date() } : {}),
+      });
+      return { user, created: false };
     }
 
     throw new GoogleAuthError(
@@ -99,6 +104,8 @@ export async function findOrCreateGoogleUser(storage: IStorage, profile: GoogleP
         email: profile.email,
         password: unusablePassword,
         username,
+        emailVerifiedAt: new Date(), // Google checked it
+        marketingOptInAt: wantsNews ? new Date() : null,
       });
       return { user, created: true };
     } catch (error) {

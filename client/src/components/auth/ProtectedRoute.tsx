@@ -1,19 +1,20 @@
 import { Fragment, type ReactNode } from "react";
 import { Redirect } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePerson } from "@/hooks/usePerson";
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  /** If true, shows a teaser overlay instead of redirecting (for studio) */
-  teaserMode?: boolean;
+  /** Making music needs no account: guests come in too (lib/accountGate.ts). */
+  guests?: boolean;
 }
 
 /**
  * Route-level auth guard. Redirects unauthenticated users to /login.
- * Use `teaserMode` for routes where you want to show the UI behind a lock overlay.
  */
-export function ProtectedRoute({ children, teaserMode }: ProtectedRouteProps) {
-  const { status, isAuthenticated, subscription } = useAuth();
+export function ProtectedRoute({ children, guests }: ProtectedRouteProps) {
+  const { status, isAuthenticated, expired, subscription } = useAuth();
+  const person = usePerson(isAuthenticated ? subscription?.userId ?? null : null);
 
   // Still checking auth — show loading spinner
   if (status === "loading") {
@@ -32,14 +33,10 @@ export function ProtectedRoute({ children, teaserMode }: ProtectedRouteProps) {
     );
   }
 
-  // Authenticated — render children. Keyed: a different account starts fresh.
-  if (isAuthenticated) {
-    return <Fragment key={subscription?.userId}>{children}</Fragment>;
-  }
-
-  // Teaser mode: render children with overlay (handled by TeaserOverlay inside the page)
-  if (teaserMode) {
-    return <>{children}</>;
+  // Keyed: a different account starts fresh. An expired login is not a guest: its
+  // tracks are still in memory, so it goes to the login page and comes back to them.
+  if (isAuthenticated || (guests && !expired)) {
+    return <Fragment key={person}>{children}</Fragment>;
   }
 
   // Not authenticated — redirect to login

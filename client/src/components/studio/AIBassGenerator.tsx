@@ -18,6 +18,7 @@ import { useSongWorkSession } from '@/contexts/SongWorkSessionContext';
 import { useTrackStore } from '@/contexts/TrackStoreContext';
 import { useOrganismChords, pitchClassName } from '@/organism/generators/useOrganismChords';
 import { sendToProject } from '@/lib/projectInbox';
+import { giveFile } from '@/lib/giveFile';
 
 interface BassGeneratorProps {
   chordProgression?: Array<{ chord: string; duration: number }>;
@@ -423,14 +424,7 @@ export default function AIBassGenerator({ chordProgression, onBassGenerated, bpm
       exportedAt: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `bass-line-${Date.now()}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    if (!giveFile(blob, `bass-line-${Date.now()}.json`)) return;
     toast({ title: 'Exported!', description: `Bass line with ${generatedBass.length} notes saved` });
   }, [generatedBass, bassStyle, patternType, octave, groove, noteLength, velocity, glide, toast]);
 

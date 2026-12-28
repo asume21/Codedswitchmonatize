@@ -1,3 +1,5 @@
+import { signOut } from '@/lib/signOut';
+import { EmailSettings } from '@/components/auth/EmailSettings';
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -161,9 +163,12 @@ export default function Settings() {
               <p className="text-gray-400">Customize your CodedSwitch experience</p>
             </div>
           </div>
+          <div className="flex items-center gap-3">
           <Badge variant="secondary" className="bg-gradient-to-r from-purple-600 to-blue-600 text-white">
             {isAuthenticated ? `${(subscription?.tier || 'free').toUpperCase()}${subscription?.hasActiveSubscription ? ' Active' : ''}` : 'Guest'}
           </Badge>
+          {isAuthenticated && <Button variant="outline" size="sm" onClick={() => void signOut()}>Sign out</Button>}
+          </div>
         </div>
 
         {/* Tabbed Settings */}
@@ -197,6 +202,7 @@ export default function Settings() {
 
           {/* General Tab */}
           <TabsContent value="general" className="space-y-4">
+            <EmailSettings />
             <Card className="bg-gray-800 border-gray-700">
               <CardHeader>
                 <CardTitle className="text-white">Account Information</CardTitle>

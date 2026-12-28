@@ -36,6 +36,10 @@ export const users = pgTable("users", {
   credits: integer("credits").default(10), // Free credits on signup
   totalCreditsSpent: integer("total_credits_spent").default(0),
   onboardingCompleted: boolean("onboarding_completed").default(false),
+  // When the owner of this address confirmed it, and when they agreed to news.
+  // Null is no. News goes only to people who have both.
+  emailVerifiedAt: timestamp("email_verified_at"),
+  marketingOptInAt: timestamp("marketing_opt_in_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -684,7 +688,7 @@ export type InsertChatMessage = z.infer<typeof insertChatMessageSchema>;
 
 // Basic table inferred types
 export type User = typeof users.$inferSelect;
-export type InsertUser = z.infer<typeof insertUserSchema>;
+export type InsertUser = z.infer<typeof insertUserSchema> & { emailVerifiedAt?: Date | null; marketingOptInAt?: Date | null };
 export type Project = typeof projects.$inferSelect;
 export type InsertProject = z.infer<typeof insertProjectSchema>;
 export type CodeTranslation = typeof codeTranslations.$inferSelect;

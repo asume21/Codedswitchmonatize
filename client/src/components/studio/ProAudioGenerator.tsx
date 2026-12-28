@@ -24,6 +24,7 @@ import { PROVIDER_CAPABILITIES, resolveGenerationConstraints } from '../../../..
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 import { useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { sendToProject } from '@/lib/projectInbox';
+import { giveFile } from '@/lib/giveFile';
 
 interface GenerationVariation {
   audio_url: string;
@@ -747,14 +748,7 @@ export function ProAudioGenerator() {
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText || 'File not found'}`);
       const blob = await response.blob();
       if (blob.size === 0) throw new Error('Downloaded file is empty — the audio may have expired.');
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${generatedSong.title || 'reference-beat'}.wav`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      if (!giveFile(blob, `${generatedSong.title || 'reference-beat'}.wav`)) return;
       toast({ title: 'Download Started', description: 'Your reference beat is downloading...' });
     } catch (err: any) {
       toast({ title: 'Download Failed', description: err?.message || 'Could not download the audio file.', variant: 'destructive' });

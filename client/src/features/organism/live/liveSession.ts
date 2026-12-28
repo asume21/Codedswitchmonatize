@@ -90,7 +90,10 @@ export function resetLiveSession(ownerId: string | null = null, startMode?: Mode
 /** Start over when the account changes (the provider rebuilds its engines then too). */
 export function useLiveSessionOwner(userId: string | null, startMode: ModeKey): void {
   useEffect(() => {
-    if (useLiveSession.getState().ownerId !== userId) resetLiveSession(userId, startMode)
+    const { ownerId } = useLiveSession.getState()
+    if (ownerId === userId) return
+    if (ownerId === null) useLiveSession.setState({ ownerId: userId }) // a guest who made an account keeps their beat
+    else resetLiveSession(userId, startMode)
   }, [userId, startMode])
 }
 

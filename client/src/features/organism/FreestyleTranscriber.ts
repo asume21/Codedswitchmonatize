@@ -11,6 +11,8 @@
  *
  * Browser support: Chrome/Edge (full), Firefox/Safari (not supported).
  */
+import { giveFile } from '@/lib/giveFile';
+
 
 // Web Speech API type augmentation for cross-browser support
 interface SpeechRecognitionCompat extends EventTarget {
@@ -224,12 +226,7 @@ export class FreestyleTranscriber {
       .join('\n')
 
     const blob = new Blob([text], { type: 'text/plain' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
+    giveFile(blob, filename);
   }
 
   /** Copy lyrics to clipboard. */

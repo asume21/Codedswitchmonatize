@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { Loader2, Volume2, Gauge, Waves, Zap, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
+import { needAccountTo } from '@/lib/accountGate';
+import { measureMix } from '@/lib/measureMix';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 
 interface MasteringAnalysis {
@@ -44,18 +45,10 @@ interface MasteringAnalysis {
 }
 
 interface AIMasteringCardProps {
-  peakLevel?: number;
-  rmsLevel?: number;
-  frequencyData?: { bass: number; mids: number; highs: number };
   onApplySuggestion?: (type: string, value: any) => void;
 }
 
-export default function AIMasteringCard({ 
-  peakLevel = -3, 
-  rmsLevel = -12, 
-  frequencyData,
-  onApplySuggestion 
-}: AIMasteringCardProps) {
+export default function AIMasteringCard({ onApplySuggestion }: AIMasteringCardProps) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<MasteringAnalysis | null>(null);
   const [genre, setGenre] = useState('pop');
@@ -64,12 +57,12 @@ export default function AIMasteringCard({
   const getAbortSignal = useAbortableRequest();
 
   const analyzeMix = async () => {
+    if (!needAccountTo('get mix advice', () => void analyzeMix())) return;
     setIsAnalyzing(true);
     try {
+      const heard = await measureMix();
       const response = await apiRequest('POST', '/api/ai/mastering', {
-        peakLevel,
-        rmsLevel,
-        frequencyData,
+        ...heard,
         genre,
         targetLoudness
       }, { signal: getAbortSignal() });
@@ -112,7 +105,6 @@ export default function AIMasteringCard({
           <Gauge className="w-4 h-4" />
           AI Mix Advice
         </CardTitle>
-        <Badge variant="secondary" className="text-xs">Pro</Badge>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
@@ -145,6 +137,9 @@ export default function AIMasteringCard({
           </div>
         </div>
 
+        <p className="text-xs text-muted-foreground">
+          Play your mix, then press the button. It listens for 3 seconds and sends that to our server for advice.
+        </p>
         <Button 
           className="w-full" 
           onClick={analyzeMix} 
@@ -154,7 +149,7 @@ export default function AIMasteringCard({
           {isAnalyzing ? (
             <>
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              Analyzing Mix...
+              Listening...
             </>
           ) : (
             <>

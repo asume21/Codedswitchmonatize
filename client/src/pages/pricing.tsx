@@ -143,7 +143,7 @@ export default function PricingPage() {
           Simple, Transparent Pricing
         </h1>
         <p className="mt-2 text-cyan-400/70 text-base sm:text-lg">
-          The studio and the Organism are free. Credits are only for the heavy AI.
+          Beats, recording, mixing and mastering are free. AI generation runs on prepaid credits.
         </p>
         {isAuthenticated && creditData && (
           <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full border border-cyan-500/30 bg-cyan-950/30">

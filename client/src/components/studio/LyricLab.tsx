@@ -33,6 +33,7 @@ import { useAstutelyCore } from "@/contexts/AstutelyCoreContext";
 import { SongUploadPanel } from "./SongUploadPanel";
 import type { Song } from "../../../../shared/schema";
 import { metaphors, type MetaphorEntry } from "@/data/metaphors";
+import { giveFile } from '@/lib/giveFile';
 
 interface RhymeSuggestion {
   word: string;
@@ -766,14 +767,7 @@ export default function LyricLab() {
     }
     const exportText = `${title}\n${"=".repeat(title.length)}\n\n${content}\n\n---\nGenre: ${genre}\nMood: ${mood}\nRhyme Scheme: ${rhymeScheme}\nExported: ${new Date().toLocaleString()}`;
     const blob = new Blob([exportText], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${title.replace(/[^a-zA-Z0-9]/g, "_")}-lyrics.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    if (!giveFile(blob, `${title.replace(/[^a-zA-Z0-9]/g, "_")}-lyrics.txt`)) return;
     toast({ title: "Exported!", description: "Lyrics saved to file" });
   }, [content, title, genre, mood, rhymeScheme, toast]);
 

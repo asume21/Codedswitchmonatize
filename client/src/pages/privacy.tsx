@@ -18,7 +18,7 @@ export default function PrivacyPage() {
             </div>
             <div>
               <h1 className="text-3xl font-black tracking-tight text-white uppercase">Privacy Policy</h1>
-              <p className="text-xs text-cyan-400/70 font-semibold tracking-wider uppercase mt-1">Last Updated: July 4, 2026</p>
+              <p className="text-xs text-cyan-400/70 font-semibold tracking-wider uppercase mt-1">Last Updated: December 27, 2026</p>
             </div>
           </div>
           <Link href="/" className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/15 text-xs font-black uppercase tracking-wider text-cyan-300 transition-all cursor-pointer">
@@ -61,6 +61,8 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-5 space-y-2 text-cyan-300/80">
               <li>Render dynamic, high-fidelity AI accompaniment tailored to your voice or vibe.</li>
               <li>Maintain and sync your studio settings, presets, and customized composition plans.</li>
+              <li>Send email your account needs, such as the link that confirms your address.</li>
+              <li>Send news and offers, only if you ticked that box. You can turn it off in Settings at any time.</li>
               <li>Process billing, credits purchases, and manage subscription access tiers.</li>
               <li>Deliver community interactions, allowing you to showcase and share finished songs on the Social Hub.</li>
               <li>Monitor API performance, identify bugs, and ensure the security of the workstation.</li>
@@ -77,7 +79,7 @@ export default function PrivacyPage() {
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white uppercase tracking-wider border-l-2 border-cyan-500 pl-3">5. Data Sharing & Security</h2>
             <p>
-              We do not sell, rent, or trade your personal or audio data. Information is only shared with third-party service providers (such as Stripe for payment processing) to the extent necessary to deliver the service. We implement industry-standard SSL/TLS encryption, secure database access protocols, and firewall rules to guard your projects against unauthorized access.
+              We do not sell, rent, or trade your personal or audio data. Information is only shared with third-party service providers (such as Stripe for payment processing and Resend for sending email) to the extent necessary to deliver the service. We implement industry-standard SSL/TLS encryption, secure database access protocols, and firewall rules to guard your projects against unauthorized access.
             </p>
           </section>
 

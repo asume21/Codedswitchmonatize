@@ -41,6 +41,7 @@ import type { ArrangementClip } from '@/types/studioTracks';
 import UndoRedoControls from './UndoRedoControls';
 import { Scissors, Copy, ClipboardPaste, Trash, CopyPlus } from 'lucide-react';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
+import { giveFile } from '@/lib/giveFile';
 
 // ── Layout ────────────────────────────────────────────────────────────────────
 const HEADER_W    = 260;      // widened from 212 so track names aren't truncated
@@ -329,12 +330,7 @@ export function DawArrangementView({
         toast({ title: 'Nothing to export', description: 'Add notes or audio first, or unmute a track.' });
         return;
       }
-      const url = URL.createObjectURL(new Blob([new Uint8Array(zip.data)], { type: 'application/zip' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `codedswitch-stems-${Date.now()}.zip`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (!giveFile(new Blob([new Uint8Array(zip.data)], { type: 'application/zip' }), `codedswitch-stems-${Date.now()}.zip`)) return;
       if (zip.missing.length) {
         toast({ title: 'Some sounds are missing', description: `Could not load: ${zip.missing.join(', ')}`, variant: 'destructive' });
       }

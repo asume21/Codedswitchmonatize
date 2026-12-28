@@ -12,6 +12,7 @@ import { apiRequest } from '@/lib/queryClient';
 import { useLocation } from 'wouter';
 import { useTracks } from '@/hooks/useTracks';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
+import { giveFile } from '@/lib/giveFile';
 
 interface StemResult {
   vocals?: string;
@@ -654,9 +655,9 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
                       variant="ghost"
                       asChild
                     >
-                      <a href={url as string} download={`${name}.mp3`} data-testid={`button-download-stem-${name}`}>
+                      <button type="button" onClick={() => { giveFile(url, `${name}.mp3`); }}  data-testid={`button-download-stem-${name}`}>
                         <Download className="w-4 h-4" />
-                      </a>
+                      </button>
                     </Button>
                   </div>
                 </div>
@@ -677,9 +678,9 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
               <div className="space-y-2 rounded-md border border-fuchsia-500/30 bg-fuchsia-500/10 p-3">
                 <p className="text-xs font-semibold text-fuchsia-200">Cloned Vocal Stem</p>
                 <audio src={clonedVocalsUrl} controls className="w-full" />
-                <a href={clonedVocalsUrl} download="cloned-vocals.mp3" className="text-xs text-fuchsia-100 underline">
+                <button type="button" onClick={() => { giveFile(clonedVocalsUrl, 'cloned-vocals.mp3'); }}  className="text-xs text-fuchsia-100 underline">
                   Download cloned vocal
-                </a>
+                </button>
               </div>
             )}
 
@@ -687,9 +688,9 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
               <div className="space-y-2 rounded-md border border-cyan-500/30 bg-cyan-500/10 p-3">
                 <p className="text-xs font-semibold text-cyan-200">Remix Preview (Cloned Vocal + Backing)</p>
                 <audio src={remixPreviewUrl} controls className="w-full" />
-                <a href={remixPreviewUrl} download="cloned-remix-preview.wav" className="text-xs text-cyan-100 underline">
+                <button type="button" onClick={() => { giveFile(remixPreviewUrl, 'cloned-remix-preview.wav'); }}  className="text-xs text-cyan-100 underline">
                   Download remix preview
-                </a>
+                </button>
               </div>
             )}
 

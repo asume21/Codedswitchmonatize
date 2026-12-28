@@ -1,4 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { needAccountTo, useAccountGate } from "./accountGate";
 
 // ── Error types ──────────────────────────────────────────────────────────────
 
@@ -177,6 +178,9 @@ async function fetchWithRetry(
 
 // ── Main API request function ────────────────────────────────────────────────
 
+/** Rule-based, no user data: open on the server too (requireAuthExcept). */
+const GUEST_POSTS = new Set(['/api/ai-music/compose', '/api/code-to-music']);
+
 export async function apiRequest(
   method: string,
   url: string,
@@ -190,6 +194,13 @@ export async function apiRequest(
   const token = localStorage.getItem('authToken');
   if (token) {
     headers['Authorization'] = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+  }
+
+  // Everything a guest can use works without the server. What does not is an account's.
+  const { hasAccount } = useAccountGate.getState();
+  if (!hasAccount && !token && method !== 'GET' && !url.startsWith('/api/auth/') && !GUEST_POSTS.has(url)) {
+    needAccountTo('use this', () => {});
+    throw new ApiError(401, 'That needs a free account.');
   }
 
   const init: RequestInit = {

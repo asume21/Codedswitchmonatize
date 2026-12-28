@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { giveFile } from "@/lib/giveFile";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -142,9 +143,9 @@ function Track({ label, url }: { label: string; url: string }) {
     <div>
       <div className="flex items-center justify-between text-xs mb-1">
         <span className="text-white/70">{label}</span>
-        <a href={url} download className="flex items-center gap-1 text-cyan-400 hover:underline" aria-label={`Download ${label}`}>
+        <button type="button" onClick={() => { giveFile(url, ''); }} className="flex items-center gap-1 text-cyan-400 hover:underline" aria-label={`Download ${label}`}>
           <Download className="w-3 h-3" /> Download
-        </a>
+        </button>
       </div>
       <audio controls preload="none" className="w-full h-9" src={url} />
     </div>
