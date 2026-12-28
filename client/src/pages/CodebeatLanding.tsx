@@ -210,7 +210,7 @@ export default function CodebeatLanding() {
                     {shareState === 'copied' ? '✓ Link copied' : '↗ Share'}
                   </button>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-slate-500">Free account: hear the band play it, make unlimited beats, save & share.</p>
+                <p className="mt-2 text-center text-[11px] text-slate-500">Free account: hear the band play it, make more beats, save & share.</p>
               </div>
             </>
           )}

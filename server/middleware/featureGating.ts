@@ -130,7 +130,7 @@ export function checkUsageLimit(storage: IStorage, limitType: 'uploads' | 'gener
       } else if (limitType === 'generations') {
         if ((user.monthlyGenerations ?? 0) >= limits.maxBeatGenerations) {
           return res.status(403).json({
-            message: `Monthly generation limit reached. Upgrade to Pro for unlimited generations.`,
+            message: `Monthly generation limit reached. Upgrade to Pro for more.`,
             tier,
             upgradeUrl: '/activate'
           });

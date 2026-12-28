@@ -33,7 +33,7 @@ export function OrganismGuestPage() {
       {/* In the page flow, never over the band: the old popup covered Wake on phones. */}
       {!isAuthenticated && (
         <p className="border-b border-[#1b4557] px-4 py-3 text-sm text-[#94a3b8]">
-          Free to play, no time limit.{' '}
+          Free to play.{' '}
           <Link href="/signup?next=%2Fstudio%2Fmake" className="font-semibold text-[#22d3ee] underline underline-offset-4">
             Create a free account
           </Link>{' '}

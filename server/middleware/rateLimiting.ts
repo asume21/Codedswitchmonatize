@@ -154,7 +154,7 @@ export const beatGenerationLimiter = rateLimit({
     }
   },
   handler: jsonRateLimitHandler(
-    'Beat generation limit reached. Upgrade for unlimited beats.',
+    'Too many AI beat requests this hour. Please try again a little later.',
   ),
 });
 
@@ -203,6 +203,6 @@ export const demoPercieveLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,  // 1 hour
   max: 5,
   handler: jsonRateLimitHandler(
-    'Demo limit reached (5 per hour). Sign up for unlimited analysis with credits.',
+    'Demo limit reached (5 per hour). Sign up to keep going with credits.',
   ),
 });

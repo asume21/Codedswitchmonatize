@@ -34,8 +34,8 @@ export const MEMBERSHIP_TIER_INFO = {
     price: 0,
     monthlyCredits: 0,
     features: [
-      'The Organism, no time limit',
-      'The full studio, unlimited tracks',
+      'The Organism, your live band',
+      'The full studio: beats, vocals, mixing',
       'WAV, MIDI and stem export',
       'Mastering, lyrics, chords and code tools',
       '10 credits to try the heavy AI',

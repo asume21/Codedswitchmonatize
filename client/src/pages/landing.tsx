@@ -192,7 +192,7 @@ export default function Landing() {
             </Link>
           </div>
           <p className="mt-5 text-xs font-bold uppercase tracking-[0.18em] text-cyan-100/50">
-            No signup · No download · Works in your browser · Free tier always available
+            No signup · No download · Works in your browser · Free to start
           </p>
         </div>
 
@@ -233,7 +233,7 @@ export default function Landing() {
                 title: "The Organism",
                 subtitle: "Voice → Beat, Live",
                 desc: "Say a rhythm into your mic. The Organism hears you and generates drums, bass, and melody in real time — no music knowledge needed. Your voice IS the instrument.",
-                badge: "Free, no limit",
+                badge: "Free",
                 href: "/organism",
                 cta: "Try it now →",
               },
@@ -614,7 +614,7 @@ export default function Landing() {
                 Start Making Music <span className="text-cyan-400">Right Now</span>
               </h2>
               <p className="text-xl text-white/60 max-w-2xl mx-auto">
-                No signup, no time limit. Press Wake and rap over a band that listens to you.
+                No signup. Press Wake and rap over a band that listens to you.
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-6">
                 <Link href="/organism">

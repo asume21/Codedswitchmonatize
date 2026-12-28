@@ -99,10 +99,6 @@ export default function ActivatePage() {
             <div className="space-y-2 pt-2">
               <div className="flex items-start gap-2 text-xs text-gray-400">
                 <Check className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
-                <span>Unlimited AI generations</span>
-              </div>
-              <div className="flex items-start gap-2 text-xs text-gray-400">
-                <Check className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
                 <span>Advanced studio features</span>
               </div>
               <div className="flex items-start gap-2 text-xs text-gray-400">

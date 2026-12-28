@@ -500,7 +500,7 @@ app.use((req, res, next) => {
     "/organism": {
       title: "The Organism: a band that follows your voice | CodedSwitch",
       description:
-        "A live band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no time limit, no signup needed.",
+        "A live band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no signup needed.",
     },
     "/pricing": {
       title: "Pricing — Plans & credits | CodedSwitch",

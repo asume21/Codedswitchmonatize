@@ -779,6 +779,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           <button
             type="button"
             aria-pressed={micOn}
+            title="The band hears your mic and plays along with you. You don't need it to record."
             onClick={handleToggleMic}
             style={{
               minWidth: 120,
@@ -793,7 +794,7 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
               textAlign: 'left',
             }}
           >
-            {micOn ? 'Listening' : 'Listen'}
+            {micOn ? 'Band listening' : 'Band listens'}
           </button>
 
           <LiveMicMonitor

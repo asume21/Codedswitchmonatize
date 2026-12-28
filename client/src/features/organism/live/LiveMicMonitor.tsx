@@ -15,7 +15,7 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
     setOn(false)
   }, [])
 
-  // It may be borrowing the Listen button's mic, which has just changed.
+  // It may be borrowing the Band listens button's mic, which has just changed.
   const inputSource = organism?.inputSource
   useEffect(() => stop, [inputSource, stop])
 
@@ -43,11 +43,11 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
     <button
       type="button"
       aria-pressed={on}
-      title="Hear your own mic, dry. Use headphones: on speakers it can feed back."
+      title="Hear your own mic in your headphones. Leave it off if your mixer already lets you hear yourself."
       onClick={() => (on ? stop() : void start())}
       style={style(on)}
     >
-      {on ? 'Hearing me' : 'Hear myself'}
+      {on ? 'Monitoring' : 'Monitor'}
     </button>
   )
 }

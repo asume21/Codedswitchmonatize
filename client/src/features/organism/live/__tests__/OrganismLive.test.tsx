@@ -236,13 +236,13 @@ describe('OrganismLive surface (Task 4)', () => {
 
   it('Listen toggles between the mic and the real autoGenerate source', () => {
     const { unmount } = render(<OrganismLive />)
-    fireEvent.click(screen.getByRole('button', { name: 'Listen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Band listens' }))
     expect(mockOrganism.setListening).toHaveBeenLastCalledWith(true)
     unmount()
 
     mockOrganism = createMockOrganism({ inputSource: 'mic' })
     render(<OrganismLive />)
-    fireEvent.click(screen.getByRole('button', { name: 'Listening' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Band listening' }))
     expect(mockOrganism.setListening).toHaveBeenLastCalledWith(false)
   })
   it('a slider drag reaches the band once, when it stops', () => {
