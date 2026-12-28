@@ -25,6 +25,22 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const player = { volume: 1, srcObject: null as MediaStream | null, play: vi.fn(async () => {}), pause: vi.fn() }
 vi.stubGlobal('Audio', vi.fn(function () { return player }))
 
+let leaks = false
+let tell: (state: string) => void = () => {}
+vi.mock('../audioContext', () => ({ getAudioContext: () => ({}), resumeAudioContext: async () => {} }))
+vi.mock('../micLeak', async () => {
+  const { openMic, RAW_VOICE } = await import('../micChoice')
+  return {
+    openLiveMic: vi.fn(() => openMic(RAW_VOICE)),
+    watchForLeak: (_s: unknown, _c: unknown, on: (state: string) => void) => {
+      tell = on
+      const leaking = leaks
+      leaks = false // the next one is opened cleaned
+      on(leaking ? 'leaks' : 'clean')
+      return () => {}
+    },
+  }
+})
 import { startMicMonitor, stopMicMonitor, isMonitorUsingSharedStream } from '../micMonitor'
 
 function fakeStream(label: string) {
@@ -92,6 +108,28 @@ describe('micMonitor', () => {
     stopMicMonitor()
     expect(player.pause).toHaveBeenCalled()
     expect(player.srcObject).toBeNull()
+  })
+
+  it('a headset that leaks the beat is never played raw', async () => {
+    const gum = vi.fn(async () => fakeStream('own'))
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: gum } })
+    leaks = true
+    await startMicMonitor(0.8, fakeStream('shared')) // its owner reopens it
+    expect(player.play).not.toHaveBeenCalled()
+    stopMicMonitor()
+    leaks = true
+    await startMicMonitor(0.8, null) // its own: reopened, then played
+    expect(gum).toHaveBeenCalledTimes(2)
+    expect(player.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes quiet while a beat that just started is checked', async () => {
+    await startMicMonitor(0.8, fakeStream('shared'))
+    player.pause.mockClear()
+    tell('checking')
+    expect(player.pause).toHaveBeenCalledTimes(1)
+    tell('clean')
+    expect(player.play).toHaveBeenCalledTimes(2)
   })
 
   it('turned off while the mic is still opening: the mic is let go', async () => {

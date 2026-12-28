@@ -26,20 +26,22 @@
  * voice went through the shared context, buffered deep so the beat never drops
  * out, and came back as an echo. A plain audio element plays a mic stream with
  * the device's own short delay, and keeps the one-AudioContext rule. The mic is
- * always RAW: echo cancellation hears the monitored voice as echo and warbles
- * it. MAX_LEVEL leaves the beat room, since nothing limits the two together.
+ * RAW: echo cancellation hears the monitored voice as echo and can warble it.
+ * The exception is a headset that leaks the beat into the mic (micLeak.ts). MAX_LEVEL leaves the beat room, since nothing limits the two together.
  *
  * CAVEAT: raw means headphones. On open speakers this can feed back; MAX_LEVEL
  * only bounds how loud. Tracked in docs/product-review.md "Target vs. Shipped".
  */
 
-import { openMic, RAW_VOICE } from './micChoice'
+import { getAudioContext, resumeAudioContext } from './audioContext'
+import { openLiveMic, watchForLeak } from './micLeak'
 
 const MAX_LEVEL = 0.6
 const level = (volume: number) => Math.max(0, Math.min(MAX_LEVEL, volume))
 
 let monitorStream: MediaStream | null = null
 let player: HTMLAudioElement | null = null
+let stopWatching = () => {}
 /** False when we are borrowing the analyser's stream — see stopMicMonitor. */
 let ownsStream = false
 
@@ -62,7 +64,8 @@ export async function startMicMonitor(
   mine.volume = level(volume)
   player = mine
 
-  const stream = shared ?? await openMic(RAW_VOICE)
+  void resumeAudioContext() // the headset check needs sound; this is still the tap
+  const stream = shared ?? await openLiveMic()
   if (player !== mine) { // turned off while the permission prompt was up
     if (!shared) stream.getTracks().forEach((t) => t.stop())
     return
@@ -70,10 +73,26 @@ export async function startMicMonitor(
   monitorStream = stream
   ownsStream = !shared
   mine.srcObject = stream
-  await mine.play()
+
+  // Silent until we know the headset does not leak: played back, a leak howls.
+  await new Promise<void>((resolve, reject) => {
+    const stop = watchForLeak(stream, getAudioContext(), (state) => {
+      if (player !== mine) return
+      if (state === 'clean') { mine.play().then(resolve, reject); return }
+      mine.pause()
+      if (state === 'checking') return
+      // A borrowed mic belongs to someone else: stay quiet until they reopen it.
+      if (shared) { resolve(); return }
+      stopMicMonitor()
+      startMicMonitor(volume, null).then(resolve, reject)
+    })
+    stopWatching = () => { stop(); resolve() }
+  })
 }
 
 export function stopMicMonitor(): void {
+  stopWatching()
+  stopWatching = () => {}
   if (player) {
     player.pause()
     player.srcObject = null

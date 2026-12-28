@@ -5,7 +5,8 @@
 
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
 import { recorderFormat } from '@/lib/micRecording';
-import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { openLiveMic } from '@/lib/micLeak';
+import { setMonitorVolume, startMicMonitor, stopMicMonitor } from '@/lib/micMonitor';
 
 export interface RecordingConfig {
   sampleRate: number;
@@ -49,7 +50,16 @@ let audioContext: AudioContext | null = null;
 let mediaStream: MediaStream | null = null;
 let mediaRecorder: MediaRecorder | null = null;
 let sourceNode: MediaStreamAudioSourceNode | null = null;
-let monitorGain: GainNode | null = null;
+let monitoring = false;
+
+/** Hearing yourself goes through the one monitor that checks the headset and has a ceiling. */
+function followMonitor(): void {
+  const wanted = Boolean(mediaStream && currentConfig.monitorInput);
+  if (wanted && !monitoring) void startMicMonitor(currentConfig.monitorVolume, mediaStream).catch(() => { /* recording goes on */ });
+  else if (wanted) setMonitorVolume(currentConfig.monitorVolume);
+  else if (monitoring) stopMicMonitor();
+  monitoring = wanted;
+}
 let isRecording = false;
 let isPaused = false;
 /** Goes up when the account changes: a recording begun before that is nobody's here. */
@@ -109,9 +119,7 @@ export async function measureLatency(): Promise<number> {
  */
 export function setRecordingConfig(config: Partial<RecordingConfig>) {
   currentConfig = { ...currentConfig, ...config };
-  if (monitorGain) {
-    monitorGain.gain.value = currentConfig.monitorInput ? currentConfig.monitorVolume : 0;
-  }
+  followMonitor();
   notify({});
 }
 
@@ -125,12 +133,9 @@ export async function startMonitoring(): Promise<void> {
   }
   await resumeAudioContext();
 
-  mediaStream = await openMic({ ...RAW_VOICE, channelCount: currentConfig.channels });
+  mediaStream = await openLiveMic({ channelCount: currentConfig.channels });
   sourceNode = audioContext.createMediaStreamSource(mediaStream);
-  monitorGain = audioContext.createGain();
-  monitorGain.gain.value = currentConfig.monitorInput ? currentConfig.monitorVolume : 0;
-  sourceNode.connect(monitorGain);
-  monitorGain.connect(audioContext.destination);
+  followMonitor();
   notify({});
 }
 
@@ -138,10 +143,8 @@ export async function startMonitoring(): Promise<void> {
  * Stop input monitoring.
  */
 export function stopMonitoring() {
-  if (monitorGain) {
-    monitorGain.disconnect();
-    monitorGain = null;
-  }
+  if (monitoring) stopMicMonitor();
+  monitoring = false;
   if (sourceNode) {
     sourceNode.disconnect();
     sourceNode = null;
@@ -171,16 +174,13 @@ export async function startRecording(
   await resumeAudioContext();
 
   if (!mediaStream) {
-    mediaStream = await openMic({ ...RAW_VOICE, channelCount: currentConfig.channels });
+    mediaStream = await openLiveMic({ channelCount: currentConfig.channels });
   }
 
   // Set up monitoring if enabled
   if (currentConfig.monitorInput && !sourceNode) {
     sourceNode = audioContext.createMediaStreamSource(mediaStream);
-    monitorGain = audioContext.createGain();
-    monitorGain.gain.value = currentConfig.monitorVolume;
-    sourceNode.connect(monitorGain);
-    monitorGain.connect(audioContext.destination);
+    followMonitor();
   }
 
   if (begun !== forgotten) { stopMonitoring(); return; }

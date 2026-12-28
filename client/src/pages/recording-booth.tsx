@@ -21,6 +21,7 @@ import { micErrorMessage, recorderFormat } from '@/lib/micRecording'
 import { setLiveMute, useLiveSession } from '@/features/organism/live/liveSession'
 import { registerAudioDebugSource } from '@/lib/audioDebugBridge'
 import { openMic, RAW_VOICE } from '@/lib/micChoice'
+import { openLiveMic } from '@/lib/micLeak'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -632,7 +633,7 @@ export default function RecordingBooth() {
   // ── Recording ─────────────────────────────────────────────────────────────────
 
   const doRecord = useCallback(async () => {
-    const micStream = await openMic(RAW_VOICE)
+    const micStream = await openLiveMic()
     micStreamRef.current = micStream
     startVuMeter(micStream)
 

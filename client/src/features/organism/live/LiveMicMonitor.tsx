@@ -22,15 +22,22 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
   // Another mic was picked: what is open is the old one.
   useEffect(() => onMicChosen(stop), [stop])
 
-  const start = async () => {
+  const start = useCallback(async () => {
     try {
-      await startMicMonitor(MONITOR_LEVEL, organism?.analysisEngine?.getStream() ?? null)
       setOn(true)
+      await startMicMonitor(MONITOR_LEVEL, organism?.analysisEngine?.getStream() ?? null)
     } catch (err) {
-      stopMicMonitor()
+      stop()
       onError(micErrorMessage(err))
     }
-  }
+  }, [organism?.analysisEngine, onError, stop])
+
+  // The headset leaks the beat into the mic, so the Organism reopened it cleaned.
+  const engine = organism?.analysisEngine
+  useEffect(() => {
+    if (!on) return
+    return engine?.onReopened(() => { stopMicMonitor(); void start() })
+  }, [on, start, engine])
 
   return (
     <button

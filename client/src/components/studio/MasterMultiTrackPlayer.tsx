@@ -61,7 +61,7 @@ import { GridOverlay } from './GridOverlay';
 import { TunerModal } from './TunerModal';
 import { MTPHeaderContainer } from './MTPHeaderContainer';
 import { getMixEngine, MixEngineState } from '@/lib/mixEngine';
-import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { openLiveMic } from '@/lib/micLeak';
 
 interface MidiNote {
   id: string;
@@ -1348,7 +1348,7 @@ export default function MasterMultiTrackPlayer() {
   // Start recording from microphone
   const startRecording = async () => {
     try {
-      const stream = await openMic(RAW_VOICE);
+      const stream = await openLiveMic();
       const mediaRecorder = new MediaRecorder(stream);
       mediaRecorderRef.current = mediaRecorder;
       recordedChunksRef.current = [];

@@ -28,7 +28,8 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { getAudioContext } from '@/lib/audioContext';
 import { recorderFormat } from '@/lib/micRecording';
-import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { openLiveMic } from '@/lib/micLeak';
+import { startMicMonitor, stopMicMonitor } from '@/lib/micMonitor';
 import { MicPicker } from './MicPicker';
 import { addBoothTake, useBoothTakes } from './boothTakesStore';
 import { takeTicket } from '@/lib/takeVault';
@@ -328,7 +329,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const inputGainNodeRef = useRef<GainNode | null>(null);
-  const monitorGainRef = useRef<GainNode | null>(null);
+  const monitoringRef = useRef(false);
   const recCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -393,7 +394,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   // the same clock — no drift between vocal recording and MIDI playback.
   const setupMic = useCallback(async (): Promise<boolean> => {
     try {
-      const stream = await openMic({ ...RAW_VOICE, channelCount: 1 });
+      const stream = await openLiveMic({ channelCount: 1 });
       streamRef.current = stream;
 
       // Use the SHARED AudioContext — same clock as the piano roll scheduler
@@ -417,13 +418,10 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       gainNode.connect(analyser);
       analyserRef.current = analyser;
 
-      // Monitor (optional) — routes mic through to speakers
+      // Hearing yourself: the shared monitor checks the headset and has a ceiling.
       if (monitorEnabled) {
-        const monGain = ctx.createGain();
-        monGain.gain.value = 0.8;
-        monitorGainRef.current = monGain;
-        gainNode.connect(monGain);
-        monGain.connect(ctx.destination);
+        monitoringRef.current = true;
+        void startMicMonitor(0.8, stream).catch(() => { /* recording goes on */ });
       }
 
       startMeterLoop();
@@ -442,8 +440,8 @@ export const StudioVocalRecorder: React.FC<Props> = ({
 
   const teardownMic = useCallback(() => {
     stopMeterLoop();
-    monitorGainRef.current?.disconnect();
-    monitorGainRef.current = null;
+    if (monitoringRef.current) stopMicMonitor();
+    monitoringRef.current = false;
     analyserRef.current?.disconnect();
     analyserRef.current = null;
     inputGainNodeRef.current?.disconnect();

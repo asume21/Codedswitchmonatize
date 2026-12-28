@@ -10,7 +10,7 @@ import { readSession } from '@/features/organism/lastTake';
 
 vi.mock('../audioContext', () => ({ getAudioContext: () => ({ sampleRate: 48000 }), resumeAudioContext: async () => {} }));
 const micStop = vi.hoisted(() => vi.fn());
-vi.mock('../micChoice', async (real) => ({ ...(await real<object>()), openMic: async () => ({ getTracks: () => [{ stop: micStop }] }) }));
+vi.mock('../micLeak', () => ({ openLiveMic: async () => ({ getTracks: () => [{ stop: micStop }] }) }));
 
 let table: Map<string, TakeRow>;
 const everything = () => JSON.stringify([...table.values()]);

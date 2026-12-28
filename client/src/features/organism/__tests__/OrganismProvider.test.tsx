@@ -18,6 +18,7 @@ vi.mock('../../../organism/analysis/AudioAnalysisEngine', () => ({
     start = vi.fn().mockResolvedValue(undefined)
     stop = vi.fn()
     getLastFrame = vi.fn().mockReturnValue(null)
+    onReopened = vi.fn().mockReturnValue(noop)
   },
 }))
 

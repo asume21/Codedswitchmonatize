@@ -9,7 +9,8 @@ import {
   DEFAULT_ANALYSIS_CONFIG,
 } from './types'
 import { getAudioContext, resumeAudioContext } from '../../lib/audioContext'
-import { onMicChosen, openMic, RAW_VOICE } from '../../lib/micChoice'
+import { onMicChosen } from '../../lib/micChoice'
+import { onMicLeak, openLiveMic } from '../../lib/micLeak'
 
 type MessagePayload = {
   type: 'frame'
@@ -40,6 +41,7 @@ export class AudioAnalysisEngine {
   private spectralAnalyzer!: SpectralAnalyzer
 
   private readonly callbacks: Set<AnalysisFrameCallback> = new Set()
+  private readonly reopened = new Set<() => void>()
 
   private running = false
   private stopFollowingChoice: () => void = () => {}
@@ -138,7 +140,8 @@ export class AudioAnalysisEngine {
     // calibrated against. Echo cancellation puts the device in call processing.
     // Beat bleed, the only reason to want this on an analysis path, is handled
     // by that adaptive threshold. See AudioAnalysisEngine.micProcessing.test.ts.
-    this.stream = await openMic({ ...RAW_VOICE, channelCount: 1 })
+    // A headset that leaks the beat into its own mic is the one exception (micLeak.ts).
+    this.stream = await openLiveMic({ channelCount: 1 })
 
     await resumeAudioContext()
     this.audioContext = getAudioContext()
@@ -186,11 +189,15 @@ export class AudioAnalysisEngine {
     }
 
     this.running = true
-    this.stopFollowingChoice = onMicChosen(() => {
+    const reopen = () => {
       this.stop()
-      void this.start().then(() => this.recalibrate())
-        .catch((err) => console.warn('[AudioAnalysisEngine] the chosen mic did not open:', err))
-    })
+      void this.start().then(() => {
+        this.recalibrate()
+        this.reopened.forEach((l) => l())
+      }).catch((err) => console.warn('[AudioAnalysisEngine] the mic did not reopen:', err))
+    }
+    const stops = [onMicChosen(reopen), onMicLeak(reopen)]
+    this.stopFollowingChoice = () => stops.forEach((stop) => stop())
   }
 
   stop(): void {
@@ -227,6 +234,12 @@ export class AudioAnalysisEngine {
     return () => {
       this.callbacks.delete(callback)
     }
+  }
+
+  /** getStream() is a new stream: the mic was reopened while listening. */
+  onReopened(callback: () => void): () => void {
+    this.reopened.add(callback)
+    return () => { this.reopened.delete(callback) }
   }
 
   isRunning(): boolean {

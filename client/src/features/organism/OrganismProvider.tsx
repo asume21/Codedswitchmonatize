@@ -5,7 +5,7 @@ import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
 import { keepLastTake, readLastTake } from './lastTake'
 import { onTakeOwner, takeOwner, takeTicket, ticketIsMine } from '../../lib/takeVault'
-import { openMic, RAW_VOICE } from '../../lib/micChoice'
+import { openLiveMic } from '../../lib/micLeak'
 import type {
   OrganismContextValue,
   OrganismInstrumentAssignments,
@@ -356,6 +356,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // Without it a preset swap would silently reset the band to steady, which is the
   // same shape as the texture-volume bug fixed in 801af915.
   const reactToVoiceEnabledRef = useRef(false)
+  /** The band plays as produced until someone is heard; an open mic alone changes nothing. */
+  const someoneHeardRef = useRef(false)
   // Loops Mode — play back loop packs instead of generating audio.
   const [loopsModeEnabled, setLoopsModeEnabledState] = useState(false)
   const loopsModeEnabledRef = useRef(false)
@@ -973,11 +975,17 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       const pState = performer.processFrame(frame)
       // Room noise is not a performance: until someone is heard, the beat plays as written.
       if (!presence.hears(frame)) {
-        if (following) orchestr?.clearPerformerState()
+        if (following) {
+          orchestr?.clearPerformerState()
+          orchestr?.setVoiceReactive(false)
+        }
         following = false
+        someoneHeardRef.current = false
         return
       }
+      if (!following) orchestr?.setVoiceReactive(reactToVoiceEnabledRef.current)
       following = true
+      someoneHeardRef.current = true
       processWowFrame(frame, pState)
       const now = performance.now()
       if (now - lastPerformerUIUpdate < 250) return
@@ -1007,7 +1015,16 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     else setIsRunning(false)
     setError(null)
 
+    // A reopened mic is a new stream; the lyrics were being taken from the old one.
+    const unsubReopened = input instanceof AudioAnalysisEngine ? input.onReopened(() => {
+      if (!transcriberRef.current?.getState().isActive) return
+      transcriberRef.current.stop()
+      transcriberRef.current.start()
+    }) : undefined
+
     return () => {
+      someoneHeardRef.current = false
+      unsubReopened?.()
       unsubPhysics()
       unsubPerformer()
       input.stop()
@@ -1393,7 +1410,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     orchestr.setTextureEnabled(textureEnabledRef.current)
     // Re-assert the voice mode: this runs after every preset swap and on
     // silent-start recovery, and a fresh orchestrator defaults to steady.
-    orchestr.setVoiceReactive(reactToVoiceEnabledRef.current)
+    orchestr.setVoiceReactive(reactToVoiceEnabledRef.current && someoneHeardRef.current)
   }, [])
 
   const seedSongRamp = useCallback((seedPhysics: PhysicsState) => {
@@ -2323,7 +2340,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       } else {
         // Raw (RAW_VOICE): right for headphones or a quiet room; on open speakers
         // the beat and the room are recorded too.
-        micStream = await openMic(RAW_VOICE)
+        micStream = await openLiveMic()
         ownsVocalStreamRef.current = true
         // Re-assert AudioContext after getUserMedia — Windows suspends it due to audio session contention
         try { await Tone.start() } catch { /* ignore */ }
@@ -3580,7 +3597,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     setReactToVoiceEnabledState(on)
     reactToVoiceEnabledRef.current = on
     reactiveRef.current?.setEnabled(on)
-    orchestrRef.current?.setVoiceReactive(on)
+    orchestrRef.current?.setVoiceReactive(on && someoneHeardRef.current)
     return true
   }, [handleSetInputSource])
 
@@ -3933,7 +3950,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       // velocity floor the moment the mic heard you — the switch half-worked.
       // Now it gates both, so OFF genuinely means the band plays through like a
       // produced beat.
-      orchestrRef.current?.setVoiceReactive(enabled)
+      orchestrRef.current?.setVoiceReactive(enabled && someoneHeardRef.current)
     },
     csblActive,
     auditionCsbl: (source: string) => {

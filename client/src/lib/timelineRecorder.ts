@@ -7,7 +7,7 @@
 
 import { audioBufferToWav } from '@/lib/stemExport';
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
-import { openMic, RAW_VOICE } from '@/lib/micChoice';
+import { openLiveMic } from '@/lib/micLeak';
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ export class TimelineRecorder {
 
   async requestPermission(): Promise<boolean> {
     try {
-      const stream = await openMic(RAW_VOICE);
+      const stream = await openLiveMic();
       // Stop the test stream immediately
       stream.getTracks().forEach(t => t.stop());
       this.setState({ hasPermission: true, error: null });
@@ -150,7 +150,7 @@ export class TimelineRecorder {
       this.sampleRate = this.audioContext.sampleRate;
 
       // Get mic stream
-      this.mediaStream = await openMic(RAW_VOICE);
+      this.mediaStream = await openLiveMic();
 
       // Connect: mic → analyser (for metering) + processor (for recording)
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
