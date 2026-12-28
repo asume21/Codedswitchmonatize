@@ -376,6 +376,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       } else {
         safeEngine.setStyle(nextStyle)
       }
+      // Another type of beat is another song: it opens on its intro.
+      safeEngine.fromTheTop()
     },
     [cancelSettling, root, safeEngine],
   )

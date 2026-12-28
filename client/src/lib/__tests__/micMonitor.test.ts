@@ -22,16 +22,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const destination = {}
-const gainNode = { gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() }
-const sourceNode = { connect: vi.fn(), disconnect: vi.fn() }
-const fakeCtx = {
-  destination,
-  createGain: vi.fn(() => gainNode),
-  createMediaStreamSource: vi.fn(() => sourceNode),
-}
-
-vi.mock('../audioContext', () => ({ getAudioContext: () => fakeCtx }))
+const player = { volume: 1, srcObject: null as MediaStream | null, play: vi.fn(async () => {}), pause: vi.fn() }
+vi.stubGlobal('Audio', vi.fn(function () { return player }))
 
 import { startMicMonitor, stopMicMonitor, isMonitorUsingSharedStream } from '../micMonitor'
 
@@ -81,13 +73,36 @@ describe('micMonitor', () => {
     expect(own.__track.stop).toHaveBeenCalled()
   })
 
-  it('turns echo cancellation ON when it must open its own stream to the speakers', async () => {
+  it('opens the mic raw: call processing warbles a voice you are hearing back', async () => {
     const gum = vi.fn(async () => fakeStream('own'))
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: gum } })
 
     await startMicMonitor(0.8, null)
 
     const constraints = gum.mock.calls[0][0] as { audio: Record<string, unknown> }
-    expect(constraints.audio.echoCancellation).toBe(true)
+    expect(constraints.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false })
+  })
+
+  it('plays the mic straight to the output, never loud enough to push the beat into clipping', async () => {
+    const shared = fakeStream('shared')
+    await startMicMonitor(5, shared)
+    expect(player.srcObject).toBe(shared)
+    expect(player.play).toHaveBeenCalledTimes(1)
+    expect(player.volume).toBe(0.6)
+    stopMicMonitor()
+    expect(player.pause).toHaveBeenCalled()
+    expect(player.srcObject).toBeNull()
+  })
+
+  it('turned off while the mic is still opening: the mic is let go', async () => {
+    const own = fakeStream('own')
+    let open: (s: MediaStream) => void = () => {}
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => new Promise<MediaStream>((r) => { open = r }) } })
+    const starting = startMicMonitor(0.8, null)
+    stopMicMonitor()
+    open(own)
+    await starting
+    expect(own.__track.stop).toHaveBeenCalled()
+    expect(player.play).not.toHaveBeenCalled()
   })
 })

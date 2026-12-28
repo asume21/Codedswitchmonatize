@@ -66,6 +66,7 @@ import { FreestyleReportCard }   from './FreestyleReportCard'
 import type { FreestyleReport }  from './FreestyleReportCard'
 import type { AnalysisFrame }    from '../../organism/analysis/types'
 import { ScaleSnapEngine }       from '../../organism/scale/ScaleSnapEngine'
+import { PerformerPresence } from '../../organism/audio/performerPresence'
 import { PerformerAnalyzer }    from '../../organism/audio/PerformerAnalyzer'
 import { SelfListenAnalyzer }   from '../../organism/audio/SelfListenAnalyzer'
 import type { PerformerState }  from '../../organism/audio/types'
@@ -962,12 +963,21 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     // input → performer analysis + optional Transport BPM sync. React state
     // updates stay slow; audio reactions still run from refs/engines.
     let lastPerformerUIUpdate = 0
+    const presence = new PerformerPresence()
+    let following = false
     const unsubPerformer = input.subscribe((frame) => {
       // Performer analysis (pitch/onset/energy) is only meaningful for a live mic.
       // Skip it for auto/preset playback — it's per-frame CPU that contributes to
       // the crackle/cutout on busy machines.
       if (inputSource !== 'mic') return
       const pState = performer.processFrame(frame)
+      // Room noise is not a performance: until someone is heard, the beat plays as written.
+      if (!presence.hears(frame)) {
+        if (following) orchestr?.clearPerformerState()
+        following = false
+        return
+      }
+      following = true
       processWowFrame(frame, pState)
       const now = performance.now()
       if (now - lastPerformerUIUpdate < 250) return

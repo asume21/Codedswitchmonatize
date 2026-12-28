@@ -209,14 +209,17 @@ export function changeLive(organism: LiveOrganism, { fx, ...change }: LiveChange
   const engine = createSafeEngineActions(organism)
   if (change.root !== undefined || change.scale) engine.setKeyScale(s.root, s.scale)
   if (change.swing !== undefined) engine.setSwing(s.swing)
-  if (change.style) engine.setStyle(s.style, s.bpm)
+  if (change.style) {
+    engine.setStyle(s.style, s.bpm)
+    engine.fromTheTop()
+  }
   else if (change.bpm !== undefined) engine.setBpm(s.bpm)
   if (change.density !== undefined) engine.setDensity(s.density)
   if (change.mutation !== undefined) engine.setMutationRate(s.mutation)
   if (fx) engine.setFx(s.fx)
 }
 
-/** Replace the beat that is playing. The one before stays on Last beat. */
+/** Replace the beat that is playing, from its intro. The one before stays on Last beat. */
 export function startNewTake(organism: LiveOrganism): void {
   keepPlayingBeat()
   // Loops are recorded in a key, so the band stays in theirs. Asleep, Wake rolls the key.
@@ -225,6 +228,7 @@ export function startNewTake(organism: LiveOrganism): void {
     createSafeEngineActions(organism).setKeyScale(root, getLiveSettings().scale)
   }
   organism.reimagine?.()
+  createSafeEngineActions(organism).fromTheTop()
 }
 
 /** Push every setting on the screen into the engine. */

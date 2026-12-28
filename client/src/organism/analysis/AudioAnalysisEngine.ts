@@ -17,6 +17,9 @@ type MessagePayload = {
   buffer: Float32Array
 }
 
+/** Someone already rapping when Listen goes on is not the room: they must still be heard. */
+const MAX_VOICE_THRESHOLD = 0.08
+
 export class AudioAnalysisEngine {
   private config: AnalysisConfig
   private audioContext: AudioContext | null = null
@@ -48,7 +51,7 @@ export class AudioAnalysisEngine {
   // set the threshold to 3.5× that floor. Rapping is always much louder than
   // beat bleed, so this keeps voiceActive false when the beat plays but you're
   // not rapping, and true when you are.
-  private readonly CALIBRATION_FRAMES = 60   // ~1.4s at typical frame rate
+  private readonly CALIBRATION_FRAMES = 60   // ~1.3s at 1024 samples a frame
   private calibrationFrames = 0
   private calibrationPeakRms = 0
   private adaptiveVoiceThreshold: number
@@ -144,7 +147,7 @@ export class AudioAnalysisEngine {
     // the analyzers will actually see — never the constant they were built with.
     this.syncSampleRate(this.audioContext.sampleRate)
 
-    await this.audioContext.audioWorklet.addModule('/organism/worklets/analysis-worklet-processor.js')
+    await this.audioContext.audioWorklet.addModule('/organism/worklets/analysis-worklet-processor.js?v=2')
 
     this.sourceNode = this.audioContext.createMediaStreamSource(this.stream)
     this.analyserNode = this.audioContext.createAnalyser()
@@ -154,6 +157,7 @@ export class AudioAnalysisEngine {
     this.workletNode = new AudioWorkletNode(
       this.audioContext,
       'analysis-worklet-processor',
+      { processorOptions: { frameSize: this.config.frameSize } },
     )
 
     this.sourceNode.connect(this.analyserNode)
@@ -294,12 +298,13 @@ export class AudioAnalysisEngine {
       if (this.calibrationFrames === this.CALIBRATION_FRAMES) {
         this.adaptiveVoiceThreshold = Math.max(
           this.config.voiceActivityThreshold,
-          this.calibrationPeakRms * 3.5,
+          Math.min(MAX_VOICE_THRESHOLD, this.calibrationPeakRms * 3.5),
         )
       }
     }
 
-    const voiceActive = rms > this.adaptiveVoiceThreshold
+    // Still learning the room: nothing counts as a voice yet.
+    const voiceActive = this.calibrationFrames >= this.CALIBRATION_FRAMES && rms > this.adaptiveVoiceThreshold
     const voiceConfidence = Math.min(1, rms / (this.adaptiveVoiceThreshold * 5))
 
     const frame: AnalysisFrame = {

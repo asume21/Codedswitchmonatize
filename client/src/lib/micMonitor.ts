@@ -21,24 +21,25 @@
  *      the one browser feature whose whole job is preventing that loop.
  *
  * So: prefer the stream the analyser already has (it is a single device open).
- * Only open our own as a fallback, and when we do, turn echo cancellation ON —
- * the rest of the codebase disables it for ANALYSIS and RECORDING, where it can
- * eat sustained notes, but this path is neither. It goes to the speakers.
  *
- * CAVEAT (2026-10-10): the analyser's stream is now RAW — its voice-call
- * processing was moving the interface gain and distorting the mix (see
- * AudioAnalysisEngine.micProcessing.test.ts). So a borrowed stream has NO echo
- * cancellation: monitor on headphones. On open speakers it can feed back.
- * Tracked in docs/product-review.md "Target vs. Shipped".
+ * 2026-12-27, on headphones: "it starts making all kinds of weird noises". The
+ * voice went through the shared context, buffered deep so the beat never drops
+ * out, and came back as an echo. A plain audio element plays a mic stream with
+ * the device's own short delay, and keeps the one-AudioContext rule. The mic is
+ * always RAW: echo cancellation hears the monitored voice as echo and warbles
+ * it. MAX_LEVEL leaves the beat room, since nothing limits the two together.
+ *
+ * CAVEAT: raw means headphones. On open speakers this can feed back; MAX_LEVEL
+ * only bounds how loud. Tracked in docs/product-review.md "Target vs. Shipped".
  */
 
-import { getAudioContext } from './audioContext'
-import { openMic } from './micChoice'
+import { openMic, RAW_VOICE } from './micChoice'
+
+const MAX_LEVEL = 0.6
+const level = (volume: number) => Math.max(0, Math.min(MAX_LEVEL, volume))
 
 let monitorStream: MediaStream | null = null
-let monitorSource: MediaStreamAudioSourceNode | null = null
-let monitorGain: GainNode | null = null
-let monitorCtx: AudioContext | null = null
+let player: HTMLAudioElement | null = null
 /** False when we are borrowing the analyser's stream — see stopMicMonitor. */
 let ownsStream = false
 
@@ -55,46 +56,36 @@ export async function startMicMonitor(
   volume: number,
   shared: MediaStream | null = null,
 ): Promise<void> {
-  if (monitorStream) return // already running
+  if (player) return // already running or opening
 
-  monitorCtx = getAudioContext()
+  const mine = new Audio() // not createElement: Kill All only knows these
+  mine.volume = level(volume)
+  player = mine
 
-  if (shared) {
-    monitorStream = shared
-    ownsStream = false
-  } else {
-    monitorStream = await openMic({
-      // ON, deliberately, and unlike every other mic open in this codebase.
-      // Those are analysis and recording paths where the processing damages the
-      // signal. This one plays into the room, so the loop is the bigger problem.
-      echoCancellation: true,
-      noiseSuppression: false,
-      autoGainControl: false,
-    })
-    ownsStream = true
+  const stream = shared ?? await openMic(RAW_VOICE)
+  if (player !== mine) { // turned off while the permission prompt was up
+    if (!shared) stream.getTracks().forEach((t) => t.stop())
+    return
   }
-
-  monitorSource = monitorCtx.createMediaStreamSource(monitorStream)
-  monitorGain = monitorCtx.createGain()
-  monitorGain.gain.value = volume
-  monitorSource.connect(monitorGain)
-  monitorGain.connect(monitorCtx.destination)
+  monitorStream = stream
+  ownsStream = !shared
+  mine.srcObject = stream
+  await mine.play()
 }
 
 export function stopMicMonitor(): void {
-  monitorGain?.disconnect()
-  monitorSource?.disconnect()
+  if (player) {
+    player.pause()
+    player.srcObject = null
+  }
   // Only stop tracks we opened. Stopping a borrowed stream would kill the
   // Organism's own mic input as a side effect of closing the monitor.
   if (ownsStream) monitorStream?.getTracks().forEach((t) => t.stop())
-  // Never close the shared AudioContext.
+  player = null
   monitorStream = null
-  monitorSource = null
-  monitorGain = null
-  monitorCtx = null
   ownsStream = false
 }
 
 export function setMonitorVolume(volume: number): void {
-  if (monitorGain) monitorGain.gain.value = volume
+  if (player) player.volume = level(volume)
 }

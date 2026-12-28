@@ -272,6 +272,19 @@ describe('OrganismLive surface (Task 4)', () => {
     expect(mockOrganism.reimagine).not.toHaveBeenCalled()
   })
 
+  it('another style and New take both start the song over from its intro, after the new beat is in', () => {
+    mockOrganism = createMockOrganism({ isRunning: true })
+    const { swapSubGenre, fromTheTop } = mockOrganism.orchestrator
+    const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder.slice(-1)[0]
+    render(<OrganismLive />)
+    fireEvent.change(screen.getByLabelText('Style'), { target: { value: 'pop-smoke' } })
+    expect(fromTheTop).toHaveBeenCalledTimes(1)
+    expect(order(fromTheTop)).toBeGreaterThan(order(swapSubGenre))
+    fireEvent.click(screen.getByRole('button', { name: 'New take' }))
+    expect(fromTheTop).toHaveBeenCalledTimes(2)
+    expect(order(fromTheTop)).toBeGreaterThan(order(mockOrganism.reimagine))
+  })
+
   it('Last beat starts the saved beat on its own key and tempo; Previous beat swaps it live', () => {
     localStorage.clear()
     const saved = { seed: 5, cast: 6, rolls: { drums: 1 }, band: { lead: 'piano' } }
