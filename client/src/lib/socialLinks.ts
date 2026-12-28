@@ -27,3 +27,6 @@ export function socialUrl(site: SocialSite, value: string | undefined): string |
     return null;
   }
 }
+
+/** Our Discord server. The invite never expires; if it is ever deleted, replace it here. */
+export const DISCORD_INVITE = 'https://discord.gg/eg3zvnwcTj';

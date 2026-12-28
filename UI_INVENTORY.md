@@ -782,7 +782,7 @@ Top-level state: `settings` (single object, useState, seeded from `DEFAULT_SETTI
 - Empty state: "Discover Producers" button (visual only, no navigation wired to Discover tab click handler shown).
 
 **ConnectionsTab:**
-- Grid of `PLATFORMS` (Discord, Twitter/X, Instagram, YouTube, Facebook) — each card shows Connected/Offline `Badge` (from `GET /api/social/connections`), and per-platform button: Discord → external link "Join Discord" (`https://discord.gg/AWcVpBVf`); others → "Connect" (`POST /api/social/connect {platform}`) or "Disconnect" (`DELETE /api/social/connect/:platform`) depending on connection state.
+- Grid of `PLATFORMS` (Discord, Twitter/X, Instagram, YouTube, Facebook) — each card shows Connected/Offline `Badge` (from `GET /api/social/connections`), and per-platform button: Discord → external link "Join Discord" (`https://discord.gg/eg3zvnwcTj`); others → "Connect" (`POST /api/social/connect {platform}`) or "Disconnect" (`DELETE /api/social/connect/:platform`) depending on connection state.
 - "Quick Share" section (visible only if ≥1 platform connected): 4 buttons — Share Beat / Share Melody / Code→Music / Share Project — each calls `connectMutation.mutate(firstConnectedPlatform)` (placeholder wiring, reuses connect mutation rather than an actual share action).
 
 **ChatTab:**

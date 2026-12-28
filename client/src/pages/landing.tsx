@@ -1,3 +1,4 @@
+import { DISCORD_INVITE } from "@/lib/socialLinks";
 import { MEMBERSHIP_TIER_INFO, type MembershipTierInfo, type MembershipTierKey } from "@shared/membershipTiers";
 import { Link } from "wouter";
 import { useState, useEffect } from "react";
@@ -656,7 +657,7 @@ export default function Landing() {
               </p>
               <div className="flex gap-4">
                 <Button variant="ghost" size="icon" className="text-white/40 hover:text-[#5865F2]" asChild>
-                  <a aria-label="Join our Discord" href="https://discord.gg/AWcVpBVf" target="_blank" rel="noopener noreferrer"><MessageCircle className="w-5 h-5" /></a>
+                  <a aria-label="Join our Discord" href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer"><MessageCircle className="w-5 h-5" /></a>
                 </Button>
               </div>
             </div>

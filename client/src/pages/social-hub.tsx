@@ -1,3 +1,4 @@
+import { DISCORD_INVITE } from "@/lib/socialLinks";
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,7 +39,7 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
 ];
 
 const PLATFORMS = [
-  { id: 'discord', name: 'Discord', icon: <MessageCircle className="h-5 w-5" />, description: 'Join the community on Discord', color: 'indigo-500', url: 'https://discord.gg/AWcVpBVf' },
+  { id: 'discord', name: 'Discord', icon: <MessageCircle className="h-5 w-5" />, description: 'Join the community on Discord', color: 'indigo-500', url: DISCORD_INVITE },
   { id: 'twitter', name: 'Twitter/X', icon: <Twitter className="h-5 w-5" />, description: 'Share your beats on Twitter', color: 'cyan' },
   { id: 'instagram', name: 'Instagram', icon: <Instagram className="h-5 w-5" />, description: 'Post your music to Instagram', color: 'pink' },
   { id: 'youtube', name: 'YouTube', icon: <Youtube className="h-5 w-5" />, description: 'Upload music videos', color: 'red' },
