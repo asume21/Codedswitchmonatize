@@ -31,6 +31,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      # The audio tests run the real ffmpeg, as the production image does.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Lint
         run: npm run lint
 
