@@ -43,8 +43,11 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 
 /** The band's mix as MIX track settings, so a beat sent there sits the way it did live. */
 export function mixForProject({ levels, fx, mix }: LiveSettings): Record<PerfRole, TrackMixFields & { volume: number }> {
+  const volume = (role: PerfRole) => 0.8 * levelToMultiplier(role, levels[role])
+  // A MIX track stops at 1. Past that, bring every part down together: the balance is what was chosen.
+  const fit = Math.min(1, 1 / Math.max(...MIX_ROLES.map(volume)))
   return Object.fromEntries(MIX_ROLES.map((role) => [role, {
-    volume: clamp(0.8 * levelToMultiplier(role, levels[role]), 0, 1),
+    volume: clamp(volume(role) * fit, 0, 1),
     pan: clamp(DEFAULT_MIX_CONFIG.channels[role].pan + mix[role].pan, -1, 1),
     lowEq: mix[role].low,
     highEq: mix[role].high,

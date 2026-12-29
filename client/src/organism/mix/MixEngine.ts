@@ -272,6 +272,11 @@ export class MixEngine {
     this.master.setGainDb(db)
   }
 
+  /** The Master slider: 0 dB is the tuned level. */
+  setMasterFaderDb(db: number): void {
+    this.master.setFaderDb(db)
+  }
+
   /** -1 (dark/warm) .. 0 (neutral) .. 1 (bright) master tone tilt. */
   setMasterBrightness(value: number): void {
     this.master.setBrightness(value)

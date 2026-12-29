@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { OState } from '../../../../organism/state/types'
 import {
   leadRiffGrid,
@@ -65,6 +65,20 @@ describe('liveModel (Task 3)', () => {
       expect(levelToMultiplier(role, DEFAULT_LEVELS[role])).toBeCloseTo(1, 5)
       expect(levelToMultiplier(role, 1)).toBeGreaterThan(1)
     }
+  })
+
+  it('every slider keeps getting louder all the way to 100%', () => {
+    const db = (gain: number) => 20 * Math.log10(gain)
+    for (const role of Object.keys(DEFAULT_LEVELS) as Array<keyof typeof DEFAULT_LEVELS>) {
+      const at = [0.7, 0.8, 0.9, 1].map((v) => db(levelToMultiplier(role, v)))
+      for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThan(1)
+      expect(at[3]).toBeGreaterThanOrEqual(6 - 1e-9)
+    }
+    const setMasterFaderDb = vi.fn()
+    const actions = createSafeEngineActions({ orchestrator: null, physicsEngine: null, mixEngine: { setMasterFaderDb } })
+    for (const v of [0.4, 0.8, 0.9, 1, NaN]) actions.setMasterLevel(v)
+    const heard = setMasterFaderDb.mock.calls.map(([v]) => v)
+    ;[-6.02, 0, 4.5, 9, 0].forEach((want, i) => expect(heard[i]).toBeCloseTo(want, 1))
   })
 
   it('Review Focus 5: tapTempo requires >=3 taps within 2.5s and clamps to 60–180 BPM', () => {

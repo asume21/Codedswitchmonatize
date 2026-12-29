@@ -26,6 +26,7 @@ export class MasterBus {
   private  hiCut2:     Tone.BiquadFilter // second half of its -24 dB rolloff
   private  compressor: Tone.Compressor
   private  saturator:  Tone.Distortion
+  private  fader:      Tone.Gain        // the player's Master slider; 0 dB is the tuned level
   private  limiter:    Tone.Limiter
   private  safetyClip: Tone.WaveShaper  // TRUE ceiling — catches the transients the limiter overshoots
   private  tapGain:    Tone.Gain        // final codec-safe output trim + audio-debug tap
@@ -76,6 +77,10 @@ export class MasterBus {
       wet:        saturationAmount * 0.2,
     })
 
+    // After the glue compressor, which would undo part of every move, and before
+    // the limiter, which keeps a loud setting from clipping.
+    this.fader    = new Tone.Gain(1)
+
     this.limiter  = new Tone.Limiter(limiterThreshDb)
 
     // TRUE ceiling. Tone.Limiter wraps a DynamicsCompressorNode — a compressor
@@ -108,7 +113,7 @@ export class MasterBus {
     this.tapGain  = new Tone.Gain(Tone.dbToGain(-2.5))
     this.analyser = new Tone.Analyser('waveform', 256)
 
-    // Signal chain: input → gain → EQ → hiCut → comp → sat → limiter → safetyClip → tap → analyser → destination
+    // Signal chain: input → gain → EQ → hiCut → comp → sat → fader → limiter → safetyClip → tap → analyser → destination
     this.input.connect(this.masterGain)
     this.masterGain.connect(this.lowShelf)
     this.lowShelf.connect(this.midCut)
@@ -117,7 +122,8 @@ export class MasterBus {
     this.hiCut.connect(this.hiCut2)
     this.hiCut2.connect(this.compressor)
     this.compressor.connect(this.saturator)
-    this.saturator.connect(this.limiter)
+    this.saturator.connect(this.fader)
+    this.fader.connect(this.limiter)
     this.limiter.connect(this.safetyClip)
     this.safetyClip.connect(this.tapGain)
     this.tapGain.connect(this.analyser)
@@ -151,6 +157,11 @@ export class MasterBus {
 
   setGainDb(db: number): void {
     this.masterGain.gain.rampTo(Tone.dbToGain(db), 0.05)
+  }
+
+  /** The Master slider: 0 dB is the tuned level. */
+  setFaderDb(db: number): void {
+    this.fader.gain.rampTo(Tone.dbToGain(db), 0.05)
   }
 
   /**
@@ -209,6 +220,7 @@ export class MasterBus {
     this.hiCut2.dispose()
     this.compressor.dispose()
     this.saturator.dispose()
+    this.fader.dispose()
     this.limiter.dispose()
     this.safetyClip.dispose()
     this.tapGain.dispose()

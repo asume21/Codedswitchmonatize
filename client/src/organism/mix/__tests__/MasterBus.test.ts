@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { createMixToneMock, mockGainRampTo, mockDispose } from './__mocks__/toneMixMock'
+import { createMixToneMock, mockConnect, mockGainRampTo, mockDispose } from './__mocks__/toneMixMock'
 
 vi.mock('tone', () => createMixToneMock())
 
@@ -28,6 +28,12 @@ describe('MasterBus', () => {
     expect(mockGainRampTo).toHaveBeenCalled()
   })
 
+  it('the Master slider sits after the compressor and before the limiter', () => {
+    const { saturator, fader, limiter } = bus as unknown as Record<string, unknown>
+    expect(mockConnect.mock.calls.some(([to], i) => to === fader && mockConnect.mock.contexts[i] === saturator)).toBe(true)
+    expect(mockConnect.mock.calls.some(([to], i) => to === limiter && mockConnect.mock.contexts[i] === fader)).toBe(true)
+  })
+
   it('saturation amount 0 → constructs without error', () => {
     vi.clearAllMocks()
     const bus0 = new MasterBus(0, -1.0, 0)
@@ -47,8 +53,8 @@ describe('MasterBus', () => {
 
   it('dispose() cleans up all nodes', () => {
     expect(() => bus.dispose()).not.toThrow()
-    // 13 nodes: input, masterGain, lowShelf, midCut, highShelf, hiCut x2 (-24 dB),
-    // compressor, saturator, safetyClip, limiter, tapGain, analyser
-    expect(mockDispose).toHaveBeenCalledTimes(13)
+    // 14 nodes: input, masterGain, lowShelf, midCut, highShelf, hiCut x2 (-24 dB),
+    // compressor, saturator, fader, safetyClip, limiter, tapGain, analyser
+    expect(mockDispose).toHaveBeenCalledTimes(14)
   })
 })

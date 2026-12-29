@@ -34,16 +34,15 @@ import type { InputSource, InputSourceType } from '../../organism/input/types'
 import { OrganismMode, type PhysicsState } from '../../organism/physics/types'
 import type { HipHopSubGenre } from '../../organism/state/MusicalState'
 import type { OrganismState }   from '../../organism/state/types'
-import type { MixMeterReading } from '../../organism/mix/types'
+import type { MixMeterReading, MixRole } from '../../organism/mix/types'
 import { DEFAULT_MIX_CONFIG } from '../../organism/mix/types'
 
 // A fader at 1.0 must land on the channel's CONFIGURED gain. Derive it from the
 // config — a retyped constant here silently overrides DEFAULT_MIX_CONFIG at
 // runtime (setChannelGainDb writes the Tone node, not the config object), which
 // is how the chords ended up ~22 dB below the band with nobody able to see it.
-const MELODY_BASE_DB = DEFAULT_MIX_CONFIG.channels.melody.gainDb
-const CHORD_BASE_DB  = DEFAULT_MIX_CONFIG.channels.chord.gainDb
-const DRUM_BASE_DB   = DEFAULT_MIX_CONFIG.channels.drum.gainDb
+const faderDb = (role: MixRole, volume: number) =>
+  volume <= 0 ? -60 : DEFAULT_MIX_CONFIG.channels[role].gainDb + 20 * Math.log10(volume)
 import type { SessionDNA }      from '../../organism/session/types'
 import type { TranscriptionState } from './FreestyleTranscriber'
 import { LiveFreestyleTranscriber } from './LiveFreestyleTranscriber'
@@ -339,11 +338,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   const [hatDensity,       setHatDensityState]  = useState(0.55)
   const [kickVelocity,     setKickVelocityState]= useState(0.82)
   const [drumsVolume,      setDrumsVolumeState] = useState(1.0)
-  const [bassVolume,       setBassVolumeState]  = useState(1.25)
-  const [melodyVolume,     setMelodyVolumeState]= useState(1.55)
+  const [bassVolume,       setBassVolumeState]  = useState(1.0)
+  const [melodyVolume,     setMelodyVolumeState]= useState(1.0)
   const [chordVolume,      setChordVolumeState] = useState(1.0)
   const [textureVolume,    setTextureVolumeState] = useState(1.0)
-  const textureVolumeRef = useRef(1.0)
   const [melodyFocusEnabled, setMelodyFocusEnabledState] = useState(false)
   const [textureEnabled,   setTextureEnabledState] = useState(true)
   const textureEnabledRef = useRef(true)
@@ -1397,6 +1395,24 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
   }, [])
 
+  /**
+   * The one way to set how loud a part is: its mixer channel, after that part's
+   * compressor. The generators' own multipliers stay at 1 and belong to the band
+   * (a drop, a spotlight), so a slider and a drop never multiply each other.
+   */
+  const setPartVolume = useCallback((role: MixRole, volume: number) => {
+    const orchestr = orchestrRef.current
+    mixRef.current?.setChannelGainDb(role, faderDb(role, volume))
+    const audible = volume > 0
+    switch (role) {
+      case 'drum': setDrumsVolumeState(volume); orchestr?.setDrumEnabled(audible); break
+      case 'bass': setBassVolumeState(volume); orchestr?.setBassEnabled(audible); break
+      case 'melody': setMelodyVolumeState(volume); orchestr?.setMelodyEnabled(audible); break
+      case 'chord': setChordVolumeState(volume); orchestr?.setChordEnabled(audible); break
+      case 'texture': setTextureVolumeState(volume); orchestr?.setTextureEnabled(audible); break
+    }
+  }, [])
+
   const applyStablePlaybackDefaults = useCallback(() => {
     const orchestr = orchestrRef.current
     if (!orchestr) return
@@ -1408,14 +1424,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     orchestr.setBeatModeEnabled(beatModeEnabledRef.current)
     orchestr.setFeaturedPerformance(featuredPerformanceRef.current)
     orchestr.setGrooveLocked(true)
-    // Respect the texture VOLUME, not just the enabled flag. Hardcoding 1 here
-    // meant there were two independent answers to "should texture be heard":
-    // textureEnabled (the on/off toggle) and textureVolume (what Solo zeroes,
-    // since solo is implemented as volume writes in OrganismCommandCenter). This
-    // runs at the end of every preset swap (line ~1800), so soloing Bass and then
-    // changing preset resurrected the pad at full level while the UI still showed
-    // Bass soloed — audible as a phantom second instrument under the solo.
-    orchestr.setTextureVolumeMultiplier(textureEnabledRef.current ? textureVolumeRef.current : 0)
+    // On or off only: the volume the player chose lives on the mixer channel,
+    // which a preset swap does not touch.
+    orchestr.setTextureVolumeMultiplier(textureEnabledRef.current ? 1 : 0)
     orchestr.setTextureEnabled(textureEnabledRef.current)
     // Re-assert the voice mode: this runs after every preset swap and on
     // silent-start recovery, and a fresh orchestrator defaults to steady.
@@ -2755,38 +2766,14 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
           const orch = orchestrRef.current
           if (!orch || typeof volume !== 'number') break
           const v = Math.max(0, Math.min(2, volume))
-          if (generator === 'bass') {
-            setBassVolumeState(v)
-            orch.setBassVolumeMultiplier(v)
-          } else if (generator === 'melody') {
-            setMelodyVolumeState(v)
-            orch.setMelodyVolumeMultiplier(v)
-          } else if (generator === 'hatDensity') {
+          if (generator === 'hatDensity') {
             setHatDensityState(v)
             orch.setHatDensityMultiplier(v)
           } else if (generator === 'kickVelocity') {
             setKickVelocityState(v)
             orch.setKickVelocityMultiplier(v)
-          } else if (generator === 'texture') {
-            // Sync React state + the ref like the four branches above do. Writing
-            // only the orchestrator left textureVolumeRef stale, and
-            // applyStablePlaybackDefaults() (called on every preset swap, silent-start
-            // recovery and Record) restores FROM that ref — so a preset swap silently
-            // reverted this AI mix decision to the last value the UI slider happened
-            // to set, with no visible change in the UI.
-            setTextureVolumeState(v)
-            textureVolumeRef.current = v
-            orch.setTextureVolumeMultiplier(v)
-          } else if (generator === 'chord') {
-            // State sync for the same reason. NOTE: chord volume still has two
-            // disjoint mechanisms — the UI setter writes the mix channel's dB gain
-            // (setChordVolume, ~line 3643) while this AI path writes the
-            // orchestrator's multiplier. They are not reconciled, so the fader cannot
-            // undo a multiplier the AI lowered. Deliberately NOT writing the mix dB
-            // here too: that would attenuate chord twice. Needs a decision on which
-            // mechanism owns chord level.
-            setChordVolumeState(v)
-            orch.setChordVolumeMultiplier(v)
+          } else if (generator === 'bass' || generator === 'melody' || generator === 'chord' || generator === 'texture') {
+            setPartVolume(generator, v)
           }
           break
         }
@@ -2826,7 +2813,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
           if (typeof articulationId === 'string') {
             orch.setMelodyArticulation(articulationId)
           }
-          orch.setMelodyVolumeMultiplier(Math.max(1, melodyVolumeRef.current) * 1.08)
+          orch.setMelodyVolumeMultiplier(1.08)
           orch.regenerateMelody()
           window.dispatchEvent(new CustomEvent('organism:melody-improved', {
             detail: (window as unknown as { __organismSnapshot?: unknown }).__organismSnapshot ?? null,
@@ -3038,8 +3025,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
           orch.setMelodyVolumeMultiplier(0)
           break
         case 'restore':
-          orch.setBassVolumeMultiplier(bassVolumeRef.current)
-          orch.setMelodyVolumeMultiplier(melodyVolumeRef.current)
+          orch.setBassVolumeMultiplier(1)
+          orch.setMelodyVolumeMultiplier(1)
           break
       }
     })
@@ -3125,15 +3112,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   // ── Call & Response Engine ──
   // Detects rapper pauses and boosts melody during gaps for natural call & response.
-  // Use refs for volume values so the callback closure doesn't force engine recreation.
-  const melodyVolumeRef = useRef(melodyVolume)
-  const bassVolumeRef = useRef(bassVolume)
   const callResponseEnabledRef = useRef(callResponseEnabled)
   const isRunningRef = useRef(isRunning)
   const isRecordingRef = useRef(isRecording)
   const dropDetectorEnabledRef = useRef(dropDetectorEnabled)
-  melodyVolumeRef.current = melodyVolume
-  bassVolumeRef.current = bassVolume
   callResponseEnabledRef.current = callResponseEnabled
   isRunningRef.current = isRunning
   isRecordingRef.current = isRecording
@@ -3155,11 +3137,11 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       if (state.phase === 'responding') {
         const cfg = engine.getConfig()
-        orch.setMelodyVolumeMultiplier(melodyVolumeRef.current * cfg.melodyBoost)
-        orch.setBassVolumeMultiplier(bassVolumeRef.current * cfg.bassReduction)
+        orch.setMelodyVolumeMultiplier(cfg.melodyBoost)
+        orch.setBassVolumeMultiplier(cfg.bassReduction)
       } else if (state.phase === 'cooldown' || state.phase === 'idle') {
-        orch.setMelodyVolumeMultiplier(melodyVolumeRef.current)
-        orch.setBassVolumeMultiplier(bassVolumeRef.current)
+        orch.setMelodyVolumeMultiplier(1)
+        orch.setBassVolumeMultiplier(1)
       }
     })
 
@@ -3868,41 +3850,11 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       setKickVelocityState(v)
       orchestrRef.current?.setKickVelocityMultiplier(v)
     },
-    setDrumsVolume: (v: number) => {
-      setDrumsVolumeState(v)
-      const db = v <= 0 ? -60 : DRUM_BASE_DB + 20 * Math.log10(v)
-      mixRef.current?.setChannelGainDb('drum', db)
-      orchestrRef.current?.setDrumEnabled(v > 0)
-    },
-    setBassVolume: (v: number) => {
-      setBassVolumeState(v)
-      orchestrRef.current?.setBassVolumeMultiplier(v)
-      orchestrRef.current?.setBassEnabled(v > 0)
-    },
-    setMelodyVolume: (v: number) => {
-      setMelodyVolumeState(v)
-      // Drive the melody CHANNEL gain — it governs BOTH the synth melody and the
-      // real-instrument loop player, which now route through this channel. The
-      // The offset is the channel's CONFIGURED level, so a fader at v=1 lands
-      // exactly on DEFAULT_MIX_CONFIG. It used to be hardcoded (+8) and had
-      // already drifted from the config (+3): setChannelGainDb writes the Tone
-      // node WITHOUT updating the config object, so the hardcoded base silently
-      // won while the config still *reported* its own value — every probe agreed
-      // with the config while the audio disagreed. Read the config; never retype it.
-      mixRef.current?.setChannelGainDb('melody', v <= 0 ? -60 : MELODY_BASE_DB + 20 * Math.log10(v))
-      orchestrRef.current?.setMelodyEnabled(v > 0)
-    },
-    setChordVolume: (v: number) => {
-      setChordVolumeState(v)
-      mixRef.current?.setChannelGainDb('chord', CHORD_BASE_DB + 20 * Math.log10(Math.max(0.001, v)))
-      orchestrRef.current?.setChordEnabled(v > 0)
-    },
-    setTextureVolume: (v: number) => {
-      setTextureVolumeState(v)
-      textureVolumeRef.current = v
-      orchestrRef.current?.setTextureVolumeMultiplier(v)
-      orchestrRef.current?.setTextureEnabled(v > 0)
-    },
+    setDrumsVolume: (v: number) => setPartVolume('drum', v),
+    setBassVolume: (v: number) => setPartVolume('bass', v),
+    setMelodyVolume: (v: number) => setPartVolume('melody', v),
+    setChordVolume: (v: number) => setPartVolume('chord', v),
+    setTextureVolume: (v: number) => setPartVolume('texture', v),
     setMelodyFocusEnabled: (enabled: boolean) => {
       setMelodyFocusEnabledState(enabled)
       orchestrRef.current?.setMelodyOnly(enabled)

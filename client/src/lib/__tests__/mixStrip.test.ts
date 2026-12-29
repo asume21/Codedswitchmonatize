@@ -80,6 +80,10 @@ describe('the live band in the mixer', () => {
     expect(sends('drum').room).toBe(0);
     expect(sends('chord').hall).toBe(0);
     const settings = defaultLiveSettings();
+    // Louder than a MIX track goes: the whole band comes down together, so drums stay 6 dB over their tuned level.
+    const loud = mixForProject({ ...settings, levels: { ...settings.levels, drum: 1 } });
+    expect(loud.drum.volume).toBeCloseTo(1, 5);
+    expect(loud.drum.volume / loud.bass.volume).toBeCloseTo(10 ** (6 / 20), 5);
     const dry = mixForProject({ ...settings, fx: { ...settings.fx, reverb: 0 } });
     expect(sends('chord', dry).room).toBe(0);
     expect(sends('texture', dry).room).toBe(sends('texture').room); // the slider never moves the pad

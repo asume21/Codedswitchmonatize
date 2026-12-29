@@ -7,7 +7,6 @@ import { OState } from '../../../organism/state/types'
 import { OrganismMode } from '../../../organism/physics/types'
 import type { HipHopSubGenre } from '../../../organism/state/MusicalState'
 import type { ChordEvent } from '../../../organism/generators/patterns/ChordProgressionBank'
-import { DEFAULT_MIX_CONFIG } from '../../../organism/mix/types'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../../../organism/generators/rap/typeBeats'
 import type { RapStyle } from '../../../organism/generators/rap/rapStyles'
 import type { PartMix } from '../../../organism/mix/partMix'
@@ -248,6 +247,18 @@ export function tapTempo(
   return { taps: nextTaps, bpm: clamped }
 }
 
+/** How much louder than its tuned level a slider is at 100%. */
+const TOP_DB: Record<PerfRole, number> = { drum: 6, bass: 6, chord: 9, melody: 9, texture: 9 }
+/** 80% is the tuned master. */
+export const DEFAULT_MASTER = 0.8
+const MASTER_TOP_DB = 9
+
+/** Above the tuned level every step adds the same dB, so the top of a slider is never dead. */
+function sliderGain(level01: number, tuned: number, topDb: number): number {
+  const v = Number.isFinite(level01) ? Math.max(0, Math.min(1, level01)) : tuned
+  return v <= tuned ? v / tuned : 10 ** (((v - tuned) / (1 - tuned)) * topDb / 20)
+}
+
 /**
  * Convert UI strip level (0..1) to a volume multiplier. Unity sits at the
  * strip's DEFAULT level, so an untouched mixer IS the ear-tuned mix; a shared
@@ -256,9 +267,7 @@ export function tapTempo(
  * True silence uses MixEngine.setChannelMuted().
  */
 export function levelToMultiplier(role: PerfRole, level01: number): number {
-  const unity = DEFAULT_LEVELS[role]
-  const safe = Number.isFinite(level01) ? Math.max(0, Math.min(1, level01)) : unity
-  return Math.max(0.01, safe / unity)
+  return Math.max(0.01, sliderGain(level01, DEFAULT_LEVELS[role], TOP_DB[role]))
 }
 
 export function filterCutoffKhzDisplay(cutoff01: number): string {
@@ -354,7 +363,7 @@ function makeDefaultScene(name: string, mode: ModeKey): LiveScene {
     density: 0.6,
     mutation: 0.25,
     levels: { ...DEFAULT_LEVELS },
-    master: 0.8,
+    master: DEFAULT_MASTER,
     fx: { ...DEFAULT_FX, drive: m.drive },
   }
 }
@@ -509,7 +518,7 @@ export interface SafeEngineTargets {
     setChannelMuted?: (role: PerfRole, muted: boolean) => void
     setPartMix?: (role: PerfRole, mix: PartMix) => void
     soloChannel?: (role: PerfRole | null) => void
-    setMasterGainDb?: (db: number) => void
+    setMasterFaderDb?: (db: number) => void
     setMasterDrive?: (v: number) => void
     setMasterFilter?: (v: number) => void
   } | null | undefined
@@ -547,10 +556,8 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
       targets.mixEngine?.soloChannel?.(role)
     },
     setMasterLevel(level01: number) {
-      const v = Math.max(0.001, Math.min(1, Number.isFinite(level01) ? level01 : 0.8))
-      // 0.8 is the tuned master level, not 0 dB (which is far hotter).
-      const db = DEFAULT_MIX_CONFIG.master.gainDb + 20 * Math.log10(v / 0.8)
-      targets.mixEngine?.setMasterGainDb?.(db)
+      const gain = Math.max(0.001, sliderGain(level01, DEFAULT_MASTER, MASTER_TOP_DB))
+      targets.mixEngine?.setMasterFaderDb?.(20 * Math.log10(gain))
     },
     setFx(fx: { reverb: number; delay: number; drive: number; cutoff: number }) {
       targets.orchestrator?.setReverbAmount?.(fx.reverb)

@@ -97,7 +97,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
     mixEngine: {
       setChannelMuted: vi.fn(),
       soloChannel: vi.fn(),
-      setMasterGainDb: vi.fn(),
+      setMasterFaderDb: vi.fn(),
       setMasterDrive: vi.fn(),
       setMasterFilter: vi.fn(),
     },
