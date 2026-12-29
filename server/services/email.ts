@@ -103,6 +103,46 @@ export async function sendConfirmEmail(email: string, link: string): Promise<boo
   }
 }
 
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+export interface NewsEmail {
+  subject: string;
+  /** Plain text; blank lines make paragraphs. */
+  text: string;
+  postalAddress: string;
+  /** The page with the unsubscribe button. */
+  stopPage: string;
+  /** Mail apps POST here when their own Unsubscribe button is pressed (RFC 8058). */
+  stopNow: string;
+}
+
+/** Call it through sendNews (lib/newsEmail.ts), which checks that the person wants news. */
+export async function sendNewsEmail(email: string, news: NewsEmail): Promise<boolean> {
+  if (!resend) return false;
+  const why = 'You get this because you asked for CodedSwitch news.';
+  const paragraphs = news.text.trim().split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
+  try {
+    const { error } = await resend.emails.send({
+      from: FROM_EMAIL,
+      replyTo: REPLY_TO,
+      to: email,
+      subject: news.subject.replace(/\s+/g, ' ').trim().slice(0, 150),
+      headers: {
+        'List-Unsubscribe': `<${news.stopNow}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      text: `${news.text.trim()}\n\n--\n${why}\nUnsubscribe: ${news.stopPage}\n${news.postalAddress}`,
+      html: `${paragraphs}<hr><p style="font-size:12px;color:#666">${why} <a href="${escapeHtml(news.stopPage)}">Unsubscribe</a><br>${escapeHtml(news.postalAddress)}</p>`,
+    });
+    if (error) console.error('News email failed:', error.name);
+    return !error;
+  } catch (err) {
+    console.error('News email failed:', err instanceof Error ? err.name : 'unknown');
+    return false;
+  }
+}
+
 /** No typed text goes in: strangers can type in anyone's address. */
 export async function sendSignupCode(email: string, code: string): Promise<boolean> {
   if (!resend) return false;

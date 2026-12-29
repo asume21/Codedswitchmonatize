@@ -100,6 +100,7 @@ const SongStructureLanding = React.lazy(() => import("@/pages/song-structure").c
 const DemoPage = React.lazy(() => import("@/pages/DemoPage").catch(() => ({ default: ChunkReloadFallback })));
 const PrivacyPage = React.lazy(() => import("@/pages/privacy").catch(() => ({ default: ChunkReloadFallback })));
 const ConfirmEmailPage = React.lazy(() => import("@/pages/confirm-email").catch(() => ({ default: ChunkReloadFallback })));
+const UnsubscribePage = React.lazy(() => import("@/pages/unsubscribe").catch(() => ({ default: ChunkReloadFallback })));
 const TermsPage = React.lazy(() => import("@/pages/terms").catch(() => ({ default: ChunkReloadFallback })));
 
 
@@ -312,6 +313,7 @@ function App() {
               <Route path="/demo" component={DemoPage} />
               <Route path="/privacy" component={PrivacyPage} />
               <Route path="/confirm-email" component={ConfirmEmailPage} />
+              <Route path="/unsubscribe" component={UnsubscribePage} />
               <Route path="/terms" component={TermsPage} />
               
               {/* ============================================

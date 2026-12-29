@@ -53,6 +53,12 @@ const SHARED: Partial<Options> = {
   validate: { xForwardedForHeader: false },
 };
 
+/**
+ * Mail companies unsubscribe people from a few shared addresses, many at once after a
+ * news email, and must never be turned away. Without a link we signed it does nothing.
+ */
+const isUnsubscribe = (req: Request) => req.originalUrl.split('?')[0] === '/api/auth/unsubscribe';
+
 // ── limiters ─────────────────────────────────────────────────────────────────
 
 /** Global: 400 req / 15 min per client (all /api/* routes except /api/auth). */
@@ -72,7 +78,8 @@ export const globalLimiter = rateLimit({
       path.startsWith('/api/reference-beats') ||
       path.startsWith('/api/organism/kits') ||
       path === '/api/sample-profiles' ||
-      path === '/api/auth/me'
+      path === '/api/auth/me' ||
+      isUnsubscribe(req)
     );
   },
   handler: jsonRateLimitHandler(
@@ -95,7 +102,7 @@ export const authLimiter = rateLimit({
   // This limiter is mounted at app.use("/api/auth", …), so inside it req.path is the
   // mount-relative "/me" (NOT "/api/auth/me"). Check originalUrl too in case the
   // mount point ever changes.
-  skip: (req) => req.path === '/me' || req.originalUrl.split('?')[0] === '/api/auth/me',
+  skip: (req) => req.path === '/me' || req.originalUrl.split('?')[0] === '/api/auth/me' || isUnsubscribe(req),
   handler: jsonRateLimitHandler(
     'Too many login attempts. Please wait a few minutes and try again.',
   ),

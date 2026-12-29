@@ -62,7 +62,7 @@ export default function PrivacyPage() {
               <li>Render dynamic, high-fidelity AI accompaniment tailored to your voice or vibe.</li>
               <li>Maintain and sync your studio settings, presets, and customized composition plans.</li>
               <li>Send email your account needs, such as the link that confirms your address.</li>
-              <li>Send news and offers, only if you ticked that box. You can turn it off in Settings at any time.</li>
+              <li>Send news and offers, only if you ticked that box. You can turn it off at any time, in Settings or with the unsubscribe link in each of those emails.</li>
               <li>Process billing, credits purchases, and manage subscription access tiers.</li>
               <li>Deliver community interactions, allowing you to showcase and share finished songs on the Social Hub.</li>
               <li>Monitor API performance, identify bugs, and ensure the security of the workstation.</li>

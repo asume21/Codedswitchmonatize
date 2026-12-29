@@ -7,6 +7,7 @@ import { grantTrialCredits } from "../middleware/trialCredits";
 import { signUserToken } from "../lib/jwt";
 import { errorLabel } from "../lib/errorLabel";
 import { confirmEmail, sendConfirmation } from "../lib/emailConfirm";
+import { stopNews, stopNewsPage } from "../lib/newsEmail";
 import { canSendEmail, sendSignupCode } from "../services/email";
 import { dropSignup, holdSignup, mayEmail, takeSignup } from "../lib/pendingSignup";
 import { requireAuth } from "../middleware/auth";
@@ -275,6 +276,26 @@ export function createAuthRoutes(storage: IStorage) {
     } catch {
       console.error("Confirming an email failed");
       res.status(500).json({ message: "Could not confirm it. Please try again." });
+    }
+  });
+
+  // The unsubscribe link in a news email. Opening it changes nothing, because mail
+  // scanners open links; it leads to the page with the button.
+  router.get("/unsubscribe", (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store").redirect(302, stopNewsPage(req.query.token));
+  });
+
+  // Pressed on that page (token in the body) or in a mail app (token in the address). No login.
+  router.post("/unsubscribe", async (req: Request, res: Response) => {
+    const token = req.query.token ?? req.body?.token;
+    try {
+      if (typeof token !== "string" || token.length > 2000 || !(await stopNews(storage, token))) {
+        return res.status(400).json({ message: "This link is incomplete." });
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Unsubscribing failed:", errorLabel(error));
+      res.status(500).json({ message: "Could not save that. Please try again." });
     }
   });
 
