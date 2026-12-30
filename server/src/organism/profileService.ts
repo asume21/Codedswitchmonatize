@@ -89,7 +89,7 @@ export const profileService = {
 
     // 2. Compute weighted profile (same algorithm as client ProfileEngine)
     const n = rows.length;
-    const weights = rows.map((_: unknown, i: number) => i + 1);
+    const weights = rows.map((_: unknown, i: number) => n - i); // newest first: the latest session counts most
     const weightSum = weights.reduce((a: number, b: number) => a + b, 0);
     const w = weights.map((wi: number) => wi / weightSum);
 

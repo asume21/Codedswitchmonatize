@@ -51,9 +51,11 @@ export const sessionService = {
       ON CONFLICT (session_id) DO UPDATE SET
         duration_ms = EXCLUDED.duration_ms,
         session_dna = EXCLUDED.session_dna
+      WHERE organism_sessions.user_id = EXCLUDED.user_id
       RETURNING id, session_id as "sessionId"
     `)
-    return result[0] as { id: string; sessionId: string }
+    // Nothing comes back when the id belongs to somebody else's session.
+    return (result[0] ?? null) as { id: string; sessionId: string } | null
   },
 
   async listByUser(userId: string, limit = 50) {

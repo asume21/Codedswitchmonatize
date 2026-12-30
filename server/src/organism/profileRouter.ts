@@ -1,7 +1,11 @@
 import { Router } from "express";
 import { profileService } from "./profileService";
+import { requireAuth } from "../../middleware/auth";
+import { onlyOwn } from "./onlyOwn";
 
 export const profileRouter = Router();
+profileRouter.use(requireAuth());
+profileRouter.param("userId", onlyOwn);
 
 // GET /api/organism/profile/:userId
 profileRouter.get("/:userId", async (req, res) => {

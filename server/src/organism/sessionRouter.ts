@@ -1,9 +1,13 @@
 import { Router } from "express";
 import { sessionService } from "./sessionService";
+import { requireAuth } from "../../middleware/auth";
+import { onlyOwn } from "./onlyOwn";
 import { makeAICall } from "../../services/grok";
 import { localAI } from "../../services/localAI";
 
 export const sessionRouter = Router();
+sessionRouter.use(requireAuth());
+sessionRouter.param("userId", onlyOwn);
 
 // Deterministic step-grid patterns per section. Used as a last-resort fallback
 // when both Ollama and Grok fail — keeps the Organism playing instead of halting.
@@ -27,10 +31,12 @@ function deterministicPatternFor(section: string): { kicks: number[]; snares: nu
 sessionRouter.post("/", async (req, res) => {
   try {
     const dna = req.body;
-    if (!dna.sessionId || !dna.userId) {
-      return res.status(400).json({ error: "Missing sessionId or userId" });
+    if (typeof dna?.sessionId !== "string" || !dna.sessionId || dna.sessionId.length > 100) {
+      return res.status(400).json({ error: "Missing sessionId" });
     }
-    const saved = await sessionService.save(dna);
+    // Always the signed-in person's: a userId in the body is somebody's claim.
+    const saved = await sessionService.save({ ...dna, userId: req.userId! });
+    if (!saved) return res.status(404).json({ error: "Session not found" });
     return res.status(201).json({ id: saved.id, sessionId: saved.sessionId });
   } catch (err) {
     console.error("[sessionRouter] POST error:", err);
