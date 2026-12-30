@@ -404,6 +404,18 @@ export async function runMigrations() {
     `;
     console.log('✅ Migration: user_api_keys table ensured');
 
+    // Migration: the four Organism scenes (server/routes/liveScenes.ts)
+    await sql`
+      CREATE TABLE IF NOT EXISTS live_scenes (
+        user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        slot INTEGER NOT NULL,
+        scene JSONB NOT NULL,
+        updated_at TIMESTAMP DEFAULT NOW(),
+        PRIMARY KEY (user_id, slot)
+      )
+    `;
+    console.log('✅ Migration: live_scenes table ensured');
+
     // Migration: organism_sessions table (Section 07 — Session Capture)
     await sql`
       CREATE TABLE IF NOT EXISTS organism_sessions (

@@ -12,6 +12,7 @@ import { VoiceGate } from './VoiceGate'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }      from './GeneratorBase'
 import { GeneratorName }      from './types'
+import { shiftChord }         from './shiftChord'
 import { TEXTURE_BY_MODE }    from './patterns/TexturePatternLibrary'
 import type { PhysicsState }  from '../physics/types'
 import type { OrganismState } from '../state/types'
@@ -258,7 +259,7 @@ export class TextureGenerator extends GeneratorBase {
         leadPocketed: this.leadPocketed,
         featured: this.featuredTexture,
       })
-      const pitches = [...new Set(voiced)]
+      const pitches = shiftChord([...new Set(voiced)], this.octaves, null)
       const notes = pitches.map((m) => Tone.Frequency(m, 'midi').toNote())
       const holdSec = hold * barSec
       emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity, pitches, voice: this.activeVoiceKey?.split(':')[1] })
@@ -317,6 +318,10 @@ export class TextureGenerator extends GeneratorBase {
       featured:   this.featuredTexture,
     }
   }
+
+  /** The Texture octave slider: whole octaves from the band's own voicing. */
+  setOctaves(octaves: number): void { this.octaves = octaves }
+  private octaves = 0
 
   setLeadPocketed(enabled: boolean): void {
     this.leadPocketed = enabled

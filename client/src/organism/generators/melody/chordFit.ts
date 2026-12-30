@@ -2,6 +2,8 @@
 // while the chords move under it, so each note is checked as it plays against
 // the chord sounding at that moment.
 
+import { PART_OCTAVES } from '@shared/partOctaves'
+
 const mod12 = (n: number): number => ((Math.round(n) % 12) + 12) % 12
 
 /** A half-step against a chord tone is a rub, not a colour: move the note onto
@@ -49,6 +51,16 @@ export function leadLift(midis: readonly number[], range: readonly [number, numb
   let lift = 0
   while (mean + lift < LEAD_CENTRE.low && fits(lift + 12)) lift += 12
   return lift
+}
+
+/** The Melody octave slider, in semitones. Whole octaves, so the tune is the
+ *  same, and never further than the instrument can play. */
+export function octaveShift(midis: readonly number[], range: readonly [number, number] | null, octaves: number): number {
+  let shift = Math.max(PART_OCTAVES.melody.min, Math.min(PART_OCTAVES.melody.max, Math.round(octaves) || 0)) * 12
+  if (!range || midis.length === 0) return shift
+  while (shift < 0 && Math.min(...midis) + shift < range[0]) shift += 12
+  while (shift > 0 && Math.max(...midis) + shift > range[1]) shift -= 12
+  return shift
 }
 
 /** The one note per phrase that may carry a flourish: the longest in its second

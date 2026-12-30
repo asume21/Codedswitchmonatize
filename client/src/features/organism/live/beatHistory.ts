@@ -61,8 +61,8 @@ function load(): PlayedBeat[] {
 }
 
 export function recordBeat(beat: BeatRecipe, settings: LiveSettings): void {
-  const { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted, mix } = settings
-  const played: PlayedBeat = { beat, settings: { mode, style, bpm, root, scale, swing, density, mutation, levels, master, fx, muted, mix } }
+  const { mode, style, bpm, root, scale, swing, density, noteLength, octaves, mutation, levels, master, fx, muted, mix } = settings
+  const played: PlayedBeat = { beat, settings: { mode, style, bpm, root, scale, swing, density, noteLength, octaves, mutation, levels, master, fx, muted, mix } }
   const beats = load() // another tab may have added some
   const at = beats.findIndex((b) => b.beat.seed === beat.seed)
   if (at === -1) beats.unshift(played)

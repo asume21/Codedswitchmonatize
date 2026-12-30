@@ -9,23 +9,9 @@ import {
   tapTempo,
   levelToMultiplier,
   DEFAULT_LEVELS,
-  loadScenes,
-  saveScenes,
   cloneDefaultScenes,
   createSafeEngineActions,
-  sceneStorageKey,
 } from '../liveModel'
-
-function makeFakeStorage(initial: Record<string, string> = {}) {
-  const map = new Map<string, string>(Object.entries(initial))
-  return {
-    map,
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      map.set(k, v)
-    },
-  }
-}
 
 describe('liveModel (Task 3)', () => {
   it('computes stateCells tones accurately for dormant and active states', () => {
@@ -105,33 +91,6 @@ describe('liveModel (Task 3)', () => {
     const reset = tapTempo(slow.taps, 7000)
     expect(reset.taps).toEqual([7000])
     expect(reset.bpm).toBeNull()
-  })
-
-  it('Review Focus 4: loadScenes ignores another user key, malformed JSON, out-of-range numbers, and guests never write', () => {
-    const scenesA = cloneDefaultScenes()
-    scenesA[0].name = 'User A Custom'
-    scenesA[0].bpm = 155
-
-    const storage = makeFakeStorage()
-    expect(saveScenes('user-a', scenesA, storage)).toBe(true)
-
-    // Guest cannot write and always gets defaults
-    expect(saveScenes(null, scenesA, storage)).toBe(false)
-    expect(loadScenes(null, storage)[0].name).toBe('Cypher')
-
-    // User B does NOT read User A's scenes
-    expect(loadScenes('user-b', storage)[0].name).toBe('Cypher')
-    expect(loadScenes('user-a', storage)[0].name).toBe('User A Custom')
-
-    // Malformed JSON -> defaults
-    const badJson = makeFakeStorage({ [sceneStorageKey('user-a')]: '{bad json' })
-    expect(loadScenes('user-a', badJson)[0].bpm).toBe(142)
-
-    // Out-of-range numbers (bpm: 9999) -> defaults
-    const outOfRange = cloneDefaultScenes()
-    ;(outOfRange[0] as any).bpm = 9999
-    const hostileBpm = makeFakeStorage({ [sceneStorageKey('user-a')]: JSON.stringify(outOfRange) })
-    expect(loadScenes('user-a', hostileBpm)[0].bpm).toBe(142)
   })
 
   it('Review Focus 1: safe engine actions no-op cleanly when engines are null before first Wake', () => {

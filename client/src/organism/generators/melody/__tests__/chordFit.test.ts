@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HarmonyTimeline, flourishIndex, leadLift, settleOnChord } from '../chordFit'
+import { HarmonyTimeline, flourishIndex, leadLift, octaveShift, settleOnChord } from '../chordFit'
 
 const Fm = new Set([5, 8, 0])
 
@@ -27,6 +27,18 @@ describe('HarmonyTimeline', () => {
     const h = new HarmonyTimeline()
     h.set(0, [60]); h.set(768, [61]); h.set(768, [62])
     expect([...h.at(800)!]).toEqual([2])
+  })
+})
+
+describe('octaveShift', () => {
+  const guitar = [40, 84] as const
+  it('moves the whole tune by octaves, and stops at the end of the instrument', () => {
+    expect(octaveShift([70, 74, 77], guitar, 0)).toBe(0)
+    expect(octaveShift([70, 74, 77], guitar, -1)).toBe(-12)
+    expect(octaveShift([70, 74, 77], guitar, -2)).toBe(-24)
+    expect(octaveShift([58, 62], guitar, -2)).toBe(-12)
+    expect(octaveShift([70, 74, 77], guitar, 1)).toBe(0)
+    expect(octaveShift([70], null, -99)).toBe(-24)
   })
 })
 

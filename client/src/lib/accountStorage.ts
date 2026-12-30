@@ -29,6 +29,7 @@ export const ACCOUNT_LOCAL_KEYS: readonly string[] = [
   'generatedMusicData',
   'lyricLabCurrentLyrics',
   'organism:beatHistory',
+  'organism:liveScenes',
   'organism:recentBeats',
   'organism:savedSessions:meta',
   'pack-generator-favorites',

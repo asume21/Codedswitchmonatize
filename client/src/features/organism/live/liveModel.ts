@@ -9,6 +9,8 @@ import type { HipHopSubGenre } from '../../../organism/state/MusicalState'
 import type { ChordEvent } from '../../../organism/generators/patterns/ChordProgressionBank'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../../../organism/generators/rap/typeBeats'
 import type { RapStyle } from '../../../organism/generators/rap/rapStyles'
+import { NORMAL_OCTAVES, readOctave, type OctavePart, type PartOctaves } from '@shared/partOctaves'
+import { DEFAULT_NOTE_LENGTH } from '../../../organism/generators/freeplay/noteLength'
 import type { PartMix } from '../../../organism/mix/partMix'
 import type { PerfNote, PerfRole } from '../../../organism/performance/performanceStream'
 
@@ -329,6 +331,10 @@ export interface LiveScene {
   scale: ScaleKey
   swing: number
   density: number
+  /** 0.5 is the notes as written. */
+  noteLength: number
+  /** Whole octaves up or down from where the band puts each part. */
+  octaves: PartOctaves
   mutation: number
   levels: Record<PerfRole, number>
   master: number
@@ -361,6 +367,8 @@ function makeDefaultScene(name: string, mode: ModeKey): LiveScene {
     scale: m.scale,
     swing: m.swing,
     density: 0.6,
+    noteLength: DEFAULT_NOTE_LENGTH,
+    octaves: { ...NORMAL_OCTAVES },
     mutation: 0.25,
     levels: { ...DEFAULT_LEVELS },
     master: DEFAULT_MASTER,
@@ -417,6 +425,7 @@ export function readScene(raw: unknown, fallbackName: string): LiveScene | null 
   if (!isUnitNumber(fx.reverb) || !isUnitNumber(fx.delay) || !isUnitNumber(fx.drive) || !isUnitNumber(fx.cutoff)) {
     return null
   }
+  const oct = o.octaves as Record<string, unknown> | null | undefined
   const mode = o.mode as ModeKey
   const style = toTypeBeatId(o.style) ?? MODE_CELLS[mode].defaultStyle
   const name =
@@ -433,6 +442,15 @@ export function readScene(raw: unknown, fallbackName: string): LiveScene | null 
     scale: o.scale as ScaleKey,
     swing: o.swing,
     density: o.density,
+    // Scenes and beats saved before this slider played as written.
+    noteLength: isUnitNumber(o.noteLength) ? o.noteLength : DEFAULT_NOTE_LENGTH,
+    octaves: {
+      bass: readOctave('bass', oct?.bass),
+      chord: readOctave('chord', oct?.chord),
+      // Beats kept while only the melody had a slider.
+      melody: readOctave('melody', oct ? oct.melody : o.melodyOctave),
+      texture: readOctave('texture', oct?.texture),
+    },
     mutation: o.mutation,
     levels: {
       drum: lv.drum,
@@ -448,50 +466,6 @@ export function readScene(raw: unknown, fallbackName: string): LiveScene | null 
       drive: fx.drive,
       cutoff: fx.cutoff,
     },
-  }
-}
-
-export function sceneStorageKey(userId: string): string {
-  return `organism-live-scenes:${userId}`
-}
-
-export function loadScenes(
-  userId: string | null | undefined,
-  storage?: Pick<Storage, 'getItem'> | null,
-): LiveScene[] {
-  if (!userId || typeof userId !== 'string' || !userId.trim() || !storage) {
-    return cloneDefaultScenes()
-  }
-  try {
-    const raw = storage.getItem(sceneStorageKey(userId))
-    if (!raw || raw.length > 16_384) return cloneDefaultScenes()
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed) || parsed.length !== 4) return cloneDefaultScenes()
-    const validated: LiveScene[] = []
-    for (let i = 0; i < 4; i++) {
-      const s = readScene(parsed[i], DEFAULT_SCENES[i].name)
-      if (!s) return cloneDefaultScenes()
-      validated.push(s)
-    }
-    return validated
-  } catch {
-    return cloneDefaultScenes()
-  }
-}
-
-export function saveScenes(
-  userId: string | null | undefined,
-  scenes: readonly LiveScene[],
-  storage?: Pick<Storage, 'setItem'> | null,
-): boolean {
-  // Guests use defaults only, never write to shared browser storage
-  if (!userId || typeof userId !== 'string' || !userId.trim() || !storage) return false
-  if (!Array.isArray(scenes) || scenes.length !== 4) return false
-  try {
-    storage.setItem(sceneStorageKey(userId), JSON.stringify(scenes))
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -513,6 +487,8 @@ export interface SafeEngineTargets {
     setLiveSwing?: (swing: number | null) => void
     fromTheTop?: () => void
     setDensityAmount?: (amount: number) => void
+    setNoteLength?: (amount: number) => void
+    setPartOctaves?: (part: OctavePart, octaves: number) => void
   } | null | undefined
   mixEngine: {
     setChannelMuted?: (role: PerfRole, muted: boolean) => void
@@ -577,6 +553,13 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
     /** How much the band plays; 0.6 is the beat as written. */
     setDensity(density01: number) {
       targets.orchestrator?.setDensityAmount?.(density01)
+    },
+    /** How long the chords and lead ring; 0.5 is as written. */
+    setNoteLength(length01: number) {
+      targets.orchestrator?.setNoteLength?.(length01)
+    },
+    setOctave(part: OctavePart, octaves: number) {
+      targets.orchestrator?.setPartOctaves?.(part, octaves)
     },
     setSwing(swing01: number) {
       targets.orchestrator?.setLiveSwing?.(Math.max(0, Math.min(MAX_SWING, swing01)))

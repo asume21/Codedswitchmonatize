@@ -5,10 +5,12 @@
  * MAKE used to reset the controls to defaults while the engine kept playing the
  * old mutes and levels, so the screen lied when you came back.
  */
+import { NORMAL_OCTAVES, OCTAVE_PARTS, type PartOctaves } from '@shared/partOctaves'
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { freshOnly, rememberUsed } from '../../../organism/generators/rap/recentBeats'
+import { DEFAULT_NOTE_LENGTH } from '../../../organism/generators/freeplay/noteLength'
 import { getPlayingBeat, onPlayingBeat, queueBeat } from '../../../organism/generators/playingBeat'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 import { readBandMix, type BandMix } from './bandMix'
@@ -33,6 +35,8 @@ export interface LiveSettings {
   scale: ScaleKey
   swing: number
   density: number
+  noteLength: number
+  octaves: PartOctaves
   mutation: number
   levels: Record<PerfRole, number>
   master: number
@@ -54,6 +58,8 @@ export function defaultLiveSettings(startMode: ModeKey = 'heat'): LiveSettings {
     scale: spec.scale,
     swing: spec.swing,
     density: 0.6,
+    noteLength: DEFAULT_NOTE_LENGTH,
+    octaves: { ...NORMAL_OCTAVES },
     mutation: 0.25,
     levels: { ...DEFAULT_LEVELS },
     master: 0.8,
@@ -243,6 +249,8 @@ export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void
   engine.setStyle(s.style, s.bpm)
   engine.setBpm(s.bpm)
   engine.setDensity(s.density)
+  engine.setNoteLength(s.noteLength)
+  for (const part of OCTAVE_PARTS) engine.setOctave(part, s.octaves[part])
   engine.setMutationRate(s.mutation)
   for (const role of Object.keys(s.levels) as PerfRole[]) {
     applyStripLevel(organism, role, s.levels[role])

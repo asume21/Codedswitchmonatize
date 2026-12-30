@@ -9,6 +9,7 @@ import { buildFreeplayCompPlan } from './freeplay/ChordImproviser'
 import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey } from './freeplay/utils'
 import { slotsToDur, compVoicingForHit } from './freeplay/score'
 import { logPart } from './partLog'
+import { shiftChord } from './shiftChord'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }  from './GeneratorBase'
 import { VoiceGate } from './VoiceGate'
@@ -26,6 +27,7 @@ import { getTechnique, DEFAULT_TECHNIQUE_ID, defaultTechniqueForMode } from '../
 import type { TechniqueContext } from '../techniques/types'
 import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
 import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
+import { DEFAULT_NOTE_LENGTH, setNoteLength } from './freeplay/noteLength'
 import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import { retirePart } from './partLifecycle'
@@ -658,6 +660,17 @@ export class ChordGenerator extends GeneratorBase {
   }
   private partAmount = DEFAULT_HAT_AMOUNT
 
+  /** The Note length slider (0..1, as written in the middle). See noteLength.ts. */
+  setNoteLength(amount: number, barsPerChord: number): void {
+    if (amount === this.noteLength && barsPerChord === this.barsPerChord) return
+    const heard = amount !== this.noteLength || amount > DEFAULT_NOTE_LENGTH
+    this.noteLength = amount
+    this.barsPerChord = barsPerChord
+    if (heard) this.conductorChordDirty = true
+  }
+  private noteLength = DEFAULT_NOTE_LENGTH
+  private barsPerChord = 2
+
   private rebuildPart(reason = 'unknown'): boolean {
     this.lastRebuildReason = reason
     if (this._loopMode) return false
@@ -901,10 +914,10 @@ export class ChordGenerator extends GeneratorBase {
 
     // TANK BUILD: cap at 20 chord events — more floods the scheduler
     const cappedEvents = events.length > 20 ? events.slice(0, 20) : events
-    const quantizedEvents = setPartAmount(
+    const quantizedEvents = setNoteLength(setPartAmount(
       cappedEvents.map((event) => ({ ...event, time: quantizeGridTime(event.time, loopBars) })),
       this.partAmount, sixteenthsOf, true,
-    ).map((event, hitIndex) => ({ ...event, hitIndex }))
+    ), this.noteLength, sixteenthsOf, this.barsPerChord, true).map((event, hitIndex) => ({ ...event, hitIndex }))
 
     const startAt = getLivePartStart(this.hasStartedPlayback)
 
@@ -954,9 +967,9 @@ export class ChordGenerator extends GeneratorBase {
       const instrumentNotes = this.currentPerformer
         ? conformChordToInstrument(event.notes, this.currentPerformer)
         : event.notes
-      const playableNotes = this.leadPocketed
+      const playableNotes = this.inOctave(this.leadPocketed
         ? pocketChordBelowLead(instrumentNotes)
-        : instrumentNotes
+        : instrumentNotes)
 
       // ── Technique dispatch ─────────────────────────────────────────
       // Authored mode may redistribute a chord hit into a named technique
@@ -1016,8 +1029,8 @@ export class ChordGenerator extends GeneratorBase {
           let midi = 0
           try { midi = Tone.Frequency(f.note).toMidi() } catch { /* leave 0 */ }
           const role =
-            midi === topNote      ? 1.18 :   // the line the ear follows
-            midi === leftHandRoot ? 1.0  :   // anchor — present, not loud
+            midi === topNote + this.octaves * 12 ? 1.18 :   // the line the ear follows
+            midi === leftHandRoot + this.octaves * 12 ? 1.0  :   // anchor — present, not loud
                                     0.82     // inner voices get out of the way
           const noteVel = Math.min(1.0, Math.max(0.1, vel * f.velocityScale * role))
           const schedT = Math.max(0, time + f.timeOffset + pocketOffset)
@@ -1067,6 +1080,16 @@ export class ChordGenerator extends GeneratorBase {
 
   getPhraseVariation(): number { return this.phraseVariation }
 
+  /** The Chords octave slider: whole octaves from the band's own voicing. */
+  setOctaves(octaves: number): void { this.octaves = octaves }
+  private octaves = 0
+
+  private inOctave(notes: string[]): string[] {
+    if (this.octaves === 0) return notes
+    const midis = notes.map(noteToMidi).filter((m): m is number => m !== null)
+    return shiftChord(midis, this.octaves, this.currentPerformer?.range ?? null).map(midiToNote)
+  }
+
   onSectionChange(sectionName: string, aiTechnique?: string): void {
     // Phase 4: progression rotation moved to the Orchestrator (which calls
     // conductor.pickNewProgression() on section boundaries — see
@@ -1108,9 +1131,9 @@ export class ChordGenerator extends GeneratorBase {
     const inner = getConductor().currentVoicing().inner
     if (inner.length === 0) return
     const notes = inner.map((m) => Tone.Frequency(m, 'midi').toNote())
-    const playable = this.currentPerformer
+    const playable = this.inOctave(this.currentPerformer
       ? conformChordToInstrument(notes, this.currentPerformer)
-      : notes
+      : notes)
     const voice = this.getActiveVoice()
     const vel = Math.max(0.05, Math.min(1, velocity))
     try { voice.triggerAttackRelease(playable, '8n', Math.max(0, time), vel) }

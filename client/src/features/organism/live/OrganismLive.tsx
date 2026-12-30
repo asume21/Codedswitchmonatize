@@ -1,3 +1,4 @@
+import type { OctavePart } from '@shared/partOctaves'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { connectMidi, midiNoteName, useMidiDevices } from '@/lib/midi/midiInput'
 import * as Tone from 'tone'
@@ -25,9 +26,7 @@ import {
   styleForFamily,
   chordLabel,
   createSafeEngineActions,
-  loadScenes,
   meterDbToPercent,
-  saveScenes,
   sectionIndex,
   stateCells,
   tapTempo,
@@ -55,6 +54,7 @@ import { mixForProject } from './bandMix'
 import { LiveVisualizer } from './LiveVisualizer'
 import { LiveMicMonitor } from './LiveMicMonitor'
 import { LiveMicSign } from './LiveMicSign'
+import { nameForStore, useLiveScenes } from './sceneStore'
 import { MicPicker } from '../../../components/studio/MicPicker'
 import { LiveMixer } from './LiveMixer'
 import { LiveTake, RecordClock } from './LiveTake'
@@ -104,15 +104,15 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   const [scale, setScale] = useLiveSetting('scale')
   const [swing, setSwing] = useLiveSetting('swing')
   const [density, setDensity] = useLiveSetting('density')
+  const [noteLength, setNoteLength] = useLiveSetting('noteLength')
+  const [octaves, setOctaves] = useLiveSetting('octaves')
   const [mutation, setMutation] = useLiveSetting('mutation')
   const [levels, setLevels] = useLiveSetting('levels')
   const [master, setMaster] = useLiveSetting('master')
   const [muted, setMuted] = useLiveSetting('muted')
   const [solo, setSolo] = useLiveSetting('solo')
   const [fx, setFx] = useLiveSetting('fx')
-  const [scenes, setScenes] = useState<LiveScene[]>(() =>
-    loadScenes(userId, typeof window !== 'undefined' ? window.localStorage : null),
-  )
+  const { scenes, save: saveScene, status: sceneStatus } = useLiveScenes(userId)
   const [activeScene, setActiveScene] = useLiveSetting('activeScene')
   const [midiOut, setMidiOut] = useState(false)
   const midiDevices = useMidiDevices()
@@ -132,11 +132,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
   }, [midiOutId])
 
   const isRunning = Boolean(organism?.isRunning)
-
-  // Reload user-scoped scenes when signed-in user changes
-  useEffect(() => {
-    setScenes(loadScenes(userId, typeof window !== 'undefined' ? window.localStorage : null))
-  }, [userId])
 
   // Follow tempo/style changes made elsewhere (transport bar, Astutely, CSBL).
   // While asleep the screen keeps its own values: Wake is what applies them.
@@ -476,6 +471,24 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     [safeEngine, whenSettled],
   )
 
+  const handleNoteLengthChange = useCallback(
+    (v: number) => {
+      setNoteLength(v)
+      setActiveScene(null)
+      whenSettled('noteLength', () => safeEngine.setNoteLength(v))
+    },
+    [safeEngine, whenSettled],
+  )
+
+  const handleOctaveChange = useCallback(
+    (part: OctavePart, v: number) => {
+      setOctaves((prev) => ({ ...prev, [part]: v }))
+      setActiveScene(null)
+      whenSettled(`octave-${part}`, () => safeEngine.setOctave(part, v))
+    },
+    [safeEngine, whenSettled],
+  )
+
   const handleMutationChange = useCallback(
     (v: number) => {
       setMutation(v)
@@ -509,6 +522,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         scale: sc.scale,
         swing: sc.swing,
         density: sc.density,
+        noteLength: sc.noteLength,
+        octaves: { ...sc.octaves },
         mutation: sc.mutation,
         levels: { ...sc.levels },
         master: sc.master,
@@ -526,6 +541,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       setScale(next.scale)
       setSwing(next.swing)
       setDensity(next.density)
+      setNoteLength(next.noteLength)
+      setOctaves(next.octaves)
       setMutation(next.mutation)
       setLevels(next.levels)
       setMaster(next.master)
@@ -539,33 +556,25 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
 
   const handleStoreScene = useCallback(
     (index: number) => {
-      setScenes((prev) => {
-        const current = prev[index]
-        if (!current) return prev
-        const updated = prev.map((item, i) =>
-          i === index
-            ? {
-                name: item.name,
-                mode,
-                style,
-                bpm,
-                root,
-                scale,
-                swing,
-                density,
-                mutation,
-                levels: { ...levels },
-                master,
-                fx: { ...fx },
-              }
-            : item,
-        )
-        saveScenes(userId, updated, typeof window !== 'undefined' ? window.localStorage : null)
-        return updated
+      saveScene(index, {
+        name: nameForStore(index, scenes[index].name, style),
+        mode,
+        style,
+        bpm,
+        root,
+        scale,
+        swing,
+        density,
+        noteLength,
+        octaves: { ...octaves },
+        mutation,
+        levels: { ...levels },
+        master,
+        fx: { ...fx },
       })
       setActiveScene(index)
     },
-    [bpm, density, fx, levels, master, mode, mutation, root, scale, style, swing, userId],
+    [bpm, density, fx, levels, master, mode, mutation, noteLength, octaves, root, saveScene, scale, scenes, style, swing],
   )
 
   const handleConnectMidi = useCallback(async () => {
@@ -1314,21 +1323,27 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           <LiveLowerBand
             swing={swing}
             density={density}
+            noteLength={noteLength}
+            octaves={octaves}
             mutation={mutation}
             running={isRunning}
             fx={fx}
             scenes={scenes}
             activeScene={activeScene}
+            sceneStatus={sceneStatus}
             midiStatus={midiStatus}
             midiOut={midiOut}
             onNewTake={handleNewTake}
             onFromTheTop={() => safeEngine.fromTheTop()}
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}
+            onNoteLengthChange={handleNoteLengthChange}
+            onOctaveChange={handleOctaveChange}
             onMutationChange={handleMutationChange}
             onFxChange={handleFxChange}
             onRecallScene={handleRecallScene}
             onStoreScene={handleStoreScene}
+            onSaveScene={saveScene}
             onConnectMidi={handleConnectMidi}
             onToggleMidiOut={() => setMidiOut((prev) => !prev)}
           />

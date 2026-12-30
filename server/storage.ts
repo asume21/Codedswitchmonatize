@@ -43,6 +43,7 @@ import {
   type VoiceConvertJob,
   type InsertVoiceConvertJob,
   type UserApiKey,
+  type LiveSceneRow,
   type WebearApiKey,
   type InsertUserApiKey,
   type SocialPost,
@@ -53,6 +54,7 @@ import {
   type BlogPost,
   type InsertBlogPost,
   users,
+  liveScenes,
   userSubscriptions,
   projects,
   codeTranslations,
@@ -363,6 +365,8 @@ export interface IStorage {
   getStaleInFlightVoiceConvertJobs?(): Promise<VoiceConvertJob[]>;
 
   // User API Keys
+  getLiveScenes(userId: string): Promise<LiveSceneRow[]>;
+  saveLiveScene(userId: string, slot: number, scene: unknown): Promise<void>;
   getUserApiKeys(userId: string): Promise<UserApiKey[]>;
   getUserApiKey(userId: string, service: string): Promise<UserApiKey | undefined>;
   upsertUserApiKey(userId: string, data: InsertUserApiKey): Promise<UserApiKey>;
@@ -1500,6 +1504,14 @@ export class MemStorage implements IStorage {
   async getUserVoiceConvertJobs(_userId: string, _limit?: number): Promise<VoiceConvertJob[]> { return []; }
   async updateVoiceConvertJob(_id: string, _data: Partial<VoiceConvertJob>): Promise<VoiceConvertJob> { throw new Error("Not implemented in MemStorage"); }
   async getStaleInFlightVoiceConvertJobs(): Promise<VoiceConvertJob[]> { return []; }
+
+  private memLiveScenes = new Map<string, LiveSceneRow>();
+  async getLiveScenes(userId: string): Promise<LiveSceneRow[]> {
+    return [...this.memLiveScenes.values()].filter((r) => r.userId === userId);
+  }
+  async saveLiveScene(userId: string, slot: number, scene: unknown): Promise<void> {
+    this.memLiveScenes.set(JSON.stringify([userId, slot]), { userId, slot, scene, updatedAt: new Date() });
+  }
 
   // User API Keys (MemStorage stubs)
   async getUserApiKeys(_userId: string): Promise<UserApiKey[]> { return []; }
@@ -3121,6 +3133,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   // User API Keys
+  async getLiveScenes(userId: string): Promise<LiveSceneRow[]> {
+    return db.select().from(liveScenes).where(eq(liveScenes.userId, userId));
+  }
+
+  async saveLiveScene(userId: string, slot: number, scene: unknown): Promise<void> {
+    await db.insert(liveScenes).values({ userId, slot, scene })
+      .onConflictDoUpdate({ target: [liveScenes.userId, liveScenes.slot], set: { scene, updatedAt: new Date() } });
+  }
+
   async getUserApiKeys(userId: string): Promise<UserApiKey[]> {
     return db
       .select()

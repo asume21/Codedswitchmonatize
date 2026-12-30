@@ -28,6 +28,7 @@ import {
 import type { ArticulationContext } from '../techniques/types'
 import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
 import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
+import { DEFAULT_NOTE_LENGTH, setNoteLength } from './freeplay/noteLength'
 import { getLivePartStart, livePartStartOffset, quantizeGridTime, ticksFromTransportTime } from './CompositionClock'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import {
@@ -60,7 +61,7 @@ import {
 } from './melody/performerExpression'
 import { applyVoiceLeading } from './melody/voiceLeading'
 import { getRapStyle } from './rap/rapStyles'
-import { HarmonyTimeline, flourishIndex, leadLift, settleOnChord } from './melody/chordFit'
+import { HarmonyTimeline, flourishIndex, leadLift, octaveShift, settleOnChord } from './melody/chordFit'
 import { applySoloistEmbellishments } from './melody/soloistEmbellishments'
 import { retirePart } from './partLifecycle'
 import { emitNote } from '../performance/performanceStream'
@@ -706,7 +707,7 @@ export class MelodyGenerator extends GeneratorBase {
     try { eighth = Tone.Time('8n').toSeconds() } catch { /* keep default */ }
     // Up to 3 chord tones, ascending, an octave up — each an 8th apart, building
     // toward the top note as the answer's accent.
-    const pick = tones.slice(0, 3).map((m) => m + 12)
+    const pick = tones.slice(0, 3).map((m) => m + 12 + this.octaves * 12)
     pick.forEach((m, i) => {
       const raw = Tone.Frequency(m, 'midi').toNote()
       const note = this.currentPerformer ? conformNoteToInstrument(raw, this.currentPerformer) : raw
@@ -1116,10 +1117,11 @@ export class MelodyGenerator extends GeneratorBase {
       // Last, so nothing above has to know about it: seat the line over the chords.
       const midis = notes.map((n) => noteToMidi(n.pitch)).filter((m): m is number => m != null)
       this.lift = leadLift(midis, this.currentPerformer?.range ?? null, this.lift)
-      if (this.lift) {
+      const shift = this.lift + octaveShift(midis.map((m) => m + this.lift), this.currentPerformer?.range ?? null, this.octaves)
+      if (shift) {
         notes = notes.map((n) => {
           const midi = noteToMidi(n.pitch)
-          return midi == null ? n : { ...n, pitch: midiToNote(midi + this.lift) }
+          return midi == null ? n : { ...n, pitch: midiToNote(midi + shift) }
         })
       }
     }
@@ -1249,7 +1251,7 @@ export class MelodyGenerator extends GeneratorBase {
         return midi == null ? pitch : midiToNote(
           snapNoteToScale(midi + 3, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'up') as number)
       }
-      return setPartAmount((playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
+      return setNoteLength(setPartAmount((playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
         flourish: n.flourish,
         time: quantizeGridTime(n.time, loopBars),
         note: n.pitch,
@@ -1257,7 +1259,7 @@ export class MelodyGenerator extends GeneratorBase {
         vel: n.velocity,
         microShift: n.microShift,
         art: n.art,
-      })), this.partAmount, sixteenthsOf, false)
+      })), this.partAmount, sixteenthsOf, false), this.noteLength, sixteenthsOf, this.barsPerChord, false)
     })())
 
     this.part.loop    = true
@@ -1399,6 +1401,25 @@ export class MelodyGenerator extends GeneratorBase {
     this.phraseDirty = true
   }
   private partAmount = DEFAULT_HAT_AMOUNT
+
+  /** The Melody octave slider: whole octaves from where leadLift seats the line. */
+  setOctaves(octaves: number): void {
+    if (octaves === this.octaves) return
+    this.octaves = octaves
+    this.phraseDirty = true
+  }
+  private octaves = 0
+
+  /** The Note length slider (0..1, as written in the middle). See noteLength.ts. */
+  setNoteLength(amount: number, barsPerChord: number): void {
+    if (amount === this.noteLength && barsPerChord === this.barsPerChord) return
+    const heard = amount !== this.noteLength || amount > DEFAULT_NOTE_LENGTH
+    this.noteLength = amount
+    this.barsPerChord = barsPerChord
+    if (heard) this.phraseDirty = true
+  }
+  private noteLength = DEFAULT_NOTE_LENGTH
+  private barsPerChord = 2
 
   private durationSeconds(dur: string): number {
     try { return Tone.Time(dur).toSeconds() } catch { return 0 }

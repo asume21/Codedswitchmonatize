@@ -52,6 +52,7 @@ import { createSpeechCorrectionRoutes } from "./routes/speechCorrection";
 import { createVoiceRoutes } from "./routes/voices";
 import { createAudioAnalysisRoutes } from "./routes/audioAnalysis";
 import { createLibraryRoutes } from "./routes/library";
+import { createLiveSceneRoutes } from "./routes/liveScenes";
 import { createTranscriptionRoutes } from "./routes/transcription";
 import { createTrackRoutes } from "./routes/tracks";
 import { createJamSessionRoutes } from "./routes/jamSessions";
@@ -110,6 +111,9 @@ export async function registerRoutes(app: Express, storage: IStorage) {
 
   // Account-backed studio projects (File → Save / Open)
   app.use("/api/projects", createProjectRoutes(storage));
+
+  // The Organism's four scenes, kept with the account
+  app.use("/api/live-scenes", createLiveSceneRoutes(storage));
 
   // Mount Blog routes
   app.use("/api/blog", createBlogRouter(storage));

@@ -724,6 +724,10 @@ export class BassGenerator extends GeneratorBase {
   }
   private partAmount = DEFAULT_HAT_AMOUNT
 
+  /** The Bass octave slider: whole octaves up from the register the style uses. */
+  setOctaves(octaves: number): void { this.octaves = octaves }
+  private octaves = 0
+
   private resolveBassBehavior(organismState: OState): BassBehavior {
     if (this.currentSubGenre) {
       return getBassBehaviorFromSubGenre(this.currentSubGenre, organismState.toString())
@@ -832,6 +836,8 @@ export class BassGenerator extends GeneratorBase {
         const midi = Tone.Frequency(playableNote).toMidi()
         if (midi >= 38) playableNote = Tone.Frequency(midi - 12, 'midi').toNote()
       }
+      // After both corrections above, which would fold it straight back down.
+      if (this.octaves !== 0) playableNote = Tone.Frequency(playableNote).transpose(this.octaves * 12).toNote()
 
       const durSec = (() => { try { return Tone.Time(event.dur).toSeconds() } catch { return 0.25 } })()
       const emitMidi = (() => { try { return Math.round(Tone.Frequency(playableNote).toMidi()) } catch { return 36 } })()

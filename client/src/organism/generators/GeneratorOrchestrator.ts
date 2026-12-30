@@ -1,5 +1,6 @@
 // Section 04 — Generator Orchestrator
 
+import { readOctave, type OctavePart } from '@shared/partOctaves'
 import * as Tone from 'tone'
 import { DrumGenerator }    from './DrumGenerator'
 import { BassGenerator }    from './BassGenerator'
@@ -25,6 +26,7 @@ import { pickIntroLead, introMultipliers, type IntroRole } from './introBuild'
 import type { InstrumentPerformerId } from '../performers'
 import { holdCast, reseedPerformerSelection, setPerformerStyle } from '../performers'
 import { getConductor } from '../conductor/Conductor'
+import { DEFAULT_NOTE_LENGTH } from './freeplay/noteLength'
 import { planPreDropMoment, planDropEntryBoost } from './freeplay/ArrangementMoments'
 import { planAnswer, planInstrumentalAnswer, melodyIsQuiet, type DuetCue } from '../conductor/duet'
 import type { PerformerState } from '../audio/types'
@@ -1450,6 +1452,24 @@ export class GeneratorOrchestrator {
     this.melody.setPartAmount(amount)
   }
 
+  /** A part's octave slider: whole octaves, 0 is where the band puts it. */
+  setPartOctaves(part: OctavePart, octaves: number): void {
+    this[part].setOctaves(readOctave(part, octaves))
+  }
+
+  /** The Note length slider: how long the chords and lead ring. */
+  setNoteLength(amount: number): void {
+    this.noteLength = amount
+    this.applyNoteLength()
+  }
+  private noteLength = DEFAULT_NOTE_LENGTH
+
+  /** Notes may ring as long as their chord does, so this follows the style's harmony. */
+  private applyNoteLength(): void {
+    this.chord.setNoteLength(this.noteLength, this.barsPerChord)
+    this.melody.setNoteLength(this.noteLength, this.barsPerChord)
+  }
+
   setHatDensityMultiplier(multiplier: number): void {
     this.hatDensityMultiplier = Math.max(0, multiplier)
     this.drum.setHatDensityMultiplier(this.hatDensityMultiplier)
@@ -1772,6 +1792,7 @@ export class GeneratorOrchestrator {
   setBarsPerChord(bars: number): number {
     const n = Math.max(1, Math.min(8, Math.round(bars)))
     this.barsPerChord = n
+    this.applyNoteLength()
     orgLog('harmonicRhythm', { barsPerChord: n })
     return n
   }
@@ -2402,6 +2423,7 @@ export class GeneratorOrchestrator {
     const rapStyle = getRapStyle(subGenre)
     if (rapStyle) {
       this.barsPerChord = rapStyle.barsPerChord
+      this.applyNoteLength()
     }
     // Tell the drum kit which genre we're in so it re-ranks voice pools
     // by DSP profile score (sub weight, punch, brightness) not hardcoded names.

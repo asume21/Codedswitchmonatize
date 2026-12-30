@@ -10,6 +10,7 @@ import {
   integer,
   serial,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -769,6 +770,15 @@ export const voiceConvertJobs = pgTable("voice_convert_jobs", {
 });
 
 // User API Keys - encrypted BYO key vault for cost-shifting
+/** Organism scenes A to D, one row each (shared/liveScenes.ts). */
+export const liveScenes = pgTable("live_scenes", {
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  slot: integer("slot").notNull(),
+  scene: jsonb("scene").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (t) => [primaryKey({ columns: [t.userId, t.slot] })]);
+export type LiveSceneRow = typeof liveScenes.$inferSelect;
+
 export const userApiKeys = pgTable("user_api_keys", {
   id: varchar("id")
     .primaryKey()

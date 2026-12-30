@@ -89,6 +89,8 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setMelodyEvolveLoops: vi.fn(),
       setLiveSwing: vi.fn(),
       setDensityAmount: vi.fn(),
+      setNoteLength: vi.fn(),
+      setPartOctaves: vi.fn(),
       fromTheTop: vi.fn(),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
       getCurrentSection: () => 'verse',
@@ -249,16 +251,37 @@ describe('OrganismLive surface (Task 4)', () => {
     vi.useFakeTimers()
     try {
       render(<OrganismLive />)
-      const { setLiveSwing, setDensityAmount } = mockOrganism.orchestrator
+      const { setLiveSwing, setDensityAmount, setNoteLength } = mockOrganism.orchestrator
       for (const value of ['0.2', '0.3', '0.4']) {
         fireEvent.change(screen.getByLabelText('Swing'), { target: { value } })
         fireEvent.change(screen.getByLabelText('Density'), { target: { value } })
+        fireEvent.change(screen.getByLabelText('Note length'), { target: { value } })
       }
       expect(setLiveSwing).not.toHaveBeenCalled()
       vi.advanceTimersByTime(250)
       expect(setLiveSwing.mock.calls).toEqual([[0.4]])
       expect(setDensityAmount.mock.calls).toEqual([[0.4]])
+      expect(setNoteLength.mock.calls).toEqual([[0.4]])
       expect(mockOrganism.setHatDensity).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('every part that plays notes has its own octave, and it says where it is', () => {
+    vi.useFakeTimers()
+    try {
+      render(<OrganismLive />)
+      const slider = screen.getByLabelText('Melody octave')
+      expect(slider.getAttribute('aria-valuetext')).toBe('Normal')
+      fireEvent.change(slider, { target: { value: '-1' } })
+      expect(slider.getAttribute('aria-valuetext')).toBe('1 octave lower')
+      vi.advanceTimersByTime(250)
+      fireEvent.change(screen.getByLabelText('Bass octave'), { target: { value: '2' } })
+      fireEvent.change(screen.getByLabelText('Chords octave'), { target: { value: '1' } })
+      expect(screen.getByLabelText('Texture octave').getAttribute('aria-valuetext')).toBe('Normal')
+      vi.advanceTimersByTime(250)
+      expect(mockOrganism.orchestrator.setPartOctaves.mock.calls).toEqual([['melody', -1], ['bass', 2], ['chord', 1]])
     } finally {
       vi.useRealTimers()
     }
