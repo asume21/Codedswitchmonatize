@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import { CreditBadge } from '@/components/ui/CreditBadge';
 import { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -117,7 +118,7 @@ export default function AIStemSeparation({ audioUrl: initialUrl, onStemsReady }:
     if (predictionId && isProcessing) {
       interval = setInterval(async () => {
         try {
-          const response = await fetch(`/api/ai/stem-separation/status/${predictionId}`);
+          const response = await serverFetch(`/api/ai/stem-separation/status/${predictionId}`);
           const data = await response.json();
           
           if (data.status === 'completed' && data.stems) {

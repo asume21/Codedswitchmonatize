@@ -24,7 +24,7 @@ export default function SongStructureLanding() {
         <p className="text-xl text-white/60 mb-10 max-w-2xl mx-auto">
           Lay out your intro, verse, pre-chorus, chorus, bridge, and outro on a timeline. Let AI suggest section arrangements, transitions, and energy curves that keep listeners hooked.
         </p>
-        <div className="flex items-center justify-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/signup">
             <Button size="lg" className="bg-orange-500 hover:bg-orange-400 text-white font-black text-lg px-8">
               Build Your Song Structure <ChevronRight className="ml-2 w-5 h-5" />

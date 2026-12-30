@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import { useEffect, useState, useCallback } from 'react'
 import type { PhysicsProfile }  from './types'
 import type { PhysicsEngine }   from '../physics/PhysicsEngine'
@@ -19,7 +20,7 @@ export function useProfile(
   // Load profile on mount
   useEffect(() => {
     if (!userId) return
-    fetch(`/api/organism/profile/${userId}`)
+    serverFetch(`/api/organism/profile/${userId}`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data) {
@@ -34,7 +35,7 @@ export function useProfile(
     if (!userId) return
     setRecomputing(true)
     try {
-      const res  = await fetch(`/api/organism/profile/${userId}/recompute`, {
+      const res  = await serverFetch(`/api/organism/profile/${userId}/recompute`, {
         method: 'POST',
       })
       if (res.ok) {

@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import { CREDIT_COSTS } from '@shared/creditCosts';
 import { CreditBadge } from '@/components/ui/CreditBadge';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
@@ -539,7 +540,7 @@ export function ProAudioGenerator() {
           if (elapsedMin >= 2) {
             setGenerationProgress(`${effectiveLabel}: still rendering option ${variationIndex + 1}/${constrainedVariations} (cold start, ${elapsedMin}m elapsed)...`);
           }
-          const poll = await fetch(`/api/ai-music/job/${jobId}`, {
+          const poll = await serverFetch(`/api/ai-music/job/${jobId}`, {
             signal,
             cache: 'no-store',
             headers: { 'Cache-Control': 'no-cache' },

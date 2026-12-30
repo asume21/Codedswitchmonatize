@@ -399,6 +399,8 @@ app.use((req, res, next) => {
     "/api/social/session/",   // one shared Organism session (public, like the feed)
     "/api/songs/public",
     "/api/loops",             // melodic loop catalog + audio (not user data; like /api/samples)
+    "/api/sample-library",    // the list of those same samples: guests browse LIBRARY too
+    "/api/sounds/status",     // which instrument sounds are missing: counts and file names
     "/api/samples",           // drum/instrument sample library WAVs (static, not user data). Tone.Sampler/raw-fetch media requests can't attach a bearer token, so this MUST be public or DrumGenerator collapses to silence (no synth fallback). The /api/samples/generate-pack POST keeps its own route-level requireAuth().
     "/api/neumann-bass",      // 159 shared chromatic bass multisamples (static instrument, not user data; like /api/loops). Tone.Player media fetches can't attach a bearer token, so this MUST be public or the bass collapses to the synth fallback.
     "/api/sample-profiles",   // DSP fingerprints for drum/bass WAVs — public read-only, no user data

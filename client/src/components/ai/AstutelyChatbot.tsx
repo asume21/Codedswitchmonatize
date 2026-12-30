@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import { CreditBadge } from '@/components/ui/CreditBadge';
 // client/src/components/ai/AstutelyChatbot.tsx
 // ASTUTELY CHATBOT - The Single Source of Truth AI for CodedSwitch
@@ -886,7 +887,7 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
   const renderAceIntent = async (intent: AstutelyBeatIntent): Promise<{ audioUrl: string; duration?: number; prompt: string }> => {
     setIsAceRendering(true);
     try {
-      const submit = await fetch('/api/ai-music/generate', {
+      const submit = await serverFetch('/api/ai-music/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -912,7 +913,7 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
       const deadline = Date.now() + 10 * 60 * 1000;
       while (Date.now() < deadline) {
         await new Promise(r => window.setTimeout(r, 2500));
-        const poll = await fetch(`/api/ai-music/job/${jobId}`, {
+        const poll = await serverFetch(`/api/ai-music/job/${jobId}`, {
           cache: 'no-store',
           headers: { 'Cache-Control': 'no-cache' },
         });
@@ -1716,6 +1717,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                   <Button 
                     variant="ghost" 
                     size="sm" 
+                    aria-label="Stop"
                     onClick={() => transport.stop()}
                     className="h-10 w-10 p-0 text-cyan-400 hover:bg-cyan-500/20 border border-cyan-500/20 rounded-lg transition-all active:scale-95"
                   >
@@ -1724,6 +1726,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                   <Button 
                     variant="ghost" 
                     size="sm" 
+                    aria-label={transport.isPlaying ? "Pause" : "Play"}
                     onClick={handlePlayPause}
                     className={`h-10 w-14 p-0 border border-cyan-400/40 rounded-lg shadow-[0_0_15px_rgba(6,182,212,0.3)] transition-all active:scale-95 ${
                       transport.isPlaying 

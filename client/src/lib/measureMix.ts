@@ -1,4 +1,5 @@
 /** Three seconds of what is playing, measured by our server. Only ever on a press: it uploads that sound. */
+import { serverFetch } from '@/lib/serverFetch'
 export interface MixMeasurements {
   peakLevel: number;
   rmsLevel: number;
@@ -11,7 +12,7 @@ export async function measureMix(): Promise<MixMeasurements> {
   const audioDebug = (window as any).__audioDebug;
   if (!audioDebug?.startCapture) throw new Error('Could not listen to your mix. Reload the page and try again.');
   const captureId: string = await audioDebug.startCapture(3000);
-  const res = await fetch(`/api/webear/analyze-app/${captureId}`);
+  const res = await serverFetch(`/api/webear/analyze-app/${captureId}`);
   if (!res.ok) throw new Error('Could not listen to your mix. Try again.');
   const report = await res.json();
   if (typeof report.peakDb !== 'number' || typeof report.rmsDb !== 'number' || report.rmsDb < SILENCE_DB) {

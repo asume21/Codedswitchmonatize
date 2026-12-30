@@ -76,6 +76,7 @@ export function MobileStudioLayout({
           <Button
             size="sm"
             variant="ghost"
+            aria-label={isPlaying ? "Pause" : "Play"}
             onClick={onPlay}
             className={cn(
               "h-10 w-10 p-0 rounded-full",
@@ -87,6 +88,7 @@ export function MobileStudioLayout({
           <Button
             size="sm"
             variant="ghost"
+            aria-label="Stop"
             onClick={onStop}
             className="h-10 w-10 p-0 rounded-full bg-gray-700 hover:bg-gray-600"
           >

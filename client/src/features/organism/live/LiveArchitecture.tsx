@@ -78,7 +78,7 @@ export function LiveArchitecture() {
         </div>
         <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em' }}>Signal path</div>
         <div style={{ fontSize: 14, color: LIVE_TOKENS.muted, maxWidth: 640 }}>
-          Live audio pipeline inside client/src/organism — every control above drives the real Organism engine on a single shared clock.
+          How the band works, from what it hears to what you hear. Every control above drives the real Organism engine on a single shared clock.
         </div>
       </div>
 

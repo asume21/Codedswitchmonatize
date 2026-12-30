@@ -24,7 +24,7 @@ export default function MixStudioLanding() {
         <p className="text-xl text-white/60 mb-10 max-w-2xl mx-auto">
           Professional multi-track mixer with EQ, compression, reverb, and AI mastering — all running in your browser. Mix hip-hop beats, stems, and samples without touching a DAW.
         </p>
-        <div className="flex items-center justify-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/signup">
             <Button size="lg" className="bg-violet-500 hover:bg-violet-400 text-white font-black text-lg px-8">
               Open Mix Studio <ChevronRight className="ml-2 w-5 h-5" />

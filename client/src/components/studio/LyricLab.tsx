@@ -381,7 +381,6 @@ export default function LyricLab() {
 
   const { initialize, isInitialized } = useAudio();
   const getSaveAbortSignal = useAbortableRequest();
-  const getMasterAbortSignal = useAbortableRequest();
   const getRhymesAbortSignal = useAbortableRequest();
   const getAnalyzeAbortSignal = useAbortableRequest();
 
@@ -407,39 +406,6 @@ export default function LyricLab() {
   });
 
   // generateMusicFromLyricsMutation removed — moved to Astutely Create tab
-
-  // Mastering function to optimize the full song
-  const masterSongMutation = useMutation({
-    mutationFn: async (data: {
-      pattern: unknown;
-      melody: any[];
-      lyrics: string;
-      codeMusic: any;
-      bpm: number;
-      genre: string;
-    }) => {
-      const response = await apiRequest("POST", "/api/master", data, { signal: getMasterAbortSignal() });
-      return response.json();
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "Song Mastered",
-        description: "Your song has been professionally mastered and optimized!",
-      });
-      // Apply mastered settings to studio context
-      if (data.masteredSettings) {
-        console.log("Mastered settings applied:", data.masteredSettings);
-      }
-    },
-    onError: (error: unknown) => {
-      if (isAbortError(error)) return;
-      toast({
-        title: "Mastering Failed",
-        description: "Failed to master the song. Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
 
   const fetchRhymes = useCallback(async (word: string): Promise<RhymeResponse> => {
     try {
@@ -923,7 +889,7 @@ export default function LyricLab() {
                       value={studioSession.activeLyricsVersionId ?? studioSession.lyricsVersions[studioSession.lyricsVersions.length - 1]?.id}
                       onValueChange={studioSession.setActiveLyricsVersionId}
                     >
-                      <SelectTrigger className="h-8 w-[180px] bg-gray-800 border-gray-600">
+                      <SelectTrigger aria-label="Lyrics version" className="h-8 w-[180px] bg-gray-800 border-gray-600">
                         <SelectValue placeholder="Lyrics Version" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1094,7 +1060,7 @@ export default function LyricLab() {
                   <span className={activeSection === 'chorus' ? 'text-blue-200' : 'text-gray-400'}>16 bars</span>
                 </div>
                 <Select onValueChange={(val) => addSection(val)}>
-                  <SelectTrigger className="bg-gray-600 border-gray-500 text-gray-300">
+                  <SelectTrigger aria-label="Add a section" className="bg-gray-600 border-gray-500 text-gray-300">
                     <SelectValue placeholder="+ Add Section" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1172,7 +1138,7 @@ export default function LyricLab() {
                   className="bg-gray-700 border-gray-600"
                 />
                 <Select value={genre} onValueChange={setGenre}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Genre">
                     <SelectValue placeholder="Select genre..." />
                   </SelectTrigger>
                   <SelectContent>
@@ -1184,7 +1150,7 @@ export default function LyricLab() {
                   </SelectContent>
                 </Select>
                 <Select value={mood} onValueChange={setMood}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Mood">
                     <SelectValue placeholder="Select mood..." />
                   </SelectTrigger>
                   <SelectContent>
@@ -1247,30 +1213,6 @@ export default function LyricLab() {
                   <p className="mt-1 text-[11px] text-gray-400 text-left">
                     Scores clarity, imagery, rhyme and cadence, then suggests line-by-line fixes while keeping your flow and hook intact.
                   </p>
-                  <Button
-                    onClick={() => masterSongMutation.mutate({
-                      pattern: currentPattern,
-                      melody: currentMelody,
-                      lyrics: currentLyrics || content,
-                      codeMusic: currentCodeMusic,
-                      bpm: storeBpm,
-                      genre,
-                    })}
-                    disabled={masterSongMutation.isPending || (!currentPattern && !currentMelody)}
-                    className="w-full bg-orange-600 hover:bg-orange-500"
-                  >
-                    {masterSongMutation.isPending ? (
-                      <>
-                        <i className="fas fa-spinner animate-spin mr-2"></i>
-                        Mastering...
-                      </>
-                    ) : (
-                      <>
-                        <i className="fas fa-sliders-h mr-2"></i>
-                        Master Full Song
-                      </>
-                    )}
-                  </Button>
                 </div>
               </div>
             </div>

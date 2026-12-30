@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { useTrackStore } from "@/contexts/TrackStoreContext";
 import type { TrackClip } from "@/types/studioTracks";
@@ -33,7 +34,7 @@ export function StemGenerationProvider({ children }: { children: React.ReactNode
   const generateStems = useCallback(async ({ prompt, bpm, key }: { prompt: string; bpm?: number; key?: string }) => {
     setIsSubmitting(true);
     try {
-      const resp = await fetch("/api/stem-generation/generate", {
+      const resp = await serverFetch("/api/stem-generation/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt, bpm, key }),
@@ -51,7 +52,7 @@ export function StemGenerationProvider({ children }: { children: React.ReactNode
   }, []);
 
   const fetchJob = useCallback(async (jobId: string): Promise<StemJobStatus> => {
-    const resp = await fetch(`/api/stem-generation/${encodeURIComponent(jobId)}`);
+    const resp = await serverFetch(`/api/stem-generation/${encodeURIComponent(jobId)}`);
     const data = await resp.json();
     const status: StemJobStatus = {
       jobId,

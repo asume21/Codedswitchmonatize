@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -23,7 +24,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { openMic } from "@/lib/micChoice";
+import { openMic, RAW_VOICE } from "@/lib/micChoice";
 
 interface VoiceRecording {
   id: string;
@@ -84,7 +85,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
   const fetchMyVoices = async () => {
     setLoadingVoices(true);
     try {
-      const res = await fetch("/api/voice-convert/my-voices", { credentials: "include" });
+      const res = await serverFetch("/api/voice-convert/my-voices", { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.success) setMyVoices(data.voices || []);
@@ -98,7 +99,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
 
   const startRecording = useCallback(async () => {
     try {
-      const stream = await openMic({ echoCancellation: true, noiseSuppression: true });
+      const stream = await openMic(RAW_VOICE);
       streamRef.current = stream;
 
       // Set up audio analyser for mic level visualization
@@ -270,7 +271,7 @@ export default function VoiceRecorder({ onVoiceCloned }: VoiceRecorderProps) {
         formData.append("files", recording.blob, `${recording.name}.${ext}`);
       }
 
-      const res = await fetch("/api/voice-convert/clone-voice", {
+      const res = await serverFetch("/api/voice-convert/clone-voice", {
         method: "POST",
         credentials: "include",
         body: formData,

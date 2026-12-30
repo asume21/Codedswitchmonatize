@@ -1,6 +1,7 @@
 // client/src/lib/astutelyEngine.ts
 // ASTUTELY - The AI that makes beats legendary
 
+import { serverFetch } from '@/lib/serverFetch'
 import { realisticAudio } from './realisticAudio';
 import { resumeAudioContext, getAudioContext } from './audioContext';
 import { globalAudioKillSwitch } from './globalAudioKillSwitch';
@@ -215,7 +216,7 @@ export const astutelyGenerate = async (styleOrOptions: string | AstutelyGenerate
   console.log(`🎵 ASTUTELY: Generating "${options.style}" beat via Backend API...`);
   
   try {
-    const response = await fetch('/api/astutely', {
+    const response = await serverFetch('/api/astutely', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -468,7 +469,7 @@ export async function astutelyGenerateAudio(style: string, options?: {
   console.log(`🎵 ASTUTELY: Generating REAL AUDIO for "${style}"...`);
   
   try {
-    const response = await fetch('/api/astutely/generate-audio', {
+    const response = await serverFetch('/api/astutely/generate-audio', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -531,7 +532,7 @@ export async function astutelyExtractMidiFromAudio(
   console.log(`🎵 ASTUTELY: Extracting MIDI from audio URL...`);
 
   try {
-    const response = await fetch('/api/audio-analysis/audio-to-midi', {
+    const response = await serverFetch('/api/audio-analysis/audio-to-midi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',

@@ -24,7 +24,7 @@ export default function DawLayoutLanding() {
         <p className="text-xl text-white/60 mb-10 max-w-2xl mx-auto">
           Beat maker, piano roll, mixer, arrangement view, and AI assistant — all in one unified workspace. Professional music production without the $600 software.
         </p>
-        <div className="flex items-center justify-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/signup">
             <Button size="lg" className="bg-emerald-500 hover:bg-emerald-400 text-black font-black text-lg px-8">
               Open the DAW <ChevronRight className="ml-2 w-5 h-5" />

@@ -13,8 +13,22 @@ interface ProtectedRouteProps {
  * Route-level auth guard. Redirects unauthenticated users to /login.
  */
 export function ProtectedRoute({ children, guests }: ProtectedRouteProps) {
-  const { status, isAuthenticated, expired, subscription } = useAuth();
+  const { status, isAuthenticated, expired, subscription, unreachable, refresh } = useAuth();
   const person = usePerson(isAuthenticated ? subscription?.userId ?? null : null);
+
+  if (status === "loading" && unreachable) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-black/95 text-cyan-100">
+        <div role="alert" className="text-center px-6">
+          <p className="text-lg font-bold">Can't reach CodedSwitch</p>
+          <p className="mt-2 text-sm text-cyan-200/70">Check your internet connection. We keep trying.</p>
+          <button type="button" onClick={() => void refresh()} className="mt-5 h-10 rounded border border-cyan-500/40 px-5 text-sm font-bold hover:bg-cyan-500/20">
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Still checking auth — show loading spinner
   if (status === "loading") {

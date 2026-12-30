@@ -34,7 +34,7 @@ const HERO_PHOTO = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4
 
 const BAND = [
   { icon: Drum, title: "Plays the beat", text: "Drums, 808, chords and melody, worked out live by rhythm and harmony rules." },
-  { icon: Ear, title: "Hears you", text: "With Band listens on, the kick follows your energy and the hats follow your speed." },
+  { icon: Ear, title: "Hears you", text: "With Band listens on, the kick hits harder when you do, and the melody steps back while you rap." },
   { icon: KeyRound, title: "Finds your key", text: "Sing a melody and the lead can move to the key it hears." },
   { icon: ListMusic, title: "Moves like a song", text: "It goes from intro to verse to hook, so you know where the beat is going." },
 ];

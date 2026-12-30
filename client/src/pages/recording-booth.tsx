@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
+import { useAuth } from '@/contexts/AuthContext'
 import { apiRequest } from '@/lib/queryClient'
 import { uploadAudioBlob } from '@/lib/uploadAudio'
 import { useOrganismSafe, useOrganismActivation } from '@/features/organism/GlobalOrganismWrapper'
@@ -266,6 +267,7 @@ type BeatSource = 'quick-beats' | 'my-songs' | 'organism' | 'upload'
 export default function RecordingBooth() {
   const [, setLocation] = useLocation()
   const { toast } = useToast()
+  const { isAuthenticated } = useAuth()
   const { isActivated, activate } = useOrganismActivation()
   const organism = useOrganismSafe()
 
@@ -335,6 +337,7 @@ export default function RecordingBooth() {
   const { data: songs = [] } = useQuery<Song[]>({
     queryKey: ['/api/songs'],
     queryFn: () => apiRequest('GET', '/api/songs').then(r => r.json()),
+    enabled: isAuthenticated,
     staleTime: 60_000,
   })
 

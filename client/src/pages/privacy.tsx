@@ -4,7 +4,7 @@ import { Shield, ArrowLeft } from "lucide-react";
 
 export default function PrivacyPage() {
   return (
-    <div className="min-h-screen w-full bg-black/95 text-cyan-100 px-6 py-12 flex flex-col items-center overflow-y-auto astutely-scrollbar">
+    <div className="relative min-h-screen w-full bg-black/95 text-cyan-100 px-6 py-12 flex flex-col items-center overflow-x-hidden overflow-y-auto astutely-scrollbar">
       {/* Background glow effects */}
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />

@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import type { TranscriptionCallback, TranscriptionLine, TranscriptionState } from './FreestyleTranscriber'
 import { giveFile } from '@/lib/giveFile';
 
@@ -160,7 +161,7 @@ export class LiveFreestyleTranscriber {
       const form = new FormData()
       form.append('audio', new File([blob], `organism-live-${Date.now()}.webm`, { type: blob.type || 'audio/webm' }))
 
-      const response = await fetch('/api/organism/live-transcribe', {
+      const response = await serverFetch('/api/organism/live-transcribe', {
         method: 'POST',
         body: form,
         credentials: 'include',

@@ -24,7 +24,7 @@ export default function ProAudioLanding() {
         <p className="text-xl text-white/60 mb-10 max-w-2xl mx-auto">
           Type a genre, mood, and BPM. CodedSwitch's AI generates studio-ready beats, stems, and full tracks in seconds — no plugins, no DAW required.
         </p>
-        <div className="flex items-center justify-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/signup">
             <Button size="lg" className="bg-cyan-500 hover:bg-cyan-400 text-black font-black text-lg px-8">
               Generate Your First Track <ChevronRight className="ml-2 w-5 h-5" />

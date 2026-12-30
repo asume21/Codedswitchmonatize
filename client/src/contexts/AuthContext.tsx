@@ -23,6 +23,8 @@ interface AuthContextValue {
   /** Someone was signed in on this page and no longer is: their work is still in memory. */
   expired: boolean;
   isPro: boolean;
+  /** The server has not answered yet, and at least one full try has failed. */
+  unreachable: boolean;
   refresh: () => Promise<void>;
 }
 
@@ -42,7 +44,7 @@ const UNAUTHENTICATED_FALLBACK: SubscriptionStatus = {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
-  const { data, isLoading } = useQuery<SubscriptionStatus>({
+  const { data, isLoading, errorUpdateCount } = useQuery<SubscriptionStatus>({
     queryKey: SUBSCRIPTION_QUERY_KEY,
     queryFn: async ({ signal }) => {
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -72,6 +74,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     staleTime: 60_000,
     refetchOnWindowFocus: true,
+    // Without a first answer nobody gets in: keep asking.
+    refetchInterval: (query) => (query.state.status === "error" && !query.state.data ? 5_000 : false),
     retry: (failureCount, error) => {
       if (error instanceof ApiError && error.isAuthError) return false;
       return failureCount < 2;
@@ -130,11 +134,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       expired,
       isPro:
         subscription?.tier === "pro" || subscription?.hasActiveSubscription === true,
+      unreachable: !subscription && errorUpdateCount > 0,
       refresh: async () => {
         await queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY });
       },
     }),
-    [queryClient, status, subscription, expired],
+    [queryClient, status, subscription, expired, errorUpdateCount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

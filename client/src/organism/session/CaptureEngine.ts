@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import { SessionRecorder }    from './SessionRecorder'
 import { buildSessionDNA }    from './SessionDNA'
 import { exportToMidi }       from './MidiExporter'
@@ -117,7 +118,7 @@ export class CaptureEngine {
 
   private async saveToServer(dna: SessionDNA): Promise<void> {
     try {
-      const response = await fetch('/api/organism/sessions', {
+      const response = await serverFetch('/api/organism/sessions', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         // Every note of a long session is megabytes nothing reads back.
