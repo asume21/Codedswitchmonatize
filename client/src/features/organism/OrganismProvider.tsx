@@ -5,6 +5,7 @@ import React, {
 import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
 import { keepLastTake, readLastTake } from './lastTake'
+import { keepBandTake } from '../../components/studio/boothTake'
 import { onTakeOwner, takeOwner, takeTicket, ticketIsMine } from '../../lib/takeVault'
 import { hearsTheBeat, openLiveMic } from '../../lib/micLeak'
 import type {
@@ -2496,6 +2497,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     // The recordings go to the take vault; the list keeps only descriptions
     setLastSavedSession(session)
     void keepLastTake(session)
+    void keepBandTake(session, recordingTicketRef.current)
     setSavedSessions(prev => {
       const next = [session, ...prev].slice(0, 50)
       try {
@@ -2531,7 +2533,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       hasMidi: !!midiBlob,
       hasLyrics: !!session.lyrics,
     })
-    window.dispatchEvent(new CustomEvent('organism:recording-stopped', { detail: session }))
 
     return session
   }, [])

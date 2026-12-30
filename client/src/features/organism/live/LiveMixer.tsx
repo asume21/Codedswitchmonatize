@@ -1,3 +1,4 @@
+import { PART_OCTAVES, type OctavePart, type PartOctaves } from '@shared/partOctaves'
 import React from 'react'
 import { INSTRUMENT_PERFORMERS, canPerformRole, type InstrumentPerformerId, type PerformerRole } from '../../../organism/performers'
 import type { OrganismInstrumentAssignments, OrganismInstrumentRole } from '../OrganismContext'
@@ -12,12 +13,17 @@ export interface LiveMixerProps {
   metersPct: Record<PerfRole, number>
   masterMeterPct: number
   instrumentAssignments: OrganismInstrumentAssignments
+  octaves: PartOctaves
+  onOctaveChange: (part: OctavePart, octaves: number) => void
   onLevelChange: (role: PerfRole, value01: number) => void
   onMasterChange: (value01: number) => void
   onToggleMute: (role: PerfRole) => void
   onToggleSolo: (role: PerfRole) => void
   onSelectInstrument: (role: OrganismInstrumentRole, id: InstrumentPerformerId | null) => void
 }
+
+const octaveLabel = (n: number): string =>
+  n === 0 ? 'Normal' : `${Math.abs(n)} ${Math.abs(n) === 1 ? 'octave' : 'octaves'} ${n < 0 ? 'lower' : 'higher'}`
 
 const STRIPS: Array<{
   role: PerfRole
@@ -40,6 +46,8 @@ export function LiveMixer({
   metersPct,
   masterMeterPct,
   instrumentAssignments,
+  octaves,
+  onOctaveChange,
   onLevelChange,
   onMasterChange,
   onToggleMute,
@@ -161,6 +169,25 @@ export function LiveMixer({
                   Solo
                 </button>
               </div>
+
+              {s.role !== 'drum' && (
+                <label style={{ fontSize: 12 }}>
+                  <span style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0 6px' }}>
+                    <span style={{ fontWeight: 600 }}>Octave</span>
+                    <span style={{ color: LIVE_TOKENS.muted }}>{octaveLabel(octaves[s.role])}</span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label={`${s.label} octave`}
+                    aria-valuetext={octaveLabel(octaves[s.role])}
+                    {...PART_OCTAVES[s.role]}
+                    step={1}
+                    value={octaves[s.role]}
+                    onChange={(e) => onOctaveChange(s.role as OctavePart, parseInt(e.target.value, 10))}
+                    style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
+                  />
+                </label>
+              )}
 
               {s.instRole && availableInstruments.length > 0 && (
                 <select

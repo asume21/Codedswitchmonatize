@@ -11,7 +11,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { toast } from '@/hooks/use-toast';
 import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner, ticketIsMine, type TakeTicket } from '@/lib/takeVault';
-import type { VocalTake } from './StudioVocalRecorder';
+import type { VocalTake } from './boothTake';
 
 interface BoothTakesState {
   byTrack: Record<string, VocalTake[]>;

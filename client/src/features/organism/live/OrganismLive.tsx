@@ -5,13 +5,9 @@ import * as Tone from 'tone'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import { useStudioStore } from '@/stores/useStudioStore'
-import { sendToProject } from '@/lib/projectInbox'
-import { persistAudioUrl } from '@/lib/uploadAudio'
 import { getConductor } from '../../../organism/conductor/Conductor'
 import { OState } from '../../../organism/state/types'
 import { subscribe, type PerfRole } from '../../../organism/performance/performanceStream'
-import { bridgeOrganismToStore } from '../../../stores/organismToStudioBridge'
-import { takeRunId } from '../../../lib/organismImport'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
 import { useOrganismPhysics } from '../OrganismContext'
 import { LIVE_TOKENS } from './liveTokens'
@@ -50,22 +46,17 @@ import {
   startNewTake,
   type LiveSettings,
 } from './liveSession'
-import { mixForProject } from './bandMix'
 import { LiveVisualizer } from './LiveVisualizer'
 import { LiveMicMonitor } from './LiveMicMonitor'
-import { LiveMicSign } from './LiveMicSign'
 import { nameForStore, useLiveScenes } from './sceneStore'
 import { MicPicker } from '../../../components/studio/MicPicker'
 import { LiveMixer } from './LiveMixer'
-import { LiveTake, RecordClock } from './LiveTake'
 import { LiveLowerBand } from './LiveLowerBand'
-import { LiveArchitecture } from './LiveArchitecture'
 import { LiveFiveFingers } from './LiveFiveFingers'
 import { useFiveFingers } from './fiveFingers'
 
 export interface OrganismLiveProps {
   startMode?: ModeKey
-  showArchitecture?: boolean
 }
 
 const SLIDER_SETTLE_MS = 200
@@ -83,7 +74,7 @@ const headerToggle = (on: boolean): React.CSSProperties => ({
   textAlign: 'left',
 })
 
-export function OrganismLive({ startMode = 'heat', showArchitecture = true }: OrganismLiveProps) {
+export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
   const organism = useOrganismSafe()
   const { physicsState, organismState, meterReading } = useOrganismPhysics()
   const { subscription } = useAuth()
@@ -121,7 +112,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     : midiDevices.status === 'blocked' ? 'The browser is blocking MIDI'
     : !midiDevices.inputs.length && !midiDevices.outputs.length ? 'No MIDI connected'
     : `In: ${midiDevices.inputs.map((d) => d.name).join(', ') || 'none'} · Out: ${midiDevices.outputs[0]?.name ?? 'none'}${lastMidiNote === null ? '' : ` · ${midiNoteName(lastMidiNote)}`}`
-  const [sendingToMix, setSendingToMix] = useState(false)
 
   const tapsRef = useRef<number[]>([])
   const midiOutPortRef = useRef<any>(null)
@@ -297,16 +287,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
     if (!organism) return
     void organism.setListening(organism.inputSource !== 'mic')
   }, [organism])
-
-  const handleToggleRecord = useCallback(() => {
-    if (!organism) return
-    if (organism.isRecording) {
-      void organism.stopRecording()
-    } else {
-      // Wake first, or the recorder would start the band on random settings.
-      void wake().then(() => organism.startRecording())
-    }
-  }, [organism, wake])
 
   // These sliders rebuild the band's parts, so a drag sends one change when it
   // stops, not one for every step on the way.
@@ -591,75 +571,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
       : { title: 'No beat to send yet', description: 'Wake the band and let it play a few bars first.' })
   }, [organism, toast])
 
-  const handleSendTakeToMix = useCallback(async () => {
-    const session = organism?.lastSavedSession
-    if (!organism || !session) return
-    setSendingToMix(true)
-    try {
-      const runId = takeRunId(session.sessionId)
-      const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-      const parts = session.take && session.dna
-        ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label, mix: mixForProject(getLiveSettings()) }, session.take)
-        : null
-      // The recordings start where Record was pressed, inside the parts' first bar.
-      const startBar = parts && session.take ? (session.take.startStep - (parts.originStep ?? 0)) / 16 : 0
-      const placement = { bpm: parts?.bpm ?? bpm, startBar, bars: (session.durationMs / 1000) * ((parts?.bpm ?? bpm) / 240) }
-      if (session.beatBlob) {
-        const tempBeatUrl = URL.createObjectURL(session.beatBlob)
-        try {
-          const beatUrl = await persistAudioUrl(tempBeatUrl, `${label}-beat`)
-          sendToProject({
-            kind: 'audio',
-            trackId: `${runId}-beat`,
-            name: `${label} — Beat`,
-            audioUrl: beatUrl,
-            ...placement,
-            // The editable parts are the same beat; both at once would double it.
-            muted: Boolean(parts),
-            color: LIVE_TOKENS.accent,
-            source: 'organism-live',
-          })
-        } finally {
-          URL.revokeObjectURL(tempBeatUrl)
-        }
-      }
-      if (session.vocalBlob) {
-        const tempVocalUrl = URL.createObjectURL(session.vocalBlob)
-        try {
-          const vocalUrl = await persistAudioUrl(tempVocalUrl, `${label}-vocal`)
-          sendToProject({
-            kind: 'audio',
-            trackId: `${runId}-vocal`,
-            name: `${label} — Vocal`,
-            audioUrl: vocalUrl,
-            ...placement,
-            color: LIVE_TOKENS.ink,
-            source: 'organism-live',
-          })
-        } finally {
-          URL.revokeObjectURL(tempVocalUrl)
-        }
-      }
-      const sent = [session.vocalBlob && 'your voice', session.beatBlob && 'the beat recording', parts && 'the editable parts']
-        .filter(Boolean).join(', ')
-      toast({ title: 'Sent to MIX', description: `On their own tracks in MIX: ${sent}.` })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      toast({
-        title: 'Could not send take to MIX',
-        description: /401|auth/i.test(msg) ? 'Sign in to save takes into your MIX project.' : msg,
-        variant: 'destructive',
-      })
-    } finally {
-      setSendingToMix(false)
-    }
-  }, [bpm, organism, toast])
-
-  const handleShareSession = useCallback(async () => {
-    if (!organism) return
-    await organism.shareSession(`${MODE_CELLS[mode].label} · ${style} · ${bpm} BPM`)
-  }, [bpm, mode, organism, style])
-
   const modeLabel = MODE_CELLS[mode]?.label ?? 'Heat'
   const sectionLabel = activeSecIdx >= 0 ? SECTION_CELLS[activeSecIdx] : '—'
   const isRecording = Boolean(organism?.isRecording)
@@ -818,25 +729,14 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
           />
 
-          <button
-            type="button"
-            aria-pressed={isRecording}
-            onClick={handleToggleRecord}
-            style={{
-              minWidth: 120,
-              padding: '14px 20px',
-              border: 'none',
-              borderLeft: LIVE_TOKENS.border,
-              borderRadius: 0,
-              background: isRecording ? LIVE_TOKENS.record : 'transparent',
-              color: isRecording ? LIVE_TOKENS.onFill : LIVE_TOKENS.ink,
-              fontSize: 15,
-              fontWeight: 600,
-              textAlign: 'left',
-            }}
+          <a
+            href="#vocal-booth"
+            title="Record and play your takes in the vocal booth"
+            className="xl:hidden"
+            style={{ ...headerToggle(false), textDecoration: 'none' }}
           >
-            {isRecording ? <>Stop · <RecordClock /></> : 'Record'}
-          </button>
+            Vocal booth
+          </a>
 
           <button
             type="button"
@@ -879,23 +779,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           </button>
         </div>
       </header>
-
-      {isRecording && <LiveMicSign mic={organism?.recordingMic ?? null} />}
-
-      {organism?.lastSavedSession && !isRecording && (
-        <LiveTake
-          take={organism.lastSavedSession}
-          sendingToMix={sendingToMix}
-          sharing={Boolean(organism.isSharingSession)}
-          sharedUrl={organism.lastSharedPostUrl ?? null}
-          onBeforePlay={() => { if (organism.isRunning) organism.stop() }}
-          onSendToMix={() => void handleSendTakeToMix()}
-          onDownload={() => { if (organism.lastSavedSession) organism.downloadSession(organism.lastSavedSession) }}
-          onDownloadMidi={() => { if (organism.lastSavedSession) organism.downloadSession({ ...organism.lastSavedSession, beatBlob: null, vocalBlob: null, lyrics: null }) }}
-          onShare={() => void handleShareSession()}
-          onError={(description) => toast({ title: 'Your take', description, variant: 'destructive' })}
-        />
-      )}
 
       {/* 2. Audience band (only in audience view) */}
       {audience && (
@@ -1313,6 +1196,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             instrumentAssignments={
               organism?.instrumentAssignments ?? { lead: null, bass: null, chord: null, texture: null }
             }
+            octaves={octaves}
+            onOctaveChange={handleOctaveChange}
             onLevelChange={handleLevelChange}
             onMasterChange={handleMasterChange}
             onToggleMute={handleToggleMute}
@@ -1324,7 +1209,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             swing={swing}
             density={density}
             noteLength={noteLength}
-            octaves={octaves}
             mutation={mutation}
             running={isRunning}
             fx={fx}
@@ -1338,7 +1222,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}
             onNoteLengthChange={handleNoteLengthChange}
-            onOctaveChange={handleOctaveChange}
             onMutationChange={handleMutationChange}
             onFxChange={handleFxChange}
             onRecallScene={handleRecallScene}
@@ -1350,8 +1233,6 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
         </>
       )}
 
-      {/* 9. Architecture */}
-      {showArchitecture && !audience && <LiveArchitecture />}
     </div>
   )
 }

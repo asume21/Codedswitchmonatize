@@ -332,24 +332,12 @@ describe('OrganismLive surface (Task 4)', () => {
     localStorage.clear()
   })
 
-  it('Record shows a running clock, then the take under the buttons, and says when the voice is missing', () => {
-    mockOrganism = createMockOrganism({ isRunning: true, isRecording: true })
-    const { rerender } = render(<OrganismLive />)
-    expect(screen.getByRole('button', { name: /^Stop · 0:00/ })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Your last take' })).toBeNull()
-
-    const session = { sessionId: 's', createdAt: 0, durationMs: 32_000, dna: null, midiBlob: null, lyrics: null }
-    mockOrganism = createMockOrganism({ lastSavedSession: { ...session, beatBlob: new Blob(['b']), vocalBlob: new Blob(['v']) } })
-    rerender(<OrganismLive startMode="heat" />)
-    const strip = screen.getByRole('region', { name: 'Your last take' })
-    expect(strip.textContent).toContain('0:32')
-    expect(strip.textContent).toContain('Your voice and the beat')
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
-    expect(mockOrganism.downloadSession).toHaveBeenCalledTimes(1)
-
-    mockOrganism = createMockOrganism({ lastSavedSession: { ...session, beatBlob: new Blob(['b']), vocalBlob: null } })
-    rerender(<OrganismLive startMode="heat" showArchitecture={false} />)
-    expect(screen.getByRole('region', { name: 'Your last take' }).textContent).toContain('Your voice was not recorded')
+  it('has no recorder of its own: recording, playing and keeping takes is the booth', () => {
+    const lastSavedSession = { sessionId: 's', createdAt: 0, durationMs: 32_000, dna: null, midiBlob: null, lyrics: null, beatBlob: new Blob(['b']), vocalBlob: new Blob(['v']) }
+    mockOrganism = createMockOrganism({ isRunning: true, lastSavedSession })
+    render(<OrganismLive />)
+    expect(screen.queryByRole('button', { name: /record|play take|download|share|send to mix/i })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Vocal booth' }).getAttribute('href')).toBe('#vocal-booth')
   })
 
   it('a beat goes to MIX only from its button, never from Sleep', async () => {
@@ -359,21 +347,6 @@ describe('OrganismLive surface (Task 4)', () => {
     expect(mockOrganism.sendBeatToMix).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Beat to MIX' }))
     expect(mockOrganism.sendBeatToMix).toHaveBeenCalledTimes(1)
-  })
-
-  it('playing a take stops the band and plays the voice with the beat', async () => {
-    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-    URL.createObjectURL = vi.fn(() => 'blob:take')
-    URL.revokeObjectURL = vi.fn()
-    const lastSavedSession = { sessionId: 's', createdAt: 0, durationMs: 1000, dna: null, midiBlob: null, lyrics: null, beatBlob: new Blob(['b']), vocalBlob: new Blob(['v']) }
-    mockOrganism = createMockOrganism({ isRunning: true, lastSavedSession })
-    render(<OrganismLive />)
-    fireEvent.click(screen.getByRole('button', { name: 'Play take' }))
-    expect(mockOrganism.stop).toHaveBeenCalledTimes(1)
-    expect(play).toHaveBeenCalledTimes(2)
-    fireEvent.click(screen.getByRole('button', { name: 'Stop take' }))
-    expect(screen.getByRole('button', { name: 'Play take' })).toBeTruthy()
   })
 
   it('names the button that replaces the beat', () => {

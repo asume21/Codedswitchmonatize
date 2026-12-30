@@ -9,6 +9,9 @@ import React from 'react'
 import { OrganismProvider } from '../OrganismProvider'
 import { useOrganism } from '../OrganismContext'
 
+const keepBandTake = vi.hoisted(() => vi.fn())
+vi.mock('../../../components/studio/boothTake', () => ({ keepBandTake }))
+
 // Mock all organism engines using classes so `new` works
 const noop = () => {}
 
@@ -240,6 +243,8 @@ describe('OrganismProvider', () => {
     await act(async () => { await ctx.startRecording(mic) })
     await act(async () => { await ctx.stopRecording() })
     expect(ctx.lastSavedSession?.vocalBlob).toBeTruthy()
+    expect(keepBandTake).toHaveBeenCalledTimes(1) // with no MAKE page open to catch it
+    expect(keepBandTake).toHaveBeenCalledWith(ctx.lastSavedSession, expect.objectContaining({ turn: expect.any(Number) }))
 
     await act(async () => { rerender(tree('user-b')) })
     expect(ctx.lastSavedSession).toBeNull()

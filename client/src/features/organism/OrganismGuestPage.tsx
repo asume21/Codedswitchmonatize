@@ -3,7 +3,9 @@ import { warnAboutMissingSounds } from '@/lib/soundWarnings'
 import { Link } from 'wouter'
 import { Zap } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import { BandBooth } from '@/components/studio/BandBooth'
 import { OrganismLive } from './live/OrganismLive'
+import { useLiveSetting } from './live/liveSession'
 import { useOrganismActivation, useOrganismSafe } from './GlobalOrganismWrapper'
 
 /** The Organism, free for everyone with no time limit. An account only adds saving. */
@@ -12,6 +14,7 @@ export function OrganismGuestPage() {
   const { isActivated, activate } = useOrganismActivation()
   const organism = useOrganismSafe()
   const { isAuthenticated } = useAuth()
+  const [bpm] = useLiveSetting('bpm')
 
   React.useEffect(() => {
     if (!isActivated) activate()
@@ -40,7 +43,13 @@ export function OrganismGuestPage() {
           to record, mix and master. Also free, no account needed.
         </p>
       )}
-      <OrganismLive />
+      {/* The booth stays in view beside the band, so Stop is never scrolled away. */}
+      <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_420px]">
+        <OrganismLive />
+        <div className="p-4 xl:sticky xl:top-0 xl:self-start">
+          <BandBooth bpm={bpm} />
+        </div>
+      </div>
     </main>
   )
 }

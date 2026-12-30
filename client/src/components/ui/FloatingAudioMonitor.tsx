@@ -87,7 +87,7 @@ function OrganismMiniControls() {
   }
 
   const {
-    isRunning, isRecording, stop, startRecording, stopRecording,
+    isRunning, isRecording, stop, stopRecording,
     downloadSession, lastSavedSession,
     latchMode, setLatchMode,
     isPatternLocked, toggleStoryMode,
@@ -134,21 +134,15 @@ function OrganismMiniControls() {
           )}
         </button>
 
-        <button
-          onClick={isRecording ? () => stopRecording() : () => startRecording()}
-          className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-bold transition-colors ${
-            isRecording
-              ? 'bg-red-600/30 border border-red-500/50 text-red-200 hover:bg-red-600/40 animate-pulse'
-              : 'bg-orange-500/15 border border-orange-500/30 text-orange-300 hover:bg-orange-500/25'
-          }`}
-          title={isRecording ? 'Stop recording (saves beat + vocals + MIDI + lyrics)' : 'Record everything (beat + vocals + MIDI + lyrics)'}
-        >
-          {isRecording ? (
-            <><Square className="w-3 h-3" /> Save</>
-          ) : (
-            <><Circle className="w-3 h-3" /> Record</>
-          )}
-        </button>
+        {isRecording && (
+          <button
+            onClick={() => void stopRecording()}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-bold transition-colors bg-red-600/30 border border-red-500/50 text-red-200 hover:bg-red-600/40 animate-pulse"
+            title="Stop recording. The take goes to the vocal booth."
+          >
+            <Square className="w-3 h-3" /> Stop recording
+          </button>
+        )}
 
         {lastSavedSession && (
           <button

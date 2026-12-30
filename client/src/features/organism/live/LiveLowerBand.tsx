@@ -1,20 +1,13 @@
-import { OCTAVE_PARTS, PART_OCTAVES, type OctavePart, type PartOctaves } from '@shared/partOctaves'
 import React from 'react'
 import { LIVE_TOKENS } from './liveTokens'
 import { LiveLeadRiff } from './LiveLeadRiff'
 import { LiveScenes } from './LiveScenes'
 import { MAX_SWING, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
 
-const OCTAVE_NAMES: Record<OctavePart, string> = { bass: 'Bass', chord: 'Chords', melody: 'Melody', texture: 'Texture' }
-
-const octaveLabel = (n: number): string =>
-  n === 0 ? 'Normal' : `${Math.abs(n)} ${Math.abs(n) === 1 ? 'octave' : 'octaves'} ${n < 0 ? 'lower' : 'higher'}`
-
 export interface LiveLowerBandProps {
   swing: number
   density: number
   noteLength: number
-  octaves: PartOctaves
   mutation: number
   running: boolean
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
@@ -29,7 +22,6 @@ export interface LiveLowerBandProps {
   onSwingChange: (v: number) => void
   onDensityChange: (v: number) => void
   onNoteLengthChange: (v: number) => void
-  onOctaveChange: (part: OctavePart, v: number) => void
   onMutationChange: (v: number) => void
   onFxChange: (key: 'reverb' | 'delay' | 'drive' | 'cutoff', v: number) => void
   onRecallScene: (index: number) => void
@@ -43,7 +35,6 @@ export function LiveLowerBand({
   swing,
   density,
   noteLength,
-  octaves,
   mutation,
   running,
   fx,
@@ -57,7 +48,6 @@ export function LiveLowerBand({
   onSwingChange,
   onDensityChange,
   onNoteLengthChange,
-  onOctaveChange,
   onMutationChange,
   onFxChange,
   onRecallScene,
@@ -68,22 +58,10 @@ export function LiveLowerBand({
 }: LiveLowerBandProps) {
   const pct = (v: number) => `${Math.round(v * 100)}%`
 
-  const octaveSliders = OCTAVE_PARTS.map((part) => ({
-    label: `${OCTAVE_NAMES[part]} octave`,
-    ...PART_OCTAVES[part],
-    step: 1,
-    value: octaves[part],
-    display: octaveLabel(octaves[part]),
-    onChange: (v: number) => onOctaveChange(part, v),
-  }))
-
-  const genSliders: Array<{
-    label: string; min?: number; max: number; step?: number; value: number; display: string; onChange: (v: number) => void
-  }> = [
+  const genSliders = [
     { label: 'Swing', max: MAX_SWING, value: swing, display: pct(swing), onChange: onSwingChange },
     { label: 'Density', max: 1, value: density, display: pct(density), onChange: onDensityChange },
     { label: 'Note length', max: 1, value: noteLength, display: pct(noteLength), onChange: onNoteLengthChange },
-    ...octaveSliders,
     { label: 'Mutation rate', max: 1, value: mutation, display: pct(mutation), onChange: onMutationChange },
   ]
 
@@ -157,10 +135,9 @@ export function LiveLowerBand({
             <input
               type="range"
               aria-label={g.label}
-              min={g.min ?? 0}
+              min={0}
               max={g.max}
-              step={g.step ?? 0.01}
-              aria-valuetext={g.display}
+              step={0.01}
               value={g.value}
               onChange={(e) => g.onChange(parseFloat(e.target.value))}
               style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}

@@ -153,7 +153,9 @@ export default function StudioShell() {
 
       <main
         className={cn(
-          'flex-1 min-h-0 overflow-auto',
+          'flex-1 min-h-0',
+          // On MAKE the page itself scrolls, so the booth can stay in view.
+          surface === 'make' ? '' : 'overflow-auto',
           isMobile ? 'pb-16' : ''
         )}
       >

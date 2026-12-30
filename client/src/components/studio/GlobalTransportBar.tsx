@@ -6,6 +6,7 @@ import {
   Play, Pause, Square, SkipBack, SkipForward,
   Volume2, VolumeX, Repeat, ChevronUp, ChevronDown, Circle
 } from 'lucide-react';
+import { useLocation } from 'wouter';
 import { useStudioStore, type MusicalKey } from '@/stores/useStudioStore';
 import { getUploadedSongAudio } from '@/stores/useStudioStore';
 import { useTransport } from '@/contexts/TransportContext';
@@ -122,6 +123,10 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
   }, [recorder]);
 
   const isRecording = recorderState.isRecording;
+  // Takes are recorded in the booth on MAKE. This one records onto the MIX
+  // timeline, so it is only offered there (and wherever one needs stopping).
+  const [location] = useLocation();
+  const canRecord = location.startsWith('/studio/mix') || isRecording || isRecordArmed;
 
   const handleRecord = async () => {
     await ensureAudioInit();
@@ -321,7 +326,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
           />
 
           {/* Record Button */}
-          <Button
+          {canRecord && <Button
             size="sm"
             onClick={handleRecord}
             aria-label={isRecording || isRecordArmed ? 'Stop recording' : 'Record'}
@@ -336,7 +341,7 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
             title={isRecording || isRecordArmed ? 'Stop recording' : 'Record your mic into the project'}
           >
             <Circle className={cn("w-5 h-5", (isRecording || isRecordArmed) ? "fill-red-500 text-red-500" : "fill-gray-400 text-gray-400")} />
-          </Button>
+          </Button>}
         </div>
 
         {/* Recording Indicator */}

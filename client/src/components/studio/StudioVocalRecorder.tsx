@@ -31,7 +31,10 @@ import { recorderFormat } from '@/lib/micRecording';
 import { openLiveMic } from '@/lib/micLeak';
 import { startMicMonitor, stopMicMonitor } from '@/lib/micMonitor';
 import { MicPicker } from './MicPicker';
+import { TakePlayhead } from './TakePlayhead';
+import { linearToDb, makeVocalTake, type VocalTake } from './boothTake';
 import { addBoothTake, useBoothTakes } from './boothTakesStore';
+export type { VocalTake };
 import { takeTicket } from '@/lib/takeVault';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
@@ -39,16 +42,19 @@ import { giveFile } from '@/lib/giveFile';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export interface VocalTake {
-  id: string;
-  name: string;
-  blob: Blob;
-  url: string;
-  durationMs: number;
-  createdAt: number;
-  waveformPoints: number[]; // normalized 0–1, ~400 points for thumbnail
-  latencyOffsetMs: number;
-  peakDb: number;
+export interface BandRecorder {
+  recording: boolean;
+  /** Waking the band, or finishing a take: a second press would be lost. */
+  busy: boolean;
+  onRecord: () => void;
+  clock: React.ReactNode;
+  /** Is the mic on, and is it too loud. */
+  sign: React.ReactNode;
+  /** The newest take still has its beat, MIDI and lyrics: MIX and Download take them all. */
+  lastSessionId: string | null;
+  onSendToMix: () => Promise<void>;
+  onDownload: () => void;
+  extra: React.ReactNode;
 }
 
 interface Props {
@@ -59,6 +65,10 @@ interface Props {
   isTransportPlaying: boolean;
   isArmed: boolean;
   onTakesChange?: (takes: VocalTake[]) => void;
+  /** Whatever else is sounding stops first, or the take would play on top of it. */
+  onBeforePlay?: () => void;
+  /** The band's booth: its Record takes the beat, the voice and the MIDI together. */
+  band?: BandRecorder;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -70,47 +80,6 @@ function formatTime(ms: number) {
 }
 
 function dbToLinear(db: number) { return Math.pow(10, db / 20); }
-function linearToDb(linear: number) {
-  return linear > 0 ? 20 * Math.log10(linear) : -Infinity;
-}
-
-async function blobToWaveform(blob: Blob, points = 400): Promise<{ waveform: number[]; peakDb: number }> {
-  const ctx = getAudioContext();
-  const buf = await blob.arrayBuffer();
-  const audio = await ctx.decodeAudioData(buf);
-  const data = audio.getChannelData(0);
-  const blockSize = Math.floor(data.length / points);
-  const waveform: number[] = [];
-  let peak = 0;
-  for (let i = 0; i < points; i++) {
-    let rms = 0;
-    for (let j = 0; j < blockSize; j++) {
-      const s = data[i * blockSize + j];
-      rms += s * s;
-      if (Math.abs(s) > peak) peak = Math.abs(s);
-    }
-    waveform.push(Math.sqrt(rms / blockSize));
-  }
-  return { waveform, peakDb: linearToDb(peak) };
-}
-
-/** A recorded voice as a booth take, whichever button recorded it. */
-export async function makeVocalTake(blob: Blob, durationMs: number, latencyOffsetMs = 0): Promise<VocalTake> {
-  const { waveform, peakDb } = await blobToWaveform(blob)
-    .catch(() => ({ waveform: new Array<number>(400).fill(0), peakDb: -Infinity }));
-  return {
-    id: crypto.randomUUID(),
-    name: `Take ${Date.now()}`,
-    blob,
-    url: URL.createObjectURL(blob),
-    durationMs,
-    createdAt: Date.now(),
-    waveformPoints: waveform,
-    latencyOffsetMs,
-    peakDb,
-  };
-}
-
 async function encodeWav(blob: Blob): Promise<Blob> {
   const ctx = getAudioContext();
   const buf = await blob.arrayBuffer();
@@ -194,7 +163,8 @@ function WaveformCanvas({
     ctx2d.fillRect(0, 0, W, H);
 
     const mid = H / 2;
-    const maxAmp = H * 0.45;
+    // A finished take fills the height, or a quiet one is a flat line; its level is written beside it.
+    const maxAmp = (H * 0.45) / (live ? 1 : Math.max(0.01, ...arr));
     ctx2d.lineWidth = 1;
 
     // Gradient fill
@@ -284,12 +254,15 @@ function VUMeter({ rms, peak, clipping }: { rms: number; peak: number; clipping:
   );
 }
 
+const HOLDS = { voice: 'Voice only', beat: 'Beat only', both: 'Voice and beat' } as const;
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export const StudioVocalRecorder: React.FC<Props> = ({
-  trackId, trackName, trackColor, bpm, isTransportPlaying, isArmed, onTakesChange
+  trackId, trackName, trackColor, bpm, isTransportPlaying, isArmed, onTakesChange, onBeforePlay, band
 }) => {
   const { toast } = useToast();
+  const bandRecording = band?.recording ?? false;
 
   // ── Takes ──────────────────────────────────────────────────────────────────
   // Takes live in a store so they survive switching surfaces (K2).
@@ -299,6 +272,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     if (takes.length > 0) onTakesChange?.(takes);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const isWholeSession = (take: VocalTake) => Boolean(take.sessionId) && take.sessionId === band?.lastSessionId;
   const [sendingTakeId, setSendingTakeId] = useState<string | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
   const [playingTakeId, setPlayingTakeId] = useState<string | null>(null);
@@ -337,6 +311,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   const recStartMsRef = useRef(0);
   const clickRef = useRef<{ stop: () => void } | null>(null);
   const playbackRef = useRef<HTMLAudioElement | null>(null);
+  const playingIdRef = useRef('');
   const liveWaveformBuf = useRef<number[]>([]);
   const peakHoldRef = useRef(0);
   const peakHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -491,8 +466,31 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     }, 50);
   }, [trackId, latencyMs, onTakesChange, toast]);
 
+  /** Where each take was left, in seconds: Play goes on from there. */
+  const placeRef = useRef<Record<string, number>>({});
+  const stopPlayback = useCallback(() => {
+    const audio = playbackRef.current;
+    if (audio) {
+      audio.pause();
+      audio.onended = null;
+      placeRef.current[playingIdRef.current] = audio.ended ? 0 : audio.currentTime;
+    }
+    playbackRef.current = null;
+    setPlayingTakeId(null);
+  }, []);
+  useEffect(() => {
+    if (!bandRecording) return;
+    stopPlayback();
+    setSelectedTakeId(null); // the newest take shows when this one is done
+  }, [bandRecording, stopPlayback]);
+
   // ── Record button ─────────────────────────────────────────────────────────
   const handleRecord = useCallback(async () => {
+    if (band) {
+      stopPlayback();
+      band.onRecord();
+      return;
+    }
     if (isRecording) {
       // Stop
       mediaRecorderRef.current?.stop();
@@ -505,6 +503,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
 
     if (isCountingIn) return; // Already counting in
 
+    stopPlayback();
     ticketRef.current = takeTicket();
     const ok = await setupMic();
     if (!ok) return;
@@ -544,24 +543,39 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       beginCapture();
     }, countMs);
   }, [
-    isRecording, isCountingIn, countInBars, bpm,
-    clickEnabled, setupMic, beginCapture, teardownMic,
+    band, isRecording, isCountingIn, countInBars, bpm,
+    clickEnabled, setupMic, beginCapture, teardownMic, stopPlayback,
   ]);
 
   // ── Take playback ─────────────────────────────────────────────────────────
   const playTake = useCallback((take: VocalTake) => {
-    playbackRef.current?.pause();
-    if (playingTakeId === take.id) {
-      setPlayingTakeId(null);
-      playbackRef.current = null;
-      return;
-    }
+    const wasPlaying = playingTakeId === take.id;
+    stopPlayback();
+    if (wasPlaying) return;
+    onBeforePlay?.();
     const audio = new Audio(take.url);
+    const from = placeRef.current[take.id] ?? 0;
+    if (from > 0 && from < take.durationMs / 1000 - 0.1) audio.currentTime = from;
     playbackRef.current = audio;
+    playingIdRef.current = take.id;
     setPlayingTakeId(take.id);
-    audio.onended = () => { setPlayingTakeId(null); playbackRef.current = null; };
-    audio.play();
-  }, [playingTakeId]);
+    setSelectedTakeId(take.id);
+    audio.onended = () => {
+      if (playbackRef.current !== audio) return;
+      stopPlayback();
+      placeRef.current[take.id] = 0;
+    };
+    audio.play().catch(() => {
+      if (playbackRef.current !== audio) return; // stopped while it loaded
+      stopPlayback();
+      toast({ title: 'This take would not play', description: 'Download it or send it to MIX instead.', variant: 'destructive' });
+    });
+  }, [playingTakeId, stopPlayback, onBeforePlay, toast]);
+
+  const seekTake = (take: VocalTake, seconds: number) => {
+    placeRef.current[take.id] = seconds;
+    if (playingTakeId === take.id && playbackRef.current) playbackRef.current.currentTime = seconds;
+  };
 
   const deleteTake = useCallback((id: string) => {
     setTakes(prev => {
@@ -572,14 +586,18 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       return next;
     });
     if (selectedTakeId === id) setSelectedTakeId(null);
-    if (playingTakeId === id) { playbackRef.current?.pause(); setPlayingTakeId(null); }
-  }, [selectedTakeId, playingTakeId, onTakesChange]);
+    if (playingTakeId === id) stopPlayback();
+  }, [selectedTakeId, playingTakeId, onTakesChange, stopPlayback]);
 
   // Keep a take for good: upload it and send it into the MIX project.
   const sendTakeToMix = useCallback(async (take: VocalTake, takeNumber: number) => {
     setSendingTakeId(take.id);
     try {
-      const name = `${trackName} — Take ${takeNumber}`;
+      if (band && isWholeSession(take)) {
+        await band.onSendToMix();
+        return;
+      }
+      const name = `${take.holds === 'beat' ? 'Beat' : trackName} — Take ${takeNumber}`;
       const audioUrl = await uploadAudioBlob(take.blob, name);
       const beatsPerBar = 4;
       const bars = Math.max(1, Math.ceil(((take.durationMs / 1000) * (bpm / 60)) / beatsPerBar));
@@ -599,16 +617,17 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     } finally {
       setSendingTakeId(null);
     }
-  }, [trackName, bpm, trackColor, toast]);
+  }, [band, trackName, bpm, trackColor, toast]);
 
   const downloadTake = useCallback(async (take: VocalTake) => {
+    if (band && isWholeSession(take)) return band.onDownload();
     try {
       const wav = await encodeWav(take.blob);
       if (!giveFile(wav, `${take.name.replace(/\s+/g, '_')}.wav`)) return;
     } catch {
       toast({ title: 'Export failed', variant: 'destructive' });
     }
-  }, [toast]);
+  }, [band, toast]);
 
   // ── Transport sync — auto-record when transport plays and track is armed ──
   // FIX 2: Use a ref so the effect always calls the LATEST handleRecord/teardownMic,
@@ -655,6 +674,12 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   }, [inputGain]);
 
   const selectedTake = takes.find(t => t.id === selectedTakeId) ?? takes[takes.length - 1] ?? null;
+  const shownId = selectedTake?.id ?? '';
+  const shownPlace = useCallback(
+    () => (playbackRef.current && playingIdRef.current === shownId ? playbackRef.current.currentTime : placeRef.current[shownId] ?? 0),
+    [shownId],
+  );
+  const recordingNow = isRecording || bandRecording;
   const statusColor = isRecording ? 'text-red-400' : isCountingIn ? 'text-yellow-400' : isArmed ? 'text-red-300' : 'text-white/40';
 
   return (
@@ -664,11 +689,13 @@ export const StudioVocalRecorder: React.FC<Props> = ({
         <div className={cn('w-2 h-2 rounded-full flex-shrink-0', isArmed ? 'bg-red-500 animate-pulse' : 'bg-white/20')} />
         <Mic2 className="w-4 h-4 text-white/50 flex-shrink-0" />
         <span className="text-xs font-black uppercase tracking-widest text-white/70 truncate">{trackName}</span>
-        <span className="ml-auto text-[10px] font-mono" style={{ color: isCountingIn ? '#facc15' : isRecording ? '#ef4444' : '#ffffff40' }}>
+        <span className="ml-auto text-[10px] font-mono" style={{ color: isCountingIn ? '#facc15' : isRecording || bandRecording ? '#ef4444' : '#ffffff40' }}>
           {isCountingIn
             ? `COUNT IN  ${countInRemaining}`
             : isRecording
               ? formatTime(elapsedMs)
+              : bandRecording
+              ? band?.clock
               : takes.length > 0
                 ? `${takes.length} take${takes.length !== 1 ? 's' : ''}`
                 : 'No takes'}
@@ -689,11 +716,12 @@ export const StudioVocalRecorder: React.FC<Props> = ({
           <label className="col-span-2 space-y-1 text-[9px] font-black uppercase tracking-widest text-white/40">
             Microphone
             <MicPicker
-              disabled={isRecording || isCountingIn}
+              disabled={isRecording || isCountingIn || bandRecording}
               className="block w-full h-8 rounded border border-white/15 bg-gray-900 px-2 text-xs font-normal normal-case tracking-normal text-white"
               onError={(description) => toast({ title: 'Microphone', description, variant: 'destructive' })}
             />
           </label>
+          {!band && (<>
           <div className="space-y-1">
             <label className="text-[9px] font-black uppercase tracking-widest text-white/40">Count-in bars</label>
             <div className="flex gap-1">
@@ -764,6 +792,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
               </button>
             </div>
           </div>
+          </>)}
         </div>
       )}
 
@@ -771,15 +800,16 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       <div className="flex flex-1 overflow-hidden" style={{ minHeight: 0 }}>
         {/* Left: meter + controls */}
         <div className="flex flex-col items-center gap-2 px-2 py-2 border-r border-white/10 bg-black/40 flex-shrink-0">
-          <VUMeter rms={rmsLevel} peak={peakLevel} clipping={clipping} />
+          {!band && <VUMeter rms={rmsLevel} peak={peakLevel} clipping={clipping} />}
 
           {/* Record button */}
           <button
             onClick={handleRecord}
-            aria-label={isRecording ? 'Stop recording' : 'Record vocal'}
+            disabled={band?.busy}
+            aria-label={recordingNow ? 'Stop recording' : 'Record'}
             className={cn(
-              'w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all shadow-lg',
-              isRecording
+              'w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all shadow-lg disabled:opacity-50',
+              recordingNow
                 ? 'bg-red-600 border-red-400 shadow-red-500/50 animate-pulse'
                 : isCountingIn
                   ? 'bg-yellow-600 border-yellow-400'
@@ -788,7 +818,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                     : 'bg-white/5 border-white/20 hover:bg-white/10'
             )}
           >
-            {isRecording
+            {recordingNow
               ? <Square className="w-4 h-4 text-white fill-current" />
               : <Circle className="w-5 h-5 text-red-400 fill-red-500" />}
           </button>
@@ -806,7 +836,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
         <div className="flex-1 flex flex-col overflow-hidden" style={{ minHeight: 0 }}>
           {/* Live waveform */}
           <div className="flex-shrink-0 p-2 border-b border-white/10 bg-black/20">
-            {(isRecording || isCountingIn) && liveWaveform.length > 0 ? (
+            {bandRecording ? band?.sign : (isRecording || isCountingIn) && liveWaveform.length > 0 ? (
               <WaveformCanvas
                 points={liveWaveform}
                 color={isCountingIn ? '#facc15' : '#ef4444'}
@@ -814,11 +844,20 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                 live
               />
             ) : selectedTake ? (
-              <WaveformCanvas
-                points={selectedTake.waveformPoints}
-                color={trackColor.replace('bg-', '#').replace('-500', '') || '#06b6d4'}
-                height={48}
-              />
+              <TakePlayhead
+                key={selectedTake.id}
+                label={`Place in take ${takes.indexOf(selectedTake) + 1}`}
+                length={selectedTake.durationMs / 1000}
+                playing={playingTakeId === selectedTake.id}
+                position={shownPlace}
+                onSeek={(seconds) => seekTake(selectedTake, seconds)}
+              >
+                <WaveformCanvas
+                  points={selectedTake.waveformPoints}
+                  color={trackColor.replace('bg-', '#').replace('-500', '') || '#06b6d4'}
+                  height={72}
+                />
+              </TakePlayhead>
             ) : (
               <div className="flex items-center justify-center h-12 text-[10px] text-white/20 font-black uppercase tracking-widest">
                 {isArmed ? 'Armed — press ● to record' : 'No takes yet'}
@@ -843,7 +882,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                       key={take.id}
                       onClick={() => setSelectedTakeId(take.id)}
                       className={cn(
-                        'flex items-center gap-2 p-1.5 rounded cursor-pointer border transition-all',
+                        'flex flex-wrap items-center gap-2 p-1.5 rounded cursor-pointer border transition-all',
                         isSelected
                           ? 'border-cyan-500/60 bg-cyan-500/10'
                           : 'border-white/5 bg-white/[0.02] hover:border-white/20'
@@ -852,7 +891,9 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                       {/* Play/pause */}
                       <button
                         onClick={e => { e.stopPropagation(); playTake(take); }}
-                        className="w-6 h-6 flex items-center justify-center flex-shrink-0 text-white/60 hover:text-white"
+                        disabled={bandRecording}
+                        aria-label={`${isPlaying ? 'Pause' : 'Play'} take ${takes.length - i}`}
+                        className="w-6 h-6 flex items-center justify-center flex-shrink-0 text-white/60 hover:text-white disabled:opacity-30"
                       >
                         {isPlaying
                           ? <Pause className="w-3 h-3 fill-current" />
@@ -878,7 +919,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                           {!clipped && <CheckCircle2 className="w-2.5 h-2.5 text-green-400 flex-shrink-0" />}
                         </div>
                         <div className="text-[9px] font-mono text-white/30">
-                          {formatTime(take.durationMs)} · {take.peakDb > -Infinity ? `${take.peakDb.toFixed(1)}dB` : '—'}
+                          {take.holds && `${HOLDS[take.holds]} · `}{formatTime(take.durationMs)} · {take.peakDb > -Infinity ? `${take.peakDb.toFixed(1)}dB` : '—'}
                         </div>
                       </div>
 
@@ -894,17 +935,20 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                         </button>
                         <button
                           onClick={e => { e.stopPropagation(); downloadTake(take); }}
+                          aria-label={`Download take ${takes.length - i}`}
                           className="w-5 h-5 text-white/30 hover:text-cyan-300"
                         >
                           <Download className="w-3 h-3" />
                         </button>
                         <button
                           onClick={e => { e.stopPropagation(); deleteTake(take.id); }}
+                          aria-label={`Delete take ${takes.length - i}`}
                           className="w-5 h-5 text-white/30 hover:text-red-400"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
+                      {isWholeSession(take) && band?.extra}
                     </div>
                   );
                 })}
