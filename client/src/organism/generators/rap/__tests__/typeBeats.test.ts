@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../typeBeats'
-import { chordsFor, chordsForTake, compTurnFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake } from '../rapStyles'
+import {
+  chordsFor, chordsForTake, compTurnFor, feelIndex, feelsFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake, snareSlots,
+} from '../rapStyles'
+import { BEAT_BOOKS, bookOf } from '../beatBooks'
 import { buildFreeplayDrumHits } from '../../freeplay/DrumImproviser'
 import { hashString, mulberry32 } from '../../freeplay/utils'
 import { swingForSubGenre } from '../../patterns/DrumPatternLibrary'
@@ -39,11 +42,18 @@ describe('type beats', () => {
 
   it.each(rap)('$label follows the rules every beat needs', ({ style }) => {
     expect(kicksFor(style)[0]).toEqual([style.kicksA, style.kicksB])
-    expect(kicksFor(style).length).toBeGreaterThanOrEqual(5)
-    expect(chordsFor(style).length).toBeGreaterThanOrEqual(6)
+    expect(kicksFor(style).length).toBe(9)
+    expect(chordsFor(style).length).toBeGreaterThanOrEqual(8)
+    expect(feelsFor(style).length).toBe(5)
     for (const bar of kicksFor(style).flat()) {
       expect(bar).toContain(0)
       expect(bar.filter((k) => style.snares.includes(k))).toEqual([])
+    }
+    for (const feel of feelsFor(style)) {
+      const played = { ...style, ...feel }
+      for (const line of feel.hatBars ?? []) expect(line).toMatch(style.hats === 'drillSkip' ? /^[x.]{12}$/ : /^[xo.]{16}$/)
+      if (feel.snaresB) for (const [, b] of kicksFor(style)) expect(b.filter((k) => feel.snaresB!.includes(k))).toEqual([])
+      expect([...snareSlots(played)]).toEqual(expect.arrayContaining(style.snares)) // the backbeat stays
     }
     // A diminished chord never settles, so no loop may use one.
     for (const degree of chordsFor(style).flat()) {
@@ -65,6 +75,62 @@ describe('type beats', () => {
     expect(kicksForTake(trap, 404)).toEqual([trap.kicksA, trap.kicksB])
     expect(chordsForTake(trap, 404)).toEqual(trap.progressions[404 % 3])
     expect(compTurnFor(404)).toBe(0)
+    expect(feelsFor(trap)[feelIndex(5, 404)]).toEqual({}) // its own hats
+  })
+
+  // Frozen copies of what these numbers played before each artist had a book.
+  it('replays a beat saved before the artists had their own books, note for note', () => {
+    const zay = getTypeBeat('zaytoven')!.style!
+    setStyleTake(5, 1)
+    expect(kicksFor(zay)).toEqual([
+      [[0, 6, 11], [0, 3, 11, 14]], [[0, 6, 10], [0, 6, 11, 14]], [[0, 3, 10], [0, 3, 10, 14]],
+      [[0, 6, 14], [0, 3, 6, 10]], [[0, 10], [0, 6, 10, 14]], [[0, 3, 6], [0, 3, 11, 14]],
+    ])
+    expect(chordsFor(zay)).toEqual([[0, 5], [0, 3], [0, 6], [0, 2], [0, 4], [0, 5, 6, 0], [0, 6, 5, 6], [0, 3, 5, 6], [0, 5, 2, 6]])
+    expect(feelsFor(zay)).toEqual([{}])
+    setActiveRapStyle(zay)
+    const old = getRapStyle('trap')!
+    expect(old.hatBars).toBeUndefined()
+    setStyleTake(5) // a new beat with the same number is its own beat
+    expect(getRapStyle('trap')).not.toBe(old)
+  })
+
+  it('gives every type beat its own book', () => {
+    expect(Object.keys(BEAT_BOOKS).sort()).toEqual(TYPE_BEATS.map((t) => t.id).sort())
+    for (const bad of ['__proto__', 'constructor', 'toString', '', null, undefined]) expect(bookOf(bad)).toBeNull()
+  })
+
+  it('no two artists are close: kicks, chords, hats and drum sounds are mostly their own', () => {
+    const shared = <T,>(a: T[], b: T[]) => {
+      const has = new Set(b.map((x) => JSON.stringify(x)))
+      return a.filter((x) => has.has(JSON.stringify(x))).length
+    }
+    for (const a of rap) for (const b of rap) {
+      if (a.id >= b.id) continue
+      const pair = `${a.id} / ${b.id}`
+      const sameFamily = a.family === b.family
+      expect(shared(kicksFor(a.style), kicksFor(b.style)), `kicks ${pair}`).toBeLessThanOrEqual(sameFamily ? 0 : 1)
+      expect(shared(chordsFor(a.style), chordsFor(b.style)), `chords ${pair}`).toBeLessThanOrEqual(3)
+      if (sameFamily) expect(shared(feelsFor(a.style), feelsFor(b.style)), `hats ${pair}`).toBe(0)
+    }
+    for (const a of TYPE_BEATS) for (const b of TYPE_BEATS) {
+      if (a.id >= b.id) continue
+      const pair = `${a.id} / ${b.id}`
+      const sameFamily = a.family === b.family
+      const [x, y] = [BEAT_BOOKS[a.id].drums, BEAT_BOOKS[b.id].drums]
+      for (const voice of ['kick', 'snare', 'hatClosed', 'perc'] as const) {
+        const limit = sameFamily ? 0 : voice === 'hatClosed' ? 4 : 2
+        expect(shared(x[voice], y[voice]), `${voice} ${pair}`).toBeLessThanOrEqual(limit)
+      }
+    }
+  })
+
+  it('the styles without rap rules change their kicks from beat to beat too', () => {
+    for (const { family } of TYPE_BEATS.filter((t) => !t.style)) {
+      const heard = (set: 1 | 2) => new Set(Array.from({ length: 60 }, (_, seed) => { setStyleTake(seed, set); return kicks(family).join() })).size
+      expect(heard(2), family).toBeGreaterThanOrEqual(4)
+      expect(heard(1), family).toBe(1)
+    }
   })
 
   it('holds one kick pattern and one chord loop for the whole beat', () => {

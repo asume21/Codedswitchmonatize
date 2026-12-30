@@ -40,7 +40,8 @@ import type { AceStemLayer } from '../loops/AceStemLayer'
 import { getRapStyle, setActiveRapStyle, type RapStyle } from './rap/rapStyles'
 import { clearMelodyMotifs } from './freeplay/MelodyImproviser'
 import { extractKickSlots, hashString, mulberry32, getSessionSalt, rerollSessionSalt, sectionVariantKey, setSessionSalt } from './freeplay/utils'
-import { setStyleTake } from './rap/rapStyles'
+import { activeTypeBeat, getBeatSet, setStyleTake } from './rap/rapStyles'
+import { toTypeBeatId } from './rap/typeBeats'
 import { LOOP_ROWS, peekQueuedBeat, setPlayingBeat, takeQueuedBeat, type BeatRecipe } from './playingBeat'
 import { pickBestLoop, rememberBeat } from './freeplay/loopPicker'
 import { clearMotifs } from './freeplay/motif'
@@ -653,10 +654,10 @@ export class GeneratorOrchestrator {
     const again = takeQueuedBeat()
     if (again) {
       this.useRecipe(again)
-    } else {
-      rerollSessionSalt()
-      this.castSeed = pickBestLoop(startSubGenre, getConductor().getUserScale())
+    } else if (this.readyBeat !== `${startSubGenre}:${getSessionSalt()}`) {
+      this.pickNewBeat(startSubGenre)
     }
+    this.readyBeat = null
     const freeplaySeed = getSessionSalt()
     rememberBeat(startSubGenre)
     // Sections count from this beat's own start, or the same recipe would not
@@ -885,6 +886,7 @@ export class GeneratorOrchestrator {
     if (!this.running) return
     setPlayingBeat(() => ({
       seed: getSessionSalt(),
+      ...(getBeatSet() === 1 ? {} : { set: getBeatSet() }),
       cast: this.castSeed,
       rolls: { ...this.seatRolls },
       band: {
@@ -911,12 +913,37 @@ export class GeneratorOrchestrator {
     const phrases = mulberry32(hashString(`phrases:${this.castSeed}`))()
     this.melody.reseed(phrases)
     this.texture.castForNewBeat(this.castSeed, pad)
-    this.drum.castForNewBeat(this.castSeed)
+    this.castDrums()
+  }
+
+  /** This beat's drum sounds: from the artist's own shelf, by the beat's own
+   *  number, so a new take or style brings new drums. They come in with the new
+   *  pattern. A beat from set 1 gets back the drums it was heard on. */
+  private castDrums(subGenre: string = this.director.getState().subGenre): void {
+    if (getBeatSet() === 1) this.drum.castForNewBeat(this.castSeed, null)
+    else this.drum.castForNewBeat(getSessionSalt(), activeTypeBeat(subGenre) ?? toTypeBeatId(subGenre))
+  }
+
+  private pickNewBeat(subGenre: string): void {
+    rerollSessionSalt()
+    this.castSeed = pickBestLoop(subGenre, getConductor().getUserScale())
+  }
+
+  /** The beat the waiting parts were built for, as style:seed. Setting the style
+   *  just before a start builds them; if start() then picked another beat, its
+   *  first bar was still this one (2026-12-30: one kick for a bar, then another). */
+  private readyBeat: string | null = null
+
+  private readyNextBeat(subGenre: string): void {
+    const again = peekQueuedBeat()
+    if (again) this.useRecipe(again)
+    else this.pickNewBeat(subGenre)
+    this.readyBeat = `${subGenre}:${getSessionSalt()}`
   }
 
   private useRecipe(beat: BeatRecipe): void {
     setSessionSalt(beat.seed)
-    setStyleTake(beat.seed)
+    setStyleTake(beat.seed, beat.set ?? 1)
     this.castSeed = beat.cast
     this.castInstruments(beat)
     for (const seat of Object.keys(this.seatRolls) as ReimagineSeat[]) this.seatRolls[seat] = beat.rolls[seat] ?? 0
@@ -1001,6 +1028,7 @@ export class GeneratorOrchestrator {
     const { subGenre } = this.director.getState()
     const seed = pickBestLoop(subGenre, getConductor().getUserScale())
     rememberBeat(subGenre)
+    this.castDrums(subGenre)
     const loopRows = (Object.keys(this._rowSources) as LoopInstrument[])
       .filter((r) => this._rowSources[r] === 'loop')
     // With loops in play the harmonic bed is set by the clips (or locked by
@@ -2750,10 +2778,13 @@ export class GeneratorOrchestrator {
     // The loop is chosen first: its number also decides which chords are played.
     const saltBefore = getSessionSalt()
     setSongCellStyle(subGenre)
-    if (newRules || getSessionSalt() !== saltBefore) {
+    if (!this.running) {
+      this.readyNextBeat(subGenre)
+    } else if (newRules || getSessionSalt() !== saltBefore) {
       pickBestLoop(subGenre, getConductor().getUserScale())
-      if (this.running) rememberBeat(subGenre)   // asleep, Wake picks again
+      rememberBeat(subGenre)
     }
+    this.castDrums(subGenre)
     getConductor().switchStyle(subGenre)
     if (this.stylePinned) {
       setPerformerStyle(subGenre)

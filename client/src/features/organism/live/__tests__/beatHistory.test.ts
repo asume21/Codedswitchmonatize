@@ -21,6 +21,16 @@ describe('playing a beat again', () => {
     expect(last.settings).toMatchObject({ bpm: 91, root: 5, muted: { bass: true } })
   })
 
+  it('remembers which set of patterns a beat came from, and accepts no other value', () => {
+    const kept = (set: unknown) => {
+      recordBeat({ ...recipe(5), set } as never, defaultLiveSettings())
+      reloadBeatHistory()
+      return beatToReplay(usePlayedBeats.getState(), false)!.beat.set
+    }
+    expect(kept(2)).toBe(2)
+    for (const other of [undefined, 1, 99, '2', '<img>', {}]) expect(kept(other)).toBeUndefined()
+  })
+
   it('while playing, steps back one beat at a time and then stops offering', () => {
     play(1); play(2); play(3)
     expect(next(true)).toBe(2)

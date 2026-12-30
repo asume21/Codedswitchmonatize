@@ -13,6 +13,8 @@ import {
 import { detectFundamentalHz, tuneShiftSemitones } from '../instruments/pitchDetect'
 import { warnSoundFailed } from '@/lib/soundWarnings'
 import type { DrumSound } from '../performance/noteSound'
+import { bookOf, type DrumPool } from './rap/beatBooks'
+import { hashString, mulberry32 } from './freeplay/utils'
 
 type SampleVoice = 'kick' | 'snare' | 'hatClosed' | 'hatOpen' | 'perc'
 
@@ -21,7 +23,13 @@ type SampleVoiceSlot = {
   gain: Tone.Gain
   player: Tone.Player
   url: string
+  /** The type beat this recording was loaded for; none = the kit everyone shares. */
+  shelf?: string
 }
+
+/** How many type beats keep their drums loaded: the playing one, and the ones
+ *  before it, whose last hits may still be ringing. */
+const SHELVES_KEPT = 3
 
 /** How far down the ranked pool a beat may pick its sound. */
 const PICK_FROM_BEST = 3
@@ -72,6 +80,13 @@ const PREFERRED_KIT_POOLS: Record<string, Partial<Record<SampleVoice, RegExp[]>>
       /^Perc - Tambo\.wav$/i,
     ],
   },
+}
+
+/** Which of an artist's drums a beat plays. Each voice is drawn on its own: they
+ *  used to share one number, so a style had three kits and not dozens. */
+export function pickFromPool(pool: DrumPool, voice: SampleVoice, salt: number): string {
+  const names = pool[voice]
+  return names[Math.floor(mulberry32(hashString(`take:${voice}:${salt}`))() * names.length)]
 }
 
 // Absolute URLs (/api/…, /assets/…) pass through. Cymatics one-shots are
@@ -265,7 +280,13 @@ export class SampledDrumKit {
    *  every hit has no steady pulse for the band to sit on (2026-12-23). */
   private readonly chosen = new Map<SampleVoice, string>()
   private castSalt = 0
-  private readonly slotErrored = new Set<string>()  // "voice:slotIndex" → failed to load
+  /** The artist's recordings cast for this beat; a voice still loading borrows from the shared kit. */
+  private readonly cast = new Map<SampleVoice, string>()
+  private castFrom: string | null = null
+  private shelves: string[] = []
+  private kitFiles = new Map<string, string>() // file name → url
+  /** Failed to load. By slot, because pools are sorted and shelves come and go. */
+  private readonly slotErrored = new Set<SampleVoiceSlot>()
   private currentMode: OrganismMode | null = null
   private privateKitDefinition: SampleKitDefinition | null = null
   private kitSource: string = 'bundled:cymatics-bang'
@@ -292,7 +313,7 @@ export class SampledDrumKit {
       {
         total: slots.length,
         loaded: slots.filter((slot) => slot.player.loaded).length,
-        errors: slots.filter((_, index) => this.slotErrored.has(`${voice}:${index}`)).length,
+        errors: slots.filter((slot) => this.slotErrored.has(slot)).length,
       },
     ]))
     return {
@@ -330,35 +351,80 @@ export class SampledDrumKit {
       const voiceSlots: SampleVoiceSlot[] = []
       const poolSize = Math.max(VOICE_POOL_SIZE[voice], urls.length)
 
-      for (let i = 0; i < poolSize; i++) {
-        const slotKey = `${voice}:${i}`
-        const filename = urls[i % urls.length]
-        const gain = new Tone.Gain(0)
-        gain.connect(this.output)
-
-        const player = new Tone.Player({
-          url: sampleUrl(filename),
-          fadeOut: DRUM_FADE_SEC,
-          onerror: (error) => {
-            this.slotErrored.add(slotKey)
-            warnSoundFailed(`${voice} drum`)
-            if (this.warnedVoices.has(voice)) return
-            this.warnedVoices.add(voice)
-            console.warn('[Organism] sampled drum voice failed to load; using synth fallback', {
-              voice,
-              filename,
-              error,
-            })
-          },
-        })
-        player.volume.value = VOICE_TRIM_DB[voice]
-        player.connect(gain)
-        const slot: SampleVoiceSlot = { gain, player, url: filename }
-        voiceSlots.push(slot)
-      }
+      for (let i = 0; i < poolSize; i++) voiceSlots.push(this.createSlot(voice, urls[i % urls.length]))
 
       this.slots.set(voice, voiceSlots)
       this.slotCursor.set(voice, 0)
+    }
+    // The kit was rebuilt under a beat that already has its cast.
+    const shelves = this.shelves
+    this.shelves = []
+    shelves.forEach((id) => this.preload(id))
+    this.recast()
+  }
+
+  private createSlot(voice: SampleVoice, filename: string, shelf?: string): SampleVoiceSlot {
+    const gain = new Tone.Gain(0)
+    gain.connect(this.output)
+    const player = new Tone.Player({
+      url: sampleUrl(filename),
+      fadeOut: DRUM_FADE_SEC,
+      onerror: (error) => {
+        this.slotErrored.add(slot)
+        warnSoundFailed(`${voice} drum`)
+        if (this.warnedVoices.has(voice)) return
+        this.warnedVoices.add(voice)
+        console.warn('[Organism] sampled drum voice failed to load; using synth fallback', { voice, filename, error })
+      },
+    })
+    player.volume.value = VOICE_TRIM_DB[voice]
+    player.connect(gain)
+    const slot: SampleVoiceSlot = { gain, player, url: filename, ...(shelf ? { shelf } : {}) }
+    return slot
+  }
+
+  /** Where a recording named in a beat book is, or null when this kit has no such file. */
+  private fileOf(name: string): string | null {
+    return name.startsWith('/') ? name : this.kitFiles.get(name) ?? null
+  }
+
+  /** Load an artist's drums ahead of the beat that needs them. */
+  preload(typeBeat: string | null): void {
+    const drums = bookOf(typeBeat)?.drums
+    if (!typeBeat || !drums) return
+    if (!this.shelves.includes(typeBeat)) {
+      for (const [voice, names] of Object.entries(drums) as [SampleVoice, string[]][]) {
+        for (const name of names) {
+          const url = this.fileOf(name)
+          if (url) this.slots.get(voice)?.push(this.createSlot(voice, url, typeBeat))
+        }
+      }
+    }
+    // Newest last. The playing artist's drums are never the ones to go.
+    this.shelves = [...this.shelves.filter((id) => id !== typeBeat), typeBeat]
+    while (this.shelves.length > SHELVES_KEPT) {
+      const oldest = this.shelves.find((id) => id !== this.castFrom)
+      if (!oldest) break
+      this.shelves = this.shelves.filter((id) => id !== oldest)
+      for (const [voice, slots] of this.slots) {
+        for (const slot of slots.filter((x) => x.shelf === oldest)) {
+          slot.player.dispose()
+          slot.gain.dispose()
+          this.slotErrored.delete(slot)
+        }
+        this.slots.set(voice, slots.filter((x) => x.shelf !== oldest))
+        this.slotCursor.set(voice, 0)
+      }
+    }
+  }
+
+  private recast(): void {
+    this.cast.clear()
+    const drums = bookOf(this.castFrom)?.drums
+    if (!drums) return
+    for (const voice of Object.keys(drums) as SampleVoice[]) {
+      const url = this.fileOf(pickFromPool(drums, voice, this.castSalt))
+      if (url) this.cast.set(voice, url)
     }
   }
 
@@ -370,16 +436,23 @@ export class SampledDrumKit {
     this.scheduleKickTuning()
   }
 
-  /** Pick fresh drums for a new beat; they then hold until the next one. */
-  castForNewBeat(salt: number): void {
+  /** Pick fresh drums for a new beat; they then hold until the next one. From
+   *  the artist's own shelf, or without one from the kit everyone shares. */
+  castForNewBeat(salt: number, typeBeat: string | null = null): void {
     this.castSalt = Math.abs(Math.floor(salt))
+    this.castFrom = typeBeat
     this.chosen.clear()
+    this.preload(typeBeat)
+    this.recast()
   }
 
   /** The recording this voice plays all beat, chosen from the best-ranked few. */
   private chosenUrl(voice: SampleVoice, voiceSlots: SampleVoiceSlot[]): string | null {
     const held = this.chosen.get(voice)
-    const usable = voiceSlots.filter((slot, i) => slot.player.loaded && !this.slotErrored.has(`${voice}:${i}`))
+    const loaded = voiceSlots.filter((slot) => slot.player.loaded && !this.slotErrored.has(slot))
+    const cast = this.cast.get(voice)
+    if (cast && loaded.some((slot) => slot.shelf && slot.url === cast)) return cast
+    const usable = loaded.filter((slot) => !slot.shelf)
     if (held && usable.some((slot) => slot.url === held)) return held
     const primary = usable.filter((slot) => voice !== 'snare' || !/clap/i.test(slot.url))
     const pool = [primary, usable].find((c) => c.length > 0)
@@ -390,6 +463,12 @@ export class SampledDrumKit {
     return url
   }
 
+  /** Whether this pick came from an artist's shelf (see chosenUrl). */
+  private isOnShelf(slots: SampleVoiceSlot[], url: string | null): boolean {
+    return url !== null && [...this.cast.values()].includes(url)
+      && slots.some((slot) => slot.shelf && slot.url === url && slot.player.loaded && !this.slotErrored.has(slot))
+  }
+
   setGenreTarget(subGenre: string): void {
     this.genreTarget = getGenreTarget(subGenre)
     if (this.profiles.size && this.privateKitDefinition) this.rebuildVoicePools(this.privateKitDefinition)
@@ -397,25 +476,26 @@ export class SampledDrumKit {
 
   trigger(instrument: DrumInstrument, time: number, velocity: number, voiceVelocity = velocity, open = voiceVelocity > 0.55): boolean {
     const voice = this.resolveVoice(instrument, open)
-    const voiceSlots = this.slots.get(voice)
-    if (!voiceSlots || voiceSlots.length === 0) return false
+    const all = this.slots.get(voice) ?? []
+    const url = this.chosenUrl(voice, all)
+    // A drum plays from its own shelf: the shared kit may hold the same recording.
+    const cast = this.isOnShelf(all, url)
+    const voiceSlots = all.filter((slot) => Boolean(slot.shelf) === cast)
+    if (voiceSlots.length === 0) return false
 
     const startCursor = this.slotCursor.get(voice) ?? 0
     const shapedVelocity = velocityToGain(velocity)
     const isClap = (slot: SampleVoiceSlot) => /clap/i.test(slot.url)
-    const snareHasBoth = voice === 'snare' && voiceSlots.some(isClap) && voiceSlots.some(slot => !isClap(slot))
-
-    const url = this.chosenUrl(voice, voiceSlots)
+    // On a shelf, "Clappers Delight" is a snare; the clap layer is the shared kit's.
+    const snareHasBoth = !cast && voice === 'snare' && voiceSlots.some(isClap) && voiceSlots.some(slot => !isClap(slot))
 
     // Scan around failed slots before allowing DrumGenerator's deliberately
     // conservative synth fallback. This keeps one bad asset from changing the
     // whole kit's identity mid-song.
     for (let i = 0; i < voiceSlots.length; i++) {
       const slotIndex = (startCursor + i) % voiceSlots.length
-      const slotKey = `${voice}:${slotIndex}`
-      if (this.slotErrored.has(slotKey)) continue
-
       const slot = voiceSlots[slotIndex]
+      if (this.slotErrored.has(slot)) continue
       if (url ? slot.url !== url : snareHasBoth && isClap(slot)) continue
       this.slotCursor.set(voice, (slotIndex + 1) % voiceSlots.length)
 
@@ -431,10 +511,10 @@ export class SampledDrumKit {
         if (snareHasBoth && voiceVelocity >= 0.75) this.layerClap(voiceSlots, time, shapedVelocity)
         return true
       } catch (error) {
-        this.slotErrored.add(slotKey)
+        this.slotErrored.add(slot)
         if (!this.warnedVoices.has(voice)) {
           this.warnedVoices.add(voice)
-          console.warn('[Organism] sampled drum slot could not be scheduled; trying another sample', { voice, slotKey, error })
+          console.warn('[Organism] sampled drum slot could not be scheduled; trying another sample', { voice, url: slot.url, error })
         }
       }
     }
@@ -449,8 +529,8 @@ export class SampledDrumKit {
     const url = this.chosenUrl(voice, voiceSlots)
     if (!url) return undefined
     const tuned = voice === 'kick' ? this.kickTuneRates.get(url) : undefined
-    const clap = voice === 'snare' && voiceVelocity >= 0.75 && !/clap/i.test(url)
-      ? voiceSlots.find((slot, i) => /clap/i.test(slot.url) && slot.player.loaded && !this.slotErrored.has(`snare:${i}`))
+    const clap = voice === 'snare' && !this.isOnShelf(voiceSlots, url) && voiceVelocity >= 0.75 && !/clap/i.test(url)
+      ? voiceSlots.find((slot) => !slot.shelf && /clap/i.test(slot.url) && slot.player.loaded && !this.slotErrored.has(slot))
       : undefined
     return {
       url: sampleUrl(url),
@@ -521,7 +601,7 @@ export class SampledDrumKit {
   private layerClap(voiceSlots: SampleVoiceSlot[], time: number, snareGain: number): void {
     for (let i = 0; i < voiceSlots.length; i++) {
       const slot = voiceSlots[i]
-      if (!/clap/i.test(slot.url) || this.slotErrored.has(`snare:${i}`) || !slot.player.loaded) continue
+      if (!/clap/i.test(slot.url) || this.slotErrored.has(slot) || !slot.player.loaded) continue
       try {
         slot.gain.gain.cancelScheduledValues(time)
         slot.gain.gain.setValueAtTime(snareGain * CLAP_LAYER_GAIN, time)
@@ -564,6 +644,7 @@ export class SampledDrumKit {
       if (!definition) return
 
       this.privateKitDefinition = definition
+      this.kitFiles = new Map(kit.samples.map((sample) => [sample.fileName, sample.url]))
       this.kitSource = `private:${kit.id}`
       if (this.profiles.size) this.rebuildVoicePools(definition)
       const mode = this.currentMode ?? OrganismMode.Glow

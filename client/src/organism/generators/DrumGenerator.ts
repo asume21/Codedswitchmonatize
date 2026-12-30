@@ -66,6 +66,9 @@ export function keepAtDensity(hit: DrumHit, density: number): boolean {
 /** Longest synth drum (the drop impact: a half note plus release) with room to spare. */
 const SYNTH_TAIL_SEC = 4
 
+/** Which drums a beat plays: its number, and whose shelf (null = the shared one). */
+interface DrumCast { salt: number; typeBeat: string | null }
+
 export class DrumGenerator extends GeneratorBase {
   /** The loaded drum kit, so the editor can play the captured hits on the same
    *  samples instead of falling back to its own synth drum set. */
@@ -246,9 +249,21 @@ export class DrumGenerator extends GeneratorBase {
   private hatShuffleMinPct: number = 1.5
   private hatShuffleMaxPct: number = 3.0
 
-  /** New beat, new drums: one recording per voice, held until the next beat. */
-  castForNewBeat(salt: number): void {
-    this.sampledKit?.castForNewBeat(salt)
+  /** New beat, new drums: one recording per voice, held until the next beat.
+   *  They load now but come in with the next pattern: while a beat plays, the
+   *  old pattern keeps its own drums up to the downbeat that replaces it. */
+  castForNewBeat(salt: number, typeBeat: string | null = null): void {
+    this.nextCast = { salt, typeBeat }
+    this.sampledKit?.preload(typeBeat)
+    if (!this.part) this.useCast(this.nextCast)
+  }
+  private nextCast: DrumCast | null = null
+  private playingCast: DrumCast | null = null
+
+  private useCast(cast: DrumCast | null): void {
+    if (!cast || cast === this.playingCast) return
+    this.playingCast = cast
+    this.sampledKit?.castForNewBeat(cast.salt, cast.typeBeat)
   }
 
   /** Forward genre target to the sampled kit so it can re-rank voice pools by profile. */
@@ -761,7 +776,9 @@ export class DrumGenerator extends GeneratorBase {
     }
     this.part = null
 
+    const cast = this.nextCast
     this.part = this.createLivePart((time, event) => {
+      this.useCast(cast)
       const vel = this.applyDynamics(event.instrument, event.velocity, time)
       // Pattern velocity picks the voice (open vs closed hat); dynamics-adjusted
       // velocity sets loudness — so a kick-duck can't flip an open hat closed.

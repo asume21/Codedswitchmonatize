@@ -14,6 +14,8 @@ import * as Tone from 'tone'
 
 import { GeneratorOrchestrator } from '../GeneratorOrchestrator'
 import { useStudioStore } from '../../../stores/useStudioStore'
+import { getSessionSalt } from '../freeplay/utils'
+import { getPlayingBeat, queueBeat } from '../playingBeat'
 import { getConductor } from '../../conductor/Conductor'
 
 // ── Mock PhysicsEngine & StateMachine ───────────────────────────────
@@ -313,6 +315,35 @@ describe('GeneratorOrchestrator', () => {
 
     it('leaves the AI in charge when nothing was picked', async () => {
       expect(await playIntroWithAiSayingTrap(false)).toBe('trap')
+    })
+
+    it('Wake plays the beat its waiting parts were built for, not another one', async () => {
+      orchestrator.setStylePinned(true)
+      orchestrator.swapSubGenre('trap')
+      const ready = getSessionSalt()
+      await orchestrator.start(140)
+      expect(getPlayingBeat()).toMatchObject({ seed: ready, set: 2 })
+      orchestrator.stop()
+      orchestrator.swapSubGenre('trap')
+      expect(getSessionSalt()).not.toBe(ready) // the next Wake is a new beat
+    })
+
+    it('plays a saved beat from the patterns it was saved with, and moves on after', async () => {
+      const saved = { seed: 77, cast: 5, rolls: {}, band: {} }
+      const cast = vi.spyOn((orchestrator as any).drum, 'castForNewBeat')
+      orchestrator.setStylePinned(true)
+      queueBeat(saved)
+      orchestrator.swapSubGenre('trap')
+      await orchestrator.start(140)
+      expect(getPlayingBeat()).toMatchObject({ seed: 77, cast: 5 })
+      expect(getPlayingBeat()).not.toHaveProperty('set')
+      expect(cast).toHaveBeenLastCalledWith(5, null)
+      orchestrator.playBeat({ ...saved, set: 2 })
+      expect(getPlayingBeat()).toMatchObject({ seed: 77, set: 2 })
+      expect(cast).toHaveBeenLastCalledWith(77, 'metro-boomin')
+      orchestrator.playBeat(saved)
+      orchestrator.reimagine()
+      expect(getPlayingBeat()).toMatchObject({ set: 2 })
     })
 
     it('hands off on the bar line instead of cutting to silence', () => {

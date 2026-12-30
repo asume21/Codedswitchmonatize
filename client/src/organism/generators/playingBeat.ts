@@ -1,5 +1,7 @@
 // The recipe of the beat that is playing. A beat is improvised from numbers, so
 // these few (plus the settings on the screen) are enough to play it again.
+import type { BeatSet } from './rap/rapStyles'
+
 export const BAND_ROLES = ['lead', 'bass', 'chord', 'texture'] as const
 export type BandRole = (typeof BAND_ROLES)[number]
 
@@ -7,9 +9,9 @@ export const LOOP_ROWS = ['drums', 'bass', 'melody', 'chords', 'texture'] as con
 export type LoopRow = (typeof LOOP_ROWS)[number]
 
 export interface BeatRecipe {
-  /** Decides every part's notes, the kicks and the chords. */
+  /** Decides every part's notes, the kicks, the chords and (from set 2) the drum sounds. */
   seed: number
-  /** Decides the drum sounds and phrasing: rolled on Wake, kept through New take. */
+  /** Decides the phrasing (in set 1 the drum sounds too): rolled on Wake, kept through New take. */
   cast: number
   /** The instrument each part was played on. */
   band: Partial<Record<BandRole, string>>
@@ -17,6 +19,8 @@ export interface BeatRecipe {
   rolls: Record<string, number>
   /** The recorded loops it was built on, and which parts played them. */
   loops?: { pack: string; rows: LoopRow[] }
+  /** Which set of patterns `seed` points into. Missing = 1, from before there were two. */
+  set?: BeatSet
 }
 
 // Asked for when it is needed: the band can change instruments mid-beat.

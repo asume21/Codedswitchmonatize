@@ -12,6 +12,7 @@
 
 import type { InstrumentPerformerId } from '../../performers/types'
 import { hashString, mulberry32 } from '../freeplay/utils'
+import { bookOf, type DrumFeel, type KickPair } from './beatBooks'
 
 export type HatEngine =
   | 'eighths'        // straight or swung 8ths, accent on the beat
@@ -28,8 +29,10 @@ export type BassMode =
   | 'gfunkMelodic'   // kick notes + 1-2 pickup / octave pops in kick gaps
   | 'kickStutter'    // short 808 hits locked to a busy syncopated kick (detroit/flint)
 
-export interface RapStyle {
+export interface RapStyle extends Pick<DrumFeel, 'hatBars' | 'snaresB' | 'rollStarts'> {
   id: string
+  /** The type beat whose book it plays from (beatBooks.ts). */
+  beat: string
   label: string
   references: string[]
   bpm: [number, number]
@@ -84,7 +87,7 @@ export const PHRYGIAN = [0, 1, 3, 5, 7, 8, 10]
 
 export const RAP_STYLES: Record<string, RapStyle> = {
   'boom-bap': {
-    id: 'boom-bap', label: 'Boom bap / East Coast',
+    id: 'boom-bap', beat: 'nas', label: 'Boom bap / East Coast',
     references: ['Nas', 'Mobb Deep', 'Gang Starr', 'early Jay-Z'],
     bpm: [86, 96], swing: 0.28,
     kicksA: [0, 7, 10], kicksB: [0, 3, 10, 14], snares: [4, 12], ghostSnares: [7, 15],
@@ -98,7 +101,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'high',
   },
   'aftermath': {
-    id: 'aftermath', label: 'Aftermath (Dre-era)',
+    id: 'aftermath', beat: 'dr-dre', label: 'Aftermath (Dre-era)',
     references: ['Dr. Dre', 'Eminem', '50 Cent', 'Tupac (late)'],
     bpm: [88, 100], swing: 0.06,
     kicksA: [0, 10], kicksB: [0, 6, 10], snares: [4, 12], ghostSnares: [],
@@ -112,7 +115,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'high',
   },
   'west-coast': {
-    id: 'west-coast', label: 'West Coast / G-funk',
+    id: 'west-coast', beat: 'snoop-dogg', label: 'West Coast / G-funk',
     references: ['Tupac', 'Dr. Dre (The Chronic)', 'Snoop Dogg', 'Warren G'],
     bpm: [88, 98], swing: 0.2,
     kicksA: [0, 7, 10], kicksB: [0, 3, 8, 10], snares: [4, 12], ghostSnares: [],
@@ -126,7 +129,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'high',
   },
   'trap': {
-    id: 'trap', label: 'Trap',
+    id: 'trap', beat: 'metro-boomin', label: 'Trap',
     references: ['Metro Boomin', 'Southside', 'Zaytoven'],
     bpm: [130, 150], swing: 0.03,
     kicksA: [0, 11], kicksB: [0, 3, 6, 11], snares: [8], ghostSnares: [],
@@ -140,7 +143,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'high',
   },
   'dirty-south': {
-    id: 'dirty-south', label: 'Dirty South / Crunk',
+    id: 'dirty-south', beat: 'lil-jon', label: 'Dirty South / Crunk',
     references: ['Ludacris', 'Lil Jon', 'T.I. (early)'],
     bpm: [72, 82], swing: 0.12,
     kicksA: [0, 3, 6, 10], kicksB: [0, 6, 10, 14], snares: [4, 12], ghostSnares: [],
@@ -154,7 +157,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'medium',
   },
   'drill': {
-    id: 'drill', label: 'Drill (UK / NY)',
+    id: 'drill', beat: 'pop-smoke', label: 'Drill (UK / NY)',
     references: ['808Melo', 'Axl Beats', 'M1OnTheBeat'],
     bpm: [140, 146], swing: 0.0,
     kicksA: [0, 10], kicksB: [0, 3, 10], snares: [8], ghostSnares: [],
@@ -168,7 +171,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'medium',
   },
   'detroit': {
-    id: 'detroit', label: 'Detroit',
+    id: 'detroit', beat: '42-dugg', label: 'Detroit',
     references: ['42 Dugg', 'Veeze', 'Tee Grizzley', 'Babyface Ray'],
     bpm: [100, 150], swing: 0.04,
     kicksA: [0, 3, 6, 9, 14], kicksB: [0, 3, 7, 10, 13], snares: [8], ghostSnares: [],
@@ -182,7 +185,7 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'medium',
   },
   'lo-fi': {
-    id: 'lo-fi', label: 'Lo-fi rap',
+    id: 'lo-fi', beat: 'j-dilla', label: 'Lo-fi rap',
     references: ['Nujabes', 'J Dilla (Donuts era)', 'Madlib'],
     bpm: [72, 88], swing: 0.3,
     kicksA: [0, 7, 10], kicksB: [0, 10, 11], snares: [4, 12], ghostSnares: [15],
@@ -196,6 +199,12 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     confidence: 'high',
   },
 }
+
+/** The loud snares of bar 0, 1, 2... */
+export const snaresIn = (style: RapStyle, bar: number): number[] => (bar % 2 === 1 && style.snaresB ? style.snaresB : style.snares)
+
+/** Every slot a loud snare can land on: the other parts keep out of its way. */
+export const snareSlots = (style: RapStyle): Set<number> => new Set([...style.snares, ...(style.snaresB ?? [])])
 
 export const NEW_SUBGENRES = ['aftermath', 'detroit'] as const
 
@@ -228,15 +237,22 @@ export function getRapStyle(subGenre: string): RapStyle | null {
   return take === null ? style : styleForTake(style, take)
 }
 
+/** The type beat a sub-genre is being played as, while one is. */
+export const activeTypeBeat = (subGenre: string): string | null =>
+  (activeStyle?.id === subGenre ? activeStyle.beat : null)
+
 // ── What changes from beat to beat ───────────────────────────────────
 //
 // A style used to be ONE kick pattern and two or three chord loops, so every
 // beat in it was mostly the last one (the user, 2026-12-26: "I have heard most
 // of it more than once"). Each beat now picks from these. The style's own
 // pattern is always the first choice, so its approved sound is still there.
-// First drafts by the rules of each style: calibrate by ear.
-
-type KickPair = readonly [number[], number[]]
+//
+// Set 1 is frozen: beats saved before 2026-12-30 point into it by number, so one
+// more entry would change what they play. Set 2 is a book per artist
+// (beatBooks.ts). A new set is a new number here, never an edit.
+export type BeatSet = 1 | 2
+export const BEAT_SET: BeatSet = 2
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
@@ -261,24 +277,35 @@ const uniqueBy = <T>(items: T[]): T[] => [...new Map(items.map((x) => [JSON.stri
 
 /** Every kick pattern this style can play; its own comes first. */
 export function kicksFor(style: RapStyle): KickPair[] {
-  return uniqueBy<KickPair>([[style.kicksA, style.kicksB], ...(MORE_KICKS[style.id] ?? [])])
+  const more = set === 1 ? MORE_KICKS[style.id] : bookOf(style.beat)?.kicks
+  return uniqueBy<KickPair>([[style.kicksA, style.kicksB], ...(more ?? [])])
 }
 
 /** Every chord loop this style can play; its own come first. */
 export function chordsFor(style: RapStyle): number[][] {
-  const more = MORE_CHORDS.find(([scale]) => String(scale) === String(style.scale))?.[1] ?? []
-  return uniqueBy([...style.progressions, ...more])
+  const more = set === 1
+    ? MORE_CHORDS.find(([scale]) => String(scale) === String(style.scale))?.[1]
+    : bookOf(style.beat)?.chords
+  return uniqueBy([...style.progressions, ...(more ?? [])])
+}
+
+const NO_FEELS: DrumFeel[] = [{}]
+/** Every way this style plays its hats and ghost notes. */
+export function feelsFor(style: RapStyle): DrumFeel[] {
+  return (set === 1 ? null : bookOf(style.beat)?.feels) ?? NO_FEELS
 }
 
 /** These numbers land seed 404, the trap beat the user approved, on its own kicks, chords and chord rhythm. */
 const KICK_PART = 8
 const CHORD_PART = 4
 const COMP_PART = 18
+const FEEL_PART = 32
 const pickIndex = (count: number, part: number, seed: number): number =>
   Math.floor(mulberry32(hashString(`take:${part}:${seed}`))() * count)
 
 export const kickIndex = (count: number, seed: number): number => pickIndex(count, KICK_PART, seed)
 export const chordIndex = (count: number, seed: number): number => pickIndex(count, CHORD_PART, seed)
+export const feelIndex = (count: number, seed: number): number => pickIndex(count, FEEL_PART, seed)
 export const kicksForTake = (style: RapStyle, seed: number): KickPair => {
   const all = kicksFor(style)
   return all[kickIndex(all.length, seed)]
@@ -295,16 +322,23 @@ export const getCompTurn = (): number => (take === null ? 0 : compTurnFor(take))
 
 /** The beat being played, as its seed. Null = the plain style, as written above. */
 let take: number | null = null
-let made: { style: RapStyle; take: number; result: RapStyle } | null = null
+/** Which set of patterns its seed points into. */
+let set: BeatSet = BEAT_SET
+let made: { style: RapStyle; take: number; set: BeatSet; result: RapStyle } | null = null
 
 export const getStyleTake = (): number | null => take
-export function setStyleTake(seed: number | null): void {
+export const getBeatSet = (): BeatSet => set
+/** A new beat plays from the newest set; only a saved one asks for an older one. */
+export function setStyleTake(seed: number | null, from: BeatSet = BEAT_SET): void {
   take = seed
+  set = from
 }
 
 function styleForTake(style: RapStyle, seed: number): RapStyle {
-  if (made?.style === style && made.take === seed) return made.result
+  if (made?.style === style && made.take === seed && made.set === set) return made.result
   const [kicksA, kicksB] = kicksForTake(style, seed)
-  made = { style, take: seed, result: { ...style, kicksA, kicksB, progressions: [chordsForTake(style, seed)] } }
+  const feels = feelsFor(style)
+  const result = { ...style, kicksA, kicksB, progressions: [chordsForTake(style, seed)], ...feels[feelIndex(feels.length, seed)] }
+  made = { style, take: seed, set, result }
   return made.result
 }

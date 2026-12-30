@@ -319,13 +319,13 @@ export function useReplayBeat(): { ready: boolean; replay: () => Promise<void> }
     if (!organism || organism.isStarting || !played) return
     const settings: LiveSettings = { ...getLiveSettings(), ...played.settings, solo: null, activeScene: null }
     useLiveSession.setState({ settings })
+    if (!isRunning) queueBeat(played.beat) // before the settings: they build its first bar
     applyLiveSettings(organism, settings)
     if (isRunning) {
       organism.orchestrator?.playBeat?.(played.beat)
       organism.playPackLoops?.(played.beat.loops ?? null)
       return
     }
-    queueBeat(played.beat)
     try {
       await organism.start({ bpm: settings.bpm })
       organism.playPackLoops?.(played.beat.loops ?? null)

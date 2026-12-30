@@ -8,7 +8,11 @@ import { DrumInstrument, type DrumHit } from '../types'
 import type { FreeplayContext } from './types'
 import { swungTime, jitterVel, sectionMotifKey, sectionVariantKey } from './utils'
 import { getSongCell } from './songCell'
-import { getRapStyle, RAP_STYLES, type RapStyle } from '../rap/rapStyles'
+import {
+  getBeatSet, getRapStyle, getStyleTake, kickIndex, RAP_STYLES, snaresIn, type RapStyle,
+} from '../rap/rapStyles'
+import { bookOf } from '../rap/beatBooks'
+import { toTypeBeatId } from '../rap/typeBeats'
 
 /** Immutable per-genre backbone (16th slots 0..15). Slot 4 = beat 2, 12 = beat 4.
  *  `kicks` is the bar-A pattern; `kicksB` answers it on odd bars — hip-hop kick
@@ -35,6 +39,15 @@ export const SKELETONS: Record<string, { kicks: number[]; kicksB: number[]; snar
   'funk':        { kicks: [0, 6, 10],     kicksB: [0, 7, 10],     snares: [4, 12] },    // tight syncopated pocket
   'house':       { kicks: [0, 4, 8, 12],  kicksB: [0, 4, 8, 12],  snares: [4, 12] },    // four-on-the-floor
   'dnb':         { kicks: [0, 6],         kicksB: [0, 6, 11],     snares: [8] },        // half-time snare, rolling kicks
+}
+
+/** The backbone of this beat. Styles with no rap rules get their variety here. */
+function skeletonFor(subGenre: string): (typeof SKELETONS)[string] {
+  const own = SKELETONS[subGenre] ?? SKELETONS['boom-bap']
+  const seed = getStyleTake()
+  const more = seed === null || getBeatSet() === 1 ? undefined : bookOf(toTypeBeatId(subGenre))?.kicks
+  const at = more && seed !== null ? kickIndex(more.length + 1, seed) : 0
+  return more && at > 0 ? { ...own, kicks: more[at - 1][0], kicksB: more[at - 1][1] } : own
 }
 
 const K = DrumInstrument.Kick
@@ -228,8 +241,11 @@ function buildRapHatsForBar(
   trapRollPlan: { slotStart: number; subdiv: 3 | 4; burst64: boolean },
 ): void {
   const baseHat = 0.56
-  const openSet = new Set(style.openHatSlots)
-  const snareSet = new Set(style.snares)
+  // A beat's own hats, when it has some: a letter per step (see DrumFeel).
+  const written = style.hatBars?.[bar % 2]
+  const openSet = new Set(written ? [...written].flatMap((c, i) => (c === 'o' ? [i] : [])) : style.openHatSlots)
+  const rests = (step: number) => written?.[step] === '.'
+  const snareSet = new Set(snaresIn(style, bar))
 
   const emitHat = (slotFloat: number, rawVel: number) => {
     const slotFloor = Math.floor(slotFloat)
@@ -253,7 +269,8 @@ function buildRapHatsForBar(
 
   switch (style.hats) {
     case 'eighths': {
-      for (let slot = 0; slot < 16; slot += 2) {
+      for (let slot = 0; slot < 16; slot += written ? 1 : 2) {
+        if (rests(slot)) continue
         const vel = openSet.has(slot)
           ? OPEN_HAT_VELOCITY
           : baseHat * style.hatAccent[slot % 4]
@@ -262,19 +279,22 @@ function buildRapHatsForBar(
       break
     }
     case 'eighthsSwung16': {
-      for (let slot = 0; slot < 16; slot += 2) {
+      for (let slot = 0; slot < 16; slot += written ? 1 : 2) {
+        if (rests(slot)) continue
         const vel = openSet.has(slot)
           ? OPEN_HAT_VELOCITY
           : baseHat * style.hatAccent[slot % 4]
         emitHat(slot, vel)
       }
       for (const pSlot of committedSwungPickups) {
+        if (written && !rests(pSlot)) continue // already there
         emitHat(pSlot, baseHat * style.hatAccent[pSlot % 4] * 0.85)
       }
       break
     }
     case 'sixteenths': {
       for (let slot = 0; slot < 16; slot++) {
+        if (rests(slot)) continue
         const vel = openSet.has(slot)
           ? OPEN_HAT_VELOCITY
           : baseHat * style.hatAccent[slot % 4]
@@ -285,10 +305,11 @@ function buildRapHatsForBar(
     case 'trapRolls': {
       const isRollBar = bar % 2 === 1 // Bars 2 and 4 of each 4-bar cycle (1-indexed: bar 1 and 3)
       const step = ctx.density < 0.5 ? 2 : 1
-      const rollEnd = trapRollPlan.slotStart === 11 ? 12 : trapRollPlan.slotStart + 2
+      const rollEnd = trapRollPlan.slotStart + (trapRollPlan.slotStart % 2 ? 1 : 2)
       for (let slot = 0; slot < 16; slot += step) {
         if (isRollBar && slot >= trapRollPlan.slotStart && slot < rollEnd) continue
         if (isFillBar && trapRollPlan.burst64 && slot === 15) continue
+        if (rests(slot)) continue
         const vel = openSet.has(slot)
           ? OPEN_HAT_VELOCITY
           : (0.72 * style.hatAccent[slot % 4])
@@ -314,7 +335,7 @@ function buildRapHatsForBar(
       // 12 8th-note triplets per bar (each step = 16/12 = 4/3 of a 16th slot)
       const patternA = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1]
       const patternB = [1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1]
-      const pat = bar % 2 === 0 ? patternA : patternB
+      const pat = written ? [...written].map((c) => (c === '.' ? 0 : 1)) : bar % 2 === 0 ? patternA : patternB
       for (let idx = 0; idx < 12; idx++) {
         if (!pat[idx]) continue
         const slotFloat = (idx * 16) / 12
@@ -327,9 +348,10 @@ function buildRapHatsForBar(
       break
     }
     case 'sparse': {
-      const step = ctx.density < 0.5 ? 4 : 2
+      const step = ctx.density < 0.5 ? 4 : written ? 1 : 2
       for (let slot = 0; slot < 16; slot += step) {
-        emitHat(slot, 0.48 * style.hatAccent[slot % 4])
+        if (rests(slot)) continue
+        emitHat(slot, openSet.has(slot) ? OPEN_HAT_VELOCITY : 0.48 * style.hatAccent[slot % 4])
       }
       break
     }
@@ -350,7 +372,7 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
     }
 
     // Committed trap roll plan per section
-    const rollStarts = [6, 14, 11]
+    const rollStarts = style.rollStarts ?? [6, 14, 11]
     const trapRollPlan = {
       slotStart: rollStarts[Math.floor(ctx.rng() * rollStarts.length)],
       subdiv: (ctx.rng() < 0.5 ? 4 : 3) as 3 | 4,
@@ -365,12 +387,13 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
       const isFillBar = bar === ctx.bars - 1
       const cutFill = isFillBar && ctx.energy >= 0.3 && fillType === 'cut'
       const barKicks = bar % 2 === 0 ? style.kicksA : style.kicksB
+      const barSnares = snaresIn(style, bar)
 
       // 1) Exact authored kicks & snares (Rule 1: backbone anchors are ALWAYS present!)
       for (const s of barKicks) {
         push(hits, K, bar, s, 0.95, ctx.swing, ctx.rng, style, 'kick')
       }
-      for (const s of style.snares) {
+      for (const s of barSnares) {
         push(hits, S, bar, s, 0.9, ctx.swing, ctx.rng, style, 'snare')
         if (style.clapLayer) {
           // Layer a clap on every snare (~6 dB under snare → ~0.45 velocity on Perc)
@@ -385,7 +408,7 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
       if (ctx.energy >= 0.3) {
         for (const gs of style.ghostSnares) {
           if (cutFill && gs >= 12) continue
-          if (barKicks.includes(gs) || style.snares.includes(gs)) continue
+          if (barKicks.includes(gs) || barSnares.includes(gs)) continue
           if (ctx.rng() < 0.65) {
             const gVel = 0.15 + ctx.rng() * 0.10
             const microShift = pocketShiftSec(style, 'snare', ctx.rng)
@@ -404,13 +427,13 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
         if (fillType === 'snare-run') {
           const fillSlots = [13, 14, 15]
           fillSlots.forEach((s, i) => {
-            if (!style.snares.includes(s)) {
+            if (!barSnares.includes(s)) {
               push(hits, S, bar, s, 0.52 + i * 0.14, ctx.swing, ctx.rng, style, 'snare')
             }
           })
         } else {
           // cut fill: hats muted on slots 12..15, one snare pickup on 14
-          if (!style.snares.includes(14)) {
+          if (!barSnares.includes(14)) {
             push(hits, S, bar, 14, 0.6, ctx.swing, ctx.rng, style, 'snare')
           }
         }
@@ -420,7 +443,7 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
     return hits
   }
 
-  const skeleton = SKELETONS[ctx.subGenre] ?? SKELETONS['boom-bap']
+  const skeleton = skeletonFor(ctx.subGenre)
   const hits: DrumHit[] = []
 
   // Slots forbidden for improvised additions: the backbone (both bar variants)

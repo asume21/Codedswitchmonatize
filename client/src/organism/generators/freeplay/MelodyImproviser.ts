@@ -6,7 +6,7 @@ import type { FreeplayContext } from './types'
 import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
 import { getSessionSalt, hashString, jitterVel, midiToNote, mulberry32, swungTime, sectionKind, SectionKind } from './utils'
-import { getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
+import { getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 import {
   contourOffset,
   isStrongBeat,
@@ -563,7 +563,7 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
   const chordDegrees = homeDegrees
   const preferredDegrees = homeDegrees
   const fifthDegree = scale.indexOf(7)
-  const snareSet = new Set(style.snares)
+  const snareSet = snareSlots(style)
 
   const kickInRiffBar = (rBar: number): Set<number> => new Set(rBar % 2 === 0 ? style.kicksA : style.kicksB)
 

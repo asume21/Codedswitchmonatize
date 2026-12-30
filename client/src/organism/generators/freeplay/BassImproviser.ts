@@ -6,7 +6,7 @@ import type { FreeplayContext } from './types'
 import { midiToNote, swungTime, jitterVel, sectionKind, SectionKind, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { bassVelocityForJob, slotsToDur } from './score'
-import { getRapStyle, type RapStyle } from '../rap/rapStyles'
+import { getRapStyle, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 /** Same register rule as BassGenerator.bassRootFromMidi (33..48, pitch class kept). */
 function clampToBassRegister(midi: number): number {
@@ -114,7 +114,7 @@ function buildRapBassNotes(ctx: FreeplayContext, style: RapStyle): ScheduledNote
     const isFinalBar = bar === ctx.bars - 1
     const kicks = barKicks[bar]
     const nextBarFirstKick = bar + 1 < ctx.bars ? (barKicks[bar + 1][0] ?? 0) : 0
-    const snareSet = new Set(style.snares)
+    const snareSet = snareSlots(style)
 
     kicks.forEach((slot, idx) => {
       const isLastKickInPhrase = isFinalBar && idx === kicks.length - 1

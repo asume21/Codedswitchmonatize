@@ -6,7 +6,7 @@ import type { FreeplayContext, CompGesture } from './types'
 import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
-import { COMP_TURNS, getCompTurn, getRapStyle, pocketSlot, type RapStyle } from '../rap/rapStyles'
+import { COMP_TURNS, getCompTurn, getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -164,7 +164,7 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   const hook = ctx.hookMode === true
   const vel = hook ? clampHookVel : clampVel
   const rapStyle = getRapStyle(ctx.subGenre)
-  const snareSlots = rapStyle ? new Set(rapStyle.snares) : BACKBEAT
+  const snares: ReadonlySet<number> = rapStyle ? snareSlots(rapStyle) : BACKBEAT
   const withShift = (ev: CompEvent): CompEvent => {
     const ms = keysPocketShiftSec(rapStyle, ctx.rng)
     return ms !== undefined ? { ...ev, microShift: ms } : ev
@@ -183,7 +183,7 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
 
   const kickSet = new Set(ctx.kickTimes16ths.map(s => ((Math.floor(s) % 16) + 16) % 16))
   const collides = (slot: number) => slot !== 0 && kickSet.has(slot)
-  const isSnare = (slot: number) => snareSlots.has(slot)
+  const isSnare = (slot: number) => snares.has(slot)
 
   const leadBusy = new Set((ctx.leadBusy16ths ?? []).map(s => Math.floor(s)))
   const leadRoom = (bar: number, slot: number) =>

@@ -60,6 +60,25 @@ describe('DrumGenerator', () => {
     expect(gen.name).toBe(GeneratorName.Drum)
   })
 
+  it('new drums come in with the new pattern, not halfway through the old one', () => {
+    const kit = (gen as unknown as { sampledKit: { castForNewBeat: (salt: number, id: string | null) => void } }).sampledKit
+    const cast = vi.spyOn(kit, 'castForNewBeat')
+    const hits = [{ instrument: DrumInstrument.Kick, time: '0:0:0', velocity: 0.9 }]
+    const lastPart = () => vi.mocked(Tone.Part).mock.calls.at(-1)![0] as unknown as (time: number, event: unknown) => void
+    gen.castForNewBeat(1, 'nas') // nothing plays yet: right away
+    expect(cast).toHaveBeenLastCalledWith(1, 'nas')
+    gen.loadGeneratedPattern(hits)
+    const oldPart = lastPart()
+    gen.castForNewBeat(2, 'southside')
+    oldPart(1, { ...hits[0], microShift: 0 })
+    expect(cast).toHaveBeenCalledTimes(1)
+    ;(gen as unknown as { rebuildPart: (h: typeof hits) => void }).rebuildPart(hits)
+    lastPart()(2, { ...hits[0], microShift: 0 })
+    lastPart()(3, { ...hits[0], microShift: 0 })
+    expect(cast).toHaveBeenCalledTimes(2)
+    expect(cast).toHaveBeenLastCalledWith(2, 'southside')
+  })
+
   it('getActivityReport() returns level=0 in DORMANT state', () => {
     gen.processFrame(makePhysics(), makeOrganism({ current: OState.Dormant }))
     const report = gen.getActivityReport(Date.now())

@@ -17,7 +17,7 @@ export interface TypeBeat {
   style: RapStyle | null
 }
 
-type Overrides = Partial<Omit<RapStyle, 'id' | 'label' | 'melody'>> & { melody?: Partial<RapStyle['melody']> }
+type Overrides = Partial<Omit<RapStyle, 'id' | 'beat' | 'label' | 'melody'>> & { melody?: Partial<RapStyle['melody']> }
 
 function beat(id: string, artist: string, family: HipHopSubGenre, changes: Overrides = {}): TypeBeat {
   const base = RAP_STYLES[family]
@@ -25,7 +25,7 @@ function beat(id: string, artist: string, family: HipHopSubGenre, changes: Overr
   if (!base) return { id, label, family, style: null }
   return {
     id, label, family,
-    style: { ...base, ...changes, id: family, label, references: [artist], melody: { ...base.melody, ...changes.melody } },
+    style: { ...base, ...changes, id: family, beat: id, label, references: [artist], melody: { ...base.melody, ...changes.melody } },
   }
 }
 

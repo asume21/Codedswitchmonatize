@@ -12,7 +12,8 @@ import { scoreLoop, type LoopNote, type LoopSketch } from './loopScore'
 import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberry32, setSessionSalt } from './utils'
 import { settleOnChord } from '../melody/chordFit'
 import {
-  chordIndex, chordsFor, chordsForTake, COMP_TURNS, compTurnFor, getRapStyle, getStyleTake, kickIndex, kicksFor, kicksForTake, setStyleTake,
+  chordIndex, chordsFor, chordsForTake, COMP_TURNS, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
+  kicksForTake, setStyleTake,
 } from '../rap/rapStyles'
 import { freshOnly, rememberUsed } from '../rap/recentBeats'
 import type { ScheduledNote } from '../types'
@@ -39,6 +40,7 @@ function toLoopNote(n: ScheduledNote, atBar: number): LoopNote {
 export function sketchLoop(subGenre: string, salt: number, userScale?: readonly number[] | null): LoopSketch | null {
   const before = getSessionSalt()
   const takeBefore = getStyleTake()
+  const setBefore = getBeatSet()
   setSessionSalt(salt)
   setStyleTake(salt)
   try {
@@ -82,16 +84,17 @@ export function sketchLoop(subGenre: string, salt: number, userScale?: readonly 
     }
   } finally {
     setSessionSalt(before)
-    setStyleTake(takeBefore)
+    setStyleTake(takeBefore, setBefore)
   }
 }
 
 /** The style as written, before this beat's kicks and chords are picked. */
 function plainStyle(subGenre: string) {
   const before = getStyleTake()
+  const setBefore = getBeatSet()
   setStyleTake(null)
   const style = getRapStyle(subGenre)
-  setStyleTake(before)
+  setStyleTake(before, setBefore)
   return style
 }
 
@@ -105,6 +108,8 @@ export function rememberBeat(subGenre: string): void {
   rememberUsed(`kicks:${style.label}`, text(kicksForTake(style, seed)))
   rememberUsed(`chords:${style.label}`, text(chordsForTake(style, seed)))
   rememberUsed(`comp:${style.label}`, String(compTurnFor(seed)))
+  const feels = feelsFor(style)
+  if (feels.length > 1) rememberUsed(`feel:${style.label}`, String(feelIndex(feels.length, seed)))
 }
 
 /** Move the session onto one of the best of several loops. A pinned seed stays put. */
@@ -114,18 +119,20 @@ export function pickBestLoop(subGenre: string, userScale?: readonly number[] | n
   setStyleTake(start)
   if (isSeedPinned() || !style) return start
   const rng = mulberry32(start)
-  const fresh = <T>(part: string, options: T[]) => {
-    const ok = new Set(freshOnly(`${part}:${style.label}`, options, text))
+  const fresh = <T>(part: string, options: T[], avoid?: number) => {
+    const ok = new Set(freshOnly(`${part}:${style.label}`, options, text, avoid))
     return options.map((o) => ok.has(o))
   }
   const kicks = fresh('kicks', kicksFor(style))
   const chords = fresh('chords', chordsFor(style))
   const turns = fresh('comp', Array.from({ length: COMP_TURNS }, (_, i) => i))
+  const feels = fresh('feel', feelsFor(style).map((_, i) => i), 2)
   // A salt decides the whole beat, so skip the ones that land on something just played.
   const nextSalt = () => {
     for (let tries = 0; tries < 2000; tries++) {
       const salt = Math.floor(rng() * 0x7fffffff)
-      if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)] && turns[compTurnFor(salt)]) return salt
+      if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)] && turns[compTurnFor(salt)]
+        && feels[feelIndex(feels.length, salt)]) return salt
     }
     return start
   }
