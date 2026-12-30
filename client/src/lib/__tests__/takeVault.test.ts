@@ -4,9 +4,9 @@ import {
   MAX_TAKES, dropTakes, eraseOtherTakes, keepTake, readTakes, setTakeOwner, swapTakeRowsForTest, takeOwner, takeTicket, ticketIsMine, type TakeRow,
 } from '../takeVault';
 import { GUEST_CLIENT_STATE_OWNER as GUEST, bindClientStateToUser, clearStateOnSignOut } from '../clientStateOwner';
-import { addBoothTake, clearBoothTakes, readVocalTake } from '@/components/studio/boothTakesStore';
+import { addBoothTake, clearBoothTakes, readSession, readVocalTake, useBoothTakes } from '@/components/studio/boothTakesStore';
 import { subscribeRecording, startRecording, stopRecording, type RecordingTake } from '../recordingEngine';
-import { readSession } from '@/features/organism/lastTake';
+import { renderHook, waitFor } from '@testing-library/react';
 
 vi.mock('../audioContext', () => ({ getAudioContext: () => ({ sampleRate: 48000 }), resumeAudioContext: async () => {} }));
 const micStop = vi.hoisted(() => vi.fn());
@@ -91,6 +91,37 @@ describe('recordings kept in the browser', () => {
     for (const bad of [null, 'x', {}, { id: 1, blob: 'no' }, { id: 'a', blob: { size: 9 } }]) expect(readVocalTake(bad)).toBeNull();
     for (const bad of [null, {}, { sessionId: 's', beatBlob: '<script>' }]) expect(readSession(bad)).toBeNull();
     expect(readSession({ sessionId: 's', beatBlob: new Blob(['b']), vocalBlob: 7 })?.vocalBlob).toBeNull();
+  });
+});
+
+describe('a band take', () => {
+  const voice = new Blob(['voice']);
+  const beat = new Blob(['beat!']);
+  const session = { sessionId: 's1', createdAt: 1, durationMs: 9, dna: null, midiBlob: null, lyrics: null, vocalBlob: voice, beatBlob: beat };
+  beforeEach(() => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    clearBoothTakes();
+    setTakeOwner('ann');
+  });
+  afterEach(() => { clearBoothTakes(); vi.unstubAllGlobals(); });
+
+  it('is kept with its beat, the voice stored once, and comes back whole', async () => {
+    addBoothTake('t', { id: '1', name: 'T', blob: voice, url: 'blob:x', durationMs: 9, createdAt: 1, waveformPoints: [], latencyOffsetMs: 0, peakDb: 0, session }, takeTicket());
+    const [row] = await readTakes('booth:t');
+    expect(row).not.toHaveProperty('blob');
+    expect([...table.values()][0].bytes).toBe(voice.size + beat.size);
+    const back = readVocalTake(row)!;
+    expect(back.blob).toBe(voice);
+    expect(back.session?.beatBlob).toBe(beat);
+  });
+
+  it("from before 12-30 gets its beat back from the old shelf, once", async () => {
+    await keepTake('booth:make-vocal-booth', 'a', { id: 'a', name: 'A', blob: voice, sessionId: 's1', waveformPoints: [1] });
+    await keepTake('last-take', 's1', session);
+    const { result } = renderHook(() => useBoothTakes('make-vocal-booth'));
+    await waitFor(() => expect(result.current[0]).toHaveLength(1));
+    expect(result.current[0][0]).toMatchObject({ id: 'a', waveformPoints: [1], session: { sessionId: 's1' } });
+    expect(await readTakes('last-take')).toEqual([]);
   });
 });
 

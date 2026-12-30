@@ -2,6 +2,7 @@
 import { toast } from '@/hooks/use-toast';
 import { getAudioContext } from '@/lib/audioContext';
 import type { TakeTicket } from '@/lib/takeVault';
+import type { SavedSession } from '@/features/organism/OrganismContext';
 import { addBoothTake } from './boothTakesStore';
 
 /** The band's booth: the same takes on MAKE and on /organism. */
@@ -19,8 +20,8 @@ export interface VocalTake {
   peakDb: number;
   /** What you hear when it plays. Missing on takes recorded in the booth itself. */
   holds?: 'voice' | 'beat' | 'both';
-  /** The band session it came from. */
-  sessionId?: string;
+  /** From the band: its own beat, notes and mix, so an older take is as whole as the newest. */
+  session?: SavedSession;
 }
 
 export function linearToDb(linear: number) {
@@ -64,25 +65,19 @@ export async function makeVocalTake(blob: Blob, durationMs: number, latencyOffse
   };
 }
 
-export interface BandRecording {
-  sessionId: string;
-  vocalBlob: Blob | null;
-  beatBlob: Blob | null;
-  voiceHasBeat?: boolean;
-  durationMs: number;
-}
+export const whatItHolds = (session: SavedSession): 'voice' | 'beat' | 'both' =>
+  !session.vocalBlob ? 'beat' : session.voiceHasBeat ? 'both' : 'voice';
 
 /**
  * Every recording of the band goes to the booth, the one place to play it: the
  * voice as the mic heard it, or the beat when there was no voice.
  * @param ticket from when the recording started.
  */
-export async function keepBandTake(recording: BandRecording, ticket: TakeTicket): Promise<void> {
-  const blob = recording.vocalBlob ?? recording.beatBlob;
+export async function keepBandTake(session: SavedSession, ticket: TakeTicket): Promise<void> {
+  const blob = session.vocalBlob ?? session.beatBlob;
   if (!blob) {
     toast({ title: 'Nothing was recorded', description: 'Check the microphone and try again.', variant: 'destructive' });
     return;
   }
-  const holds = !recording.vocalBlob ? 'beat' : recording.voiceHasBeat ? 'both' : 'voice';
-  addBoothTake(BAND_BOOTH, { ...(await makeVocalTake(blob, recording.durationMs)), holds, sessionId: recording.sessionId }, ticket);
+  addBoothTake(BAND_BOOTH, { ...(await makeVocalTake(blob, session.durationMs)), holds: whatItHolds(session), session }, ticket);
 }

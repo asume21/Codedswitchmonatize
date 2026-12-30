@@ -42,8 +42,6 @@ export default function RecordingPanel({
   const [monitorVolume, setMonitorVolume] = useState(0.8);
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [latencyMs, setLatencyMs] = useState(0);
-  const [punchIn, setPunchIn] = useState<number | null>(null);
-  const [punchOut, setPunchOut] = useState<number | null>(null);
   const [micPermission, setMicPermission] = useState<'unknown' | 'granted' | 'denied' | 'requesting'>('unknown');
 
   useEffect(() => {
@@ -86,14 +84,12 @@ export default function RecordingPanel({
       await startRecording(trackId, currentBeat, {
         monitorInput: isMonitoring,
         monitorVolume,
-        punchInBeat: punchIn,
-        punchOutBeat: punchOut,
       });
       toast({ title: 'Recording Started' });
     } catch (err) {
       toast({ title: 'Recording Failed', description: String(err), variant: 'destructive' });
     }
-  }, [trackId, currentBeat, isMonitoring, monitorVolume, punchIn, punchOut, toast]);
+  }, [trackId, currentBeat, isMonitoring, monitorVolume, toast]);
 
   const handleStopRecording = useCallback(() => {
     stopRecording();
@@ -239,30 +235,6 @@ export default function RecordingPanel({
         {latencyMs > 0 && (
           <span className="text-[10px] text-zinc-500">{latencyMs}ms compensation</span>
         )}
-      </div>
-
-      {/* Punch in/out */}
-      <div className="flex items-center gap-2">
-        <div className="flex flex-col gap-0.5 flex-1">
-          <span className="text-[10px] text-zinc-500">Punch In (beat)</span>
-          <input
-            type="number"
-            value={punchIn ?? ''}
-            onChange={(e) => setPunchIn(e.target.value ? Number(e.target.value) : null)}
-            placeholder="--"
-            className="h-6 w-full text-xs bg-zinc-800 border border-zinc-600 rounded px-2 text-white"
-          />
-        </div>
-        <div className="flex flex-col gap-0.5 flex-1">
-          <span className="text-[10px] text-zinc-500">Punch Out (beat)</span>
-          <input
-            type="number"
-            value={punchOut ?? ''}
-            onChange={(e) => setPunchOut(e.target.value ? Number(e.target.value) : null)}
-            placeholder="--"
-            className="h-6 w-full text-xs bg-zinc-800 border border-zinc-600 rounded px-2 text-white"
-          />
-        </div>
       </div>
 
       {/* Record controls */}

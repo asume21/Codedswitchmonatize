@@ -110,6 +110,14 @@ function takeBeat(played: PlacedEvent[], take: TakeSpan): BeatCut {
   return { ...cut, bpm }
 }
 
+/** The notes of the bars a recording touches; all of them when that is not known. */
+export function takeEvents(events: GeneratorEvent[], take?: TakeSpan): GeneratorEvent[] {
+  if (!take) return events
+  const from = Math.floor(take.startStep / STEPS_PER_BAR) * STEPS_PER_BAR - EARLY_STEPS
+  const to = Math.ceil(take.endStep / STEPS_PER_BAR) * STEPS_PER_BAR
+  return events.filter((e) => e.step !== undefined && e.step >= from && e.step < to)
+}
+
 const tidy = (steps: number) => Math.round(steps * 1000) / 1000
 
 function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars: number): StudioNote {
@@ -135,7 +143,7 @@ function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars
  */
 export function bridgeOrganismToStore(
   generatorEvents: GeneratorEvent[],
-  beat: { runId?: string; label?: string; mutedParts?: GeneratorType[]; mix?: OrganismSnapshot['mix'] } = {},
+  beat: Partial<Pick<OrganismSnapshot, 'runId' | 'label' | 'mutedParts' | 'mix' | 'key' | 'keyMode'>> = {},
   take?: TakeSpan,
 ): OrganismSnapshot | null {
   const played = generatorEvents.filter((e): e is PlacedEvent =>

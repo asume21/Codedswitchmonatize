@@ -7,18 +7,31 @@ import type { SavedSession } from '../OrganismContext'
 import { mixForProject } from './bandMix'
 import { getLiveSettings } from './liveSession'
 import { LIVE_TOKENS } from './liveTokens'
+import type { GeneratorType } from '../../../stores/useStudioStore'
+
+const ALL_PARTS: GeneratorType[] = ['drum', 'bass', 'chord', 'melody', 'texture']
 
 /** @returns what was sent, in words. */
 export async function sendTakeToMix(session: SavedSession): Promise<string> {
   const settings = getLiveSettings()
+  // As the band was when this was recorded, not as it is now.
+  const band = session.band ?? { bpm: settings.bpm, mix: mixForProject(settings), mutedParts: [] }
+  /** A mixer put the beat in the voice recording: anything else playing it would double it. */
+  const beatInVoice = Boolean(session.voiceHasBeat && session.vocalBlob)
   const runId = takeRunId(session.sessionId)
   const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
   const parts = session.take && session.dna
-    ? bridgeOrganismToStore(session.dna.generatorEvents, { runId, label, mix: mixForProject(settings) }, session.take)
+    ? bridgeOrganismToStore(session.dna.generatorEvents, {
+        runId, label, mix: band.mix,
+        ...(session.band ? { key: session.band.key, keyMode: session.band.keyMode } : {}),
+        mutedParts: beatInVoice ? ALL_PARTS : band.mutedParts,
+      }, session.take)
     : null
   // The recordings start where Record was pressed, inside the parts' first bar.
   const startBar = parts && session.take ? (session.take.startStep - (parts.originStep ?? 0)) / 16 : 0
-  const placement = { bpm: parts?.bpm ?? settings.bpm, startBar, bars: (session.durationMs / 1000) * ((parts?.bpm ?? settings.bpm) / 240) }
+  const bpm = parts?.bpm ?? band.bpm
+  const barsIn = (ms: number) => (ms / 1000) * (bpm / 240)
+  const placement = { bpm, startBar, bars: barsIn(session.durationMs) }
   if (session.beatBlob) {
     const tempBeatUrl = URL.createObjectURL(session.beatBlob)
     try {
@@ -29,8 +42,9 @@ export async function sendTakeToMix(session: SavedSession): Promise<string> {
         name: `${label} — Beat`,
         audioUrl: beatUrl,
         ...placement,
+        startBar: startBar + barsIn(session.beatDelayMs ?? 0),
         // The editable parts are the same beat; both at once would double it.
-        muted: Boolean(parts),
+        muted: Boolean(parts) || beatInVoice,
         color: LIVE_TOKENS.accent,
         source: 'organism-live',
       })
@@ -55,6 +69,7 @@ export async function sendTakeToMix(session: SavedSession): Promise<string> {
       URL.revokeObjectURL(tempVocalUrl)
     }
   }
-  return [session.vocalBlob && 'your voice', session.beatBlob && 'the beat recording', parts && 'the editable parts']
+  const sent = [session.vocalBlob && (beatInVoice ? 'your voice with the beat in it' : 'your voice'), session.beatBlob && 'the beat recording', parts && 'the editable parts']
     .filter(Boolean).join(', ')
+  return beatInVoice && (parts || session.beatBlob) ? `${sent}. Only the voice track plays, so the beat is not doubled; the rest are muted` : sent
 }

@@ -9,7 +9,8 @@ export function recorderFormat(): { mimeType?: string } {
 }
 
 /** The file extension for a recorded blob. */
-export function recordingExtension(blob: Blob): 'm4a' | 'webm' {
+export function recordingExtension(blob: Blob): 'm4a' | 'webm' | 'wav' {
+  if (blob.type.startsWith('audio/wav')) return 'wav';
   return blob.type.startsWith('audio/mp4') ? 'm4a' : 'webm';
 }
 

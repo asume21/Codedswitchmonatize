@@ -14,6 +14,8 @@ import {
 import { useLocation } from 'wouter';
 import { globalAudioKillSwitch } from '@/lib/globalAudioKillSwitch';
 import { useOrganismActivation, useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
+import { BAND_BOOTH } from '@/components/studio/boothTake';
+import { useBoothTakes } from '@/components/studio/boothTakesStore';
 import { useLiveWake } from '@/features/organism/live/liveSession';
 
 interface TrackedAudio {
@@ -30,6 +32,8 @@ let audioIdCounter = 0;
 function OrganismMiniControls() {
   const organism = useOrganismSafe();
   const wake = useLiveWake();
+  const [takes] = useBoothTakes(BAND_BOOTH);
+  const lastSession = [...takes].reverse().find((t) => t.session)?.session;
   const { isActivated, activate } = useOrganismActivation();
   const [elapsed, setElapsed] = useState(0);
   const elapsedRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -88,7 +92,7 @@ function OrganismMiniControls() {
 
   const {
     isRunning, isRecording, stop, stopRecording,
-    downloadSession, lastSavedSession,
+    downloadSession,
     latchMode, setLatchMode,
     isPatternLocked, toggleStoryMode,
     hatDensity, kickVelocity, bassVolume, melodyVolume,
@@ -144,9 +148,9 @@ function OrganismMiniControls() {
           </button>
         )}
 
-        {lastSavedSession && (
+        {lastSession && (
           <button
-            onClick={() => downloadSession(lastSavedSession)}
+            onClick={() => downloadSession(lastSession)}
             className="flex items-center gap-1 px-2 py-1.5 rounded text-[10px] font-bold bg-purple-500/15 border border-purple-500/30 text-purple-300 hover:bg-purple-500/25 transition-colors"
             title="Download last recorded session (beat + vocals + MIDI + lyrics)"
           >
@@ -242,13 +246,13 @@ function OrganismMiniControls() {
       )}
 
       {/* Last session info */}
-      {lastSavedSession && (
+      {lastSession && (
         <div className="text-[10px] text-gray-500 flex items-center gap-2 flex-wrap">
-          <span>Last: {Math.round(lastSavedSession.durationMs / 1000)}s</span>
-          {lastSavedSession.beatBlob && <span className="text-cyan-500">Beat</span>}
-          {lastSavedSession.vocalBlob && <span className="text-orange-500">Vocals</span>}
-          {lastSavedSession.midiBlob && <span className="text-purple-500">MIDI</span>}
-          {lastSavedSession.lyrics && <span className="text-yellow-500">Lyrics</span>}
+          <span>Last: {Math.round(lastSession.durationMs / 1000)}s</span>
+          {lastSession.beatBlob && <span className="text-cyan-500">Beat</span>}
+          {lastSession.vocalBlob && <span className="text-orange-500">Vocals</span>}
+          {lastSession.midiBlob && <span className="text-purple-500">MIDI</span>}
+          {lastSession.lyrics && <span className="text-yellow-500">Lyrics</span>}
         </div>
       )}
     </div>

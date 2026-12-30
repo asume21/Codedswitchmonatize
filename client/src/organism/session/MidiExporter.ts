@@ -4,6 +4,8 @@ import type { GeneratorEvent } from './types'
 
 /** 128 ticks per quarter note. */
 const TICKS_PER_STEP = 32
+/** A note this close before a barline is an early downbeat, not the old bar. */
+const EARLY_STEPS = 0.25
 
 export interface MidiExportResult {
   blob:     Blob
@@ -45,7 +47,7 @@ export function exportToMidi(
     const track = tracks[gen as keyof typeof tracks]
     const noteOns = events.filter(e => e.eventType === 'note_on' && e.pitch !== undefined)
 
-    const firstBar = Math.floor(Math.min(...generatorEvents.map(e => e.step ?? 0), Infinity) / 16) || 0
+    const firstBar = Math.floor((generatorEvents.reduce((least, e) => Math.min(least, e.step ?? 0), Infinity) + EARLY_STEPS) / 16)
 
     for (const event of noteOns) {
       const lengthTicks = Math.max(1, Math.round((event.lengthSteps ?? ((event.durationMs ?? 100) * bpm) / 15000) * TICKS_PER_STEP))
@@ -56,7 +58,7 @@ export function exportToMidi(
         duration: `T${lengthTicks}`,
         channel:  gen === 'drum' ? 10 : 1,
         // Without a position every note is written after the last one ends.
-        ...(event.step === undefined ? {} : { tick: Math.round((event.step - firstBar * 16) * TICKS_PER_STEP) }),
+        ...(event.step === undefined ? {} : { tick: Math.max(0, Math.round((event.step - firstBar * 16) * TICKS_PER_STEP)) }),
       }))
     }
   }

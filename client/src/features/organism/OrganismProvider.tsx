@@ -1,12 +1,11 @@
 import { serverFetch } from '@/lib/serverFetch'
 import React, {
-  useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore
+  useState, useEffect, useRef, useCallback, useMemo
 } from 'react'
 import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
-import { keepLastTake, readLastTake } from './lastTake'
 import { keepBandTake } from '../../components/studio/boothTake'
-import { onTakeOwner, takeOwner, takeTicket, ticketIsMine } from '../../lib/takeVault'
+import { takeTicket, ticketIsMine } from '../../lib/takeVault'
 import { hearsTheBeat, openLiveMic } from '../../lib/micLeak'
 import type {
   OrganismContextValue,
@@ -79,7 +78,9 @@ import { OState }                from '../../organism/state/types'
 import * as Tone from 'tone'
 import { useStudioStore } from '../../stores/useStudioStore'
 import type { MusicalKey, KeyMode } from '../../stores/useStudioStore'
-import { bridgeOrganismToStore } from '../../stores/organismToStudioBridge'
+import { exportToMidi } from '../../organism/session/MidiExporter'
+import { MODE_CELLS } from './live/liveModel'
+import { bridgeOrganismToStore, takeEvents } from '../../stores/organismToStudioBridge'
 import { subscribe as subscribePerformance } from '../../organism/performance/performanceStream'
 import { toGeneratorEvents } from '../../organism/session/performanceEvents'
 import { orgLog, orgPhase, startOrgHeartbeat } from '../../lib/perf/organismLog'
@@ -259,7 +260,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   // Session sharing state
   const [isSharingSession,  setIsSharingSession]  = useState(false)
-  const [lastSharedPostUrl, setLastSharedPostUrl]  = useState<string | null>(null)
+  const [sharedPostUrls, setSharedPostUrls] = useState<Record<string, string>>({})
 
   // Transcription state
   const transcriberRef = useRef<LiveFreestyleTranscriber | null>(null)
@@ -505,13 +506,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // see the latest value without stale-closure issues from useCallback([]) deps.
   const isRecordingLiveRef = useRef(false)
   isRecordingLiveRef.current = isRecording
-  const [lastSavedSession, setLastSavedSession] = useState<SavedSession | null>(null)
-  const [savedSessions,    setSavedSessions]    = useState<SavedSession[]>(() => {
-    try {
-      const stored = localStorage.getItem('organism:savedSessions:meta')
-      return stored ? JSON.parse(stored) : []
-    } catch { return [] }
-  })
   const recordingStartRef  = useRef<number>(0)
   const vocalRecorderRef   = useRef<MediaRecorder | null>(null)
   const vocalChunksRef     = useRef<Blob[]>([])
@@ -2302,6 +2296,8 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   const recordingOwnerRef = useRef(person)
   const recordingTicketRef = useRef(takeTicket())
+  const vocalStartedRef = useRef<number | null>(null)
+  const beatDelayRef = useRef(0)
   const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
     if (isRecording) return
     recordingOwnerRef.current = personRef.current
@@ -2316,6 +2312,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     recordingStartRef.current = Date.now()
     vocalChunksRef.current = []
     beatChunksRef.current = []
+    beatDelayRef.current = 0
 
     // 1. Vocal recording — prefer to reuse an external stream (e.g. Recording
     //    Booth already opened one) or the AudioAnalysisEngine's open mic stream
@@ -2349,11 +2346,15 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
       vocalStreamRef.current = micStream
       takeStartStepRef.current = null
+      vocalStartedRef.current = null
       const vocalRecorder = new MediaRecorder(micStream, recorderFormat())
       vocalRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) vocalChunksRef.current.push(e.data)
       }
-      vocalRecorder.onstart = () => { takeStartStepRef.current = heardStep() }
+      vocalRecorder.onstart = () => {
+        vocalStartedRef.current = performance.now()
+        takeStartStepRef.current = heardStep()
+      }
       vocalRecorderRef.current = vocalRecorder
       vocalRecorder.start(1000)
       setRecordingMic(micStream)
@@ -2378,7 +2379,11 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         if (e.data.size > 0) beatChunksRef.current.push(e.data)
       }
       // No mic: the beat recording is the whole take.
-      beatRecorder.onstart = () => { takeStartStepRef.current ??= heardStep() }
+      beatRecorder.onstart = () => {
+        const late = performance.now() - (vocalStartedRef.current ?? performance.now())
+        beatDelayRef.current = Math.min(500, Math.max(0, late))
+        takeStartStepRef.current ??= heardStep()
+      }
       beatRecorderRef.current = beatRecorder
       beatRecorder.start(1000)
     } catch (err) {
@@ -2454,8 +2459,13 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     // Capture session DNA + MIDI
     const dna = captureRef.current ? await captureRef.current.capture() : null
     if (notTheirs()) return discard() // again: that took a while
-    const midiResult = captureRef.current?.exportMidi()
-    const midiBlob = midiResult?.blob ?? null
+    const take = takeStartStep !== null && takeEndStep > takeStartStep
+      ? { startStep: takeStartStep, endStep: takeEndStep } : undefined
+    // Only this take's notes: the capture holds everything since the band started.
+    const events = takeEvents(dna?.generatorEvents ?? [], take)
+    const midiBlob = dna ? exportToMidi(events, sessionId, events[0]?.bpm ?? dna.avgPulse).blob : null
+    const settings = getLiveSettings()
+    const { key, keyMode } = useStudioStore.getState()
 
     // Get lyrics from transcriber
     const lyrics = transcriberRef.current?.getLyricsText() || null
@@ -2464,14 +2474,20 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       sessionId,
       createdAt: recordingStartRef.current,
       durationMs,
-      dna,
+      dna: dna && { ...dna, generatorEvents: events, physicsTimeline: [], stateTimeline: [] },
       midiBlob,
       beatBlob,
       vocalBlob,
       voiceHasBeat,
       lyrics: lyrics && lyrics.length > 0 ? lyrics : null,
-      take: takeStartStep !== null && takeEndStep > takeStartStep
-        ? { startStep: takeStartStep, endStep: takeEndStep } : undefined,
+      take,
+      band: {
+        title: `${MODE_CELLS[settings.mode].label} · ${settings.style} · ${settings.bpm} BPM`,
+        bpm: settings.bpm, key, keyMode,
+        mutedParts: mixRef.current?.getMutedRoles() ?? [],
+        mix: mixForProject(settings),
+      },
+      beatDelayMs: beatDelayRef.current,
     }
 
     // Persist DNA to server so profile can learn from this session
@@ -2494,26 +2510,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       })()
     }
 
-    // The recordings go to the take vault; the list keeps only descriptions
-    setLastSavedSession(session)
-    void keepLastTake(session)
     void keepBandTake(session, recordingTicketRef.current)
-    setSavedSessions(prev => {
-      const next = [session, ...prev].slice(0, 50)
-      try {
-        const meta = next.map(s => ({
-          sessionId: s.sessionId,
-          createdAt: s.createdAt,
-          durationMs: s.durationMs,
-          hasVocals: !!s.vocalBlob,
-          hasBeat: !!s.beatBlob,
-          hasMidi: !!s.midiBlob,
-          hasLyrics: !!s.lyrics,
-        }))
-        localStorage.setItem('organism:savedSessions:meta', JSON.stringify(meta))
-      } catch { /* storage full — ok */ }
-      return next
-    })
 
     setIsRecording(false)
     setLastSessionDNA(dna)
@@ -2544,22 +2541,9 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     if (takesOwnerRef.current === person) return
     takesOwnerRef.current = person
     void stopRecording()
-    setLastSavedSession(null)
-    setSavedSessions([])
-    setLastSharedPostUrl(null)
+    setSharedPostUrls({})
     setLastSessionDNA(null)
   }, [person, stopRecording])
-
-  // The last take is still here after a refresh.
-  const vaultOwner = useSyncExternalStore(onTakeOwner, takeOwner, () => null)
-  useEffect(() => {
-    if (vaultOwner === null) return
-    let gone = false
-    void readLastTake().then((session) => {
-      if (!gone && session) setLastSavedSession((now) => now ?? session)
-    })
-    return () => { gone = true }
-  }, [vaultOwner])
 
   const lockChordProgression = useCallback(() => {
     orchestrRef.current?.lockChordProgression()
@@ -3444,42 +3428,32 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     return report
   }, [])
 
-  const shareSession = useCallback(async (caption: string): Promise<{ postUrl: string } | null> => {
+  const shareSession = useCallback(async (caption: string, session: SavedSession): Promise<{ postUrl: string } | null> => {
     if (isSharingSession) return null
     setIsSharingSession(true)
     try {
-      const dna = captureRef.current ? await captureRef.current.capture() : null
-
-      // Get beat blob if available — reuse lastSavedSession if exists, else try live capture
-      let beatBlob: Blob | null = null
-      if (lastSavedSession?.beatBlob) {
-        beatBlob = lastSavedSession.beatBlob
-      }
-
-      const bpm  = useStudioStore.getState().bpm
-      const key  = useStudioStore.getState().key
-
+      const { bpm, key } = session.band ?? useStudioStore.getState()
       const sharedBy = userIdRef.current
       const form = new FormData()
       form.append('caption', caption)
       form.append('bpm', String(bpm))
       form.append('key', key)
-      if (dna) form.append('dna', JSON.stringify(dna))
-      if (beatBlob) form.append('audio', beatBlob, 'session.webm')
+      if (session.dna) form.append('dna', JSON.stringify(session.dna))
+      if (session.beatBlob) form.append('audio', session.beatBlob, 'session.webm')
 
       const res = await serverFetch('/api/social/share-organism-session', { method: 'POST', body: form })
       if (!res.ok) throw new Error('Share failed')
 
       const data = await res.json()
       const url: string = data.postUrl || '/social-hub'
-      if (sharedBy === userIdRef.current) setLastSharedPostUrl(url)
+      if (sharedBy === userIdRef.current) setSharedPostUrls((now) => ({ ...now, [session.sessionId]: url }))
       return { postUrl: url }
     } catch {
       return null
     } finally {
       setIsSharingSession(false)
     }
-  }, [isSharingSession, lastSavedSession])
+  }, [isSharingSession])
 
   const handleSetInputSource = useCallback(async (type: InputSourceType, file?: File): Promise<boolean> => {
     if (startInFlightRef.current || inputSwapInFlightRef.current) return false
@@ -3765,8 +3739,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     recordingMic,
     startRecording,
     stopRecording,
-    lastSavedSession,
-    savedSessions,
     downloadSession,
 
     // Multi-take producer workflow — read from store (single source of truth)
@@ -3964,7 +3936,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     // Session sharing
     shareSession,
     isSharingSession,
-    lastSharedPostUrl,
+    sharedPostUrls,
 
     isRunning,
     isStarting,
@@ -4001,7 +3973,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     inputSource, inputSourceRevision, handleSetInputSource, setListening, autoEnergy, micMonitoringEnabled,
     transcription, transcriptionEnabled,
     isRecording, recordingMic, startRecording, stopRecording,
-    lastSavedSession, savedSessions, downloadSession,
+    downloadSession,
     isProgressionLocked,
     lockChordProgression,
     unlockChordProgression,
@@ -4013,7 +3985,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     hatDensity, kickVelocity, drumsVolume, bassVolume, melodyVolume, chordVolume, textureVolume, melodyFocusEnabled, textureEnabled,
     reactToVoiceEnabled, songModeEnabled, beatModeEnabled, csblActive, loopsModeEnabled, isLoopsLoading,
     instrumentAssignments, setOrganismInstrument, featuredPerformance, setFeaturedPerformance,
-    shareSession, isSharingSession, lastSharedPostUrl,
+    shareSession, isSharingSession, sharedPostUrls,
     isRunning, isStarting, isCapturing, error,
     performerState, selfListenReport,
     interpretVibe, vibeInterpretation,

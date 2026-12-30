@@ -133,7 +133,7 @@ export function eraseOtherTakes(keep: string | null, adopt: string | null = null
 
 const sizeOf = (value: unknown): number =>
   value instanceof Blob ? value.size
-    : value && typeof value === 'object' ? Object.values(value).reduce<number>((sum, v) => sum + (v instanceof Blob ? v.size : 0), 0)
+    : value && typeof value === 'object' ? Object.values(value).reduce<number>((sum, v) => sum + sizeOf(v), 0)
       : 0;
 
 /** Save one take. False when this browser could not keep it. */

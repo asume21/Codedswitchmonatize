@@ -66,8 +66,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
     capture: vi.fn().mockResolvedValue(null),
     shareSession: vi.fn().mockResolvedValue({ postUrl: '/p/123' }),
     isSharingSession: false,
-    lastSharedPostUrl: null,
-    lastSavedSession: null,
+    sharedPostUrls: {},
     reimagine: vi.fn(),
     setHatDensity: vi.fn(),
     setDrumsVolume: vi.fn(),
@@ -333,8 +332,7 @@ describe('OrganismLive surface (Task 4)', () => {
   })
 
   it('has no recorder of its own: recording, playing and keeping takes is the booth', () => {
-    const lastSavedSession = { sessionId: 's', createdAt: 0, durationMs: 32_000, dna: null, midiBlob: null, lyrics: null, beatBlob: new Blob(['b']), vocalBlob: new Blob(['v']) }
-    mockOrganism = createMockOrganism({ isRunning: true, lastSavedSession })
+    mockOrganism = createMockOrganism({ isRunning: true })
     render(<OrganismLive />)
     expect(screen.queryByRole('button', { name: /record|play take|download|share|send to mix/i })).toBeNull()
     expect(screen.getByRole('link', { name: 'Vocal booth' }).getAttribute('href')).toBe('#vocal-booth')

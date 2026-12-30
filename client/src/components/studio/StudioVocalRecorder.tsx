@@ -35,6 +35,7 @@ import { TakePlayhead } from './TakePlayhead';
 import { linearToDb, makeVocalTake, type VocalTake } from './boothTake';
 import { addBoothTake, useBoothTakes } from './boothTakesStore';
 export type { VocalTake };
+import type { SavedSession } from '@/features/organism/OrganismContext';
 import { takeTicket } from '@/lib/takeVault';
 import { sendToProject } from '@/lib/projectInbox';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
@@ -50,11 +51,13 @@ export interface BandRecorder {
   clock: React.ReactNode;
   /** Is the mic on, and is it too loud. */
   sign: React.ReactNode;
-  /** The newest take still has its beat, MIDI and lyrics: MIX and Download take them all. */
-  lastSessionId: string | null;
-  onSendToMix: () => Promise<void>;
-  onDownload: () => void;
-  extra: React.ReactNode;
+  /** A band take has its beat, MIDI and lyrics: MIX and Download take them all. */
+  onSendToMix: (session: SavedSession) => Promise<void>;
+  onDownload: (session: SavedSession) => void;
+  extra: (session: SavedSession) => React.ReactNode;
+  canFix: (session?: SavedSession) => boolean;
+  /** Record this take again from here on. */
+  onFixFrom: (session: SavedSession, seconds: number) => void;
 }
 
 interface Props {
@@ -272,7 +275,6 @@ export const StudioVocalRecorder: React.FC<Props> = ({
     if (takes.length > 0) onTakesChange?.(takes);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const isWholeSession = (take: VocalTake) => Boolean(take.sessionId) && take.sessionId === band?.lastSessionId;
   const [sendingTakeId, setSendingTakeId] = useState<string | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
   const [playingTakeId, setPlayingTakeId] = useState<string | null>(null);
@@ -593,8 +595,8 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   const sendTakeToMix = useCallback(async (take: VocalTake, takeNumber: number) => {
     setSendingTakeId(take.id);
     try {
-      if (band && isWholeSession(take)) {
-        await band.onSendToMix();
+      if (band && take.session) {
+        await band.onSendToMix(take.session);
         return;
       }
       const name = `${take.holds === 'beat' ? 'Beat' : trackName} — Take ${takeNumber}`;
@@ -620,7 +622,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
   }, [band, trackName, bpm, trackColor, toast]);
 
   const downloadTake = useCallback(async (take: VocalTake) => {
-    if (band && isWholeSession(take)) return band.onDownload();
+    if (band && take.session) return band.onDownload(take.session);
     try {
       const wav = await encodeWav(take.blob);
       if (!giveFile(wav, `${take.name.replace(/\s+/g, '_')}.wav`)) return;
@@ -844,6 +846,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                 live
               />
             ) : selectedTake ? (
+              <>
               <TakePlayhead
                 key={selectedTake.id}
                 label={`Place in take ${takes.indexOf(selectedTake) + 1}`}
@@ -858,6 +861,24 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                   height={72}
                 />
               </TakePlayhead>
+              {band?.canFix(selectedTake.session) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={band.busy}
+                    onClick={() => {
+                      const from = shownPlace();
+                      stopPlayback();
+                      band.onFixFrom(selectedTake.session!, from);
+                    }}
+                    className="flex h-7 items-center gap-1.5 rounded border border-red-500/60 bg-red-500/15 px-2 text-xs font-bold text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+                  >
+                    <Circle className="h-2.5 w-2.5 fill-red-500 text-red-500" /> Fix from here
+                  </button>
+                  <span className="text-[11px] text-white/60">Records your voice again from the playhead. This take is kept.</span>
+                </div>
+              )}
+              </>
             ) : (
               <div className="flex items-center justify-center h-12 text-[10px] text-white/20 font-black uppercase tracking-widest">
                 {isArmed ? 'Armed — press ● to record' : 'No takes yet'}
@@ -919,7 +940,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                           {!clipped && <CheckCircle2 className="w-2.5 h-2.5 text-green-400 flex-shrink-0" />}
                         </div>
                         <div className="text-[9px] font-mono text-white/30">
-                          {take.holds && `${HOLDS[take.holds]} · `}{formatTime(take.durationMs)} · {take.peakDb > -Infinity ? `${take.peakDb.toFixed(1)}dB` : '—'}
+                          {take.holds && `${HOLDS[take.holds]} · `}{take.session?.fixedAtMs !== undefined && `Fixed from ${formatTime(take.session.fixedAtMs)} · `}{formatTime(take.durationMs)} · {take.peakDb > -Infinity ? `${take.peakDb.toFixed(1)}dB` : '—'}
                         </div>
                       </div>
 
@@ -948,7 +969,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                           <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
-                      {isWholeSession(take) && band?.extra}
+                      {take.session && band?.extra(take.session)}
                     </div>
                   );
                 })}

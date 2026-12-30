@@ -113,6 +113,7 @@ vi.mock('../../../organism/reactive/ReactiveBehaviorEngine', () => ({
 
 vi.mock('../../../organism/mix/MixEngine', () => ({
   MixEngine: class {
+    getMutedRoles() { return [] }
     wire = vi.fn()
     startMetering = vi.fn()
     onMeter = vi.fn().mockReturnValue(noop)
@@ -242,19 +243,16 @@ describe('OrganismProvider', () => {
 
     await act(async () => { await ctx.startRecording(mic) })
     await act(async () => { await ctx.stopRecording() })
-    expect(ctx.lastSavedSession?.vocalBlob).toBeTruthy()
     expect(keepBandTake).toHaveBeenCalledTimes(1) // with no MAKE page open to catch it
-    expect(keepBandTake).toHaveBeenCalledWith(ctx.lastSavedSession, expect.objectContaining({ turn: expect.any(Number) }))
+    expect(keepBandTake).toHaveBeenCalledWith(expect.objectContaining({ vocalBlob: expect.any(Blob), band: expect.objectContaining({ mutedParts: [] }) }), expect.objectContaining({ turn: expect.any(Number) }))
 
     await act(async () => { rerender(tree('user-b')) })
-    expect(ctx.lastSavedSession).toBeNull()
-    expect(ctx.savedSessions).toEqual([])
 
     await act(async () => { await ctx.startRecording(mic) })
     expect(ctx.isRecording).toBe(true)
     await act(async () => { rerender(tree('guest-user')) })
     expect(ctx.isRecording).toBe(false)
-    expect(ctx.lastSavedSession).toBeNull()
+    expect(keepBandTake).toHaveBeenCalledTimes(1)
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })

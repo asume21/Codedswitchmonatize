@@ -1,13 +1,17 @@
 /** The vocal booth beside the band: the one place to record, play and keep takes. */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { LiveMicSign } from '@/features/organism/live/LiveMicSign';
 import { RecordClock } from '@/features/organism/live/RecordClock';
-import { MODE_CELLS } from '@/features/organism/live/liveModel';
-import { getLiveSettings, useLiveWake } from '@/features/organism/live/liveSession';
+import { useLiveWake } from '@/features/organism/live/liveSession';
 import { sendTakeToMix } from '@/features/organism/live/sendTakeToMix';
 import { useToast } from '@/hooks/use-toast';
-import { BAND_BOOTH } from './boothTake';
+import { micErrorMessage } from '@/lib/micRecording';
+import type { SavedSession } from '@/features/organism/OrganismContext';
+import { canFix, startTakeFix, type TakeFix } from '@/lib/takeFix';
+import { onTakeOwner, takeTicket } from '@/lib/takeVault';
+import { BAND_BOOTH, keepBandTake } from './boothTake';
+import { FixClock, FixSign } from './FixSign';
 import StudioVocalRecorder from './StudioVocalRecorder';
 
 const small = 'h-6 px-2 text-[10px] font-bold rounded border border-white/20 text-white/70 hover:border-white/50 disabled:opacity-50';
@@ -17,9 +21,18 @@ export function BandBooth({ bpm }: { bpm: number }) {
   const wake = useLiveWake();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  const session = organism?.lastSavedSession ?? null;
+  const [fix, setFix] = useState<TakeFix | null>(null);
+  const fixRef = useRef<TakeFix | null>(null);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    // Leaving the page keeps what was recorded; someone else signing in must not hear it.
+    const off = onTakeOwner(() => fixRef.current?.cancel());
+    return () => { here.current = false; off(); fixRef.current?.finish(); };
+  }, []);
 
   const record = useCallback(async () => {
+    if (fixRef.current) { fixRef.current.finish(); return; }
     if (!organism || busy) return;
     setBusy(true);
     try {
@@ -35,8 +48,33 @@ export function BandBooth({ bpm }: { bpm: number }) {
     }
   }, [organism, busy, wake]);
 
-  const sendToMix = async () => {
-    if (!session) return;
+  const fixFrom = async (session: SavedSession, seconds: number) => {
+    if (busy || fixRef.current || organism?.isRecording) return;
+    const ticket = takeTicket();
+    let ownerChanged = false;
+    const off = onTakeOwner(() => { ownerChanged = true; });
+    setBusy(true);
+    try {
+      if (organism?.isRunning) organism.stop();
+      const started = await startTakeFix(session, seconds);
+      if (!here.current || ownerChanged) { started.cancel(); return; } // left while the mic opened
+      fixRef.current = started;
+      setFix(started);
+      setBusy(false);
+      const fixed = await started.done;
+      if (fixed) await keepBandTake(fixed, ticket);
+      else if (here.current && !ownerChanged) toast({ title: 'Nothing was changed', description: 'It stopped before your new part began.' });
+    } catch (err) {
+      toast({ title: 'Could not record a new part', description: err instanceof DOMException ? micErrorMessage(err) : String((err as Error)?.message ?? err), variant: 'destructive' });
+    } finally {
+      off();
+      fixRef.current = null;
+      setFix(null);
+      setBusy(false);
+    }
+  };
+
+  const sendToMix = async (session: SavedSession) => {
     try {
       toast({ title: 'Sent to MIX', description: `On their own tracks in MIX: ${await sendTakeToMix(session)}.` });
     } catch (err) {
@@ -49,10 +87,6 @@ export function BandBooth({ bpm }: { bpm: number }) {
     }
   };
 
-  const share = () => {
-    const { mode, style, bpm: tempo } = getLiveSettings();
-    void organism?.shareSession(`${MODE_CELLS[mode].label} · ${style} · ${tempo} BPM`);
-  };
 
   return (
     <section id="vocal-booth" aria-label="Vocal booth" className="min-h-[420px] overflow-hidden rounded-md border border-red-500/20 bg-black shadow-sm">
@@ -65,26 +99,27 @@ export function BandBooth({ bpm }: { bpm: number }) {
         isArmed={false}
         onBeforePlay={() => { if (organism?.isRunning) organism.stop(); }}
         band={{
-          recording: Boolean(organism?.isRecording),
+          recording: Boolean(organism?.isRecording || fix),
           busy: busy || !organism,
           onRecord: () => void record(),
-          clock: <RecordClock />,
-          sign: <LiveMicSign mic={organism?.recordingMic ?? null} />,
-          lastSessionId: session?.sessionId ?? null,
+          clock: fix ? <FixClock fix={fix} /> : <RecordClock />,
+          sign: fix ? <FixSign fix={fix} /> : <LiveMicSign mic={organism?.recordingMic ?? null} />,
           onSendToMix: sendToMix,
-          onDownload: () => { if (session) organism?.downloadSession(session); },
-          extra: session && (
+          onDownload: (session) => organism?.downloadSession(session),
+          canFix,
+          onFixFrom: (session, seconds) => void fixFrom(session, seconds),
+          extra: (session) => (
             <div className="flex w-full flex-wrap items-center gap-2">
               {session.midiBlob && (
                 <button type="button" className={small} onClick={() => organism?.downloadSession({ ...session, beatBlob: null, vocalBlob: null, lyrics: null })}>
                   Export MIDI
                 </button>
               )}
-              <button type="button" className={small} disabled={organism?.isSharingSession} onClick={share}>
+              <button type="button" className={small} disabled={organism?.isSharingSession} onClick={() => void organism?.shareSession(session.band?.title ?? '', session)}>
                 {organism?.isSharingSession ? 'Sharing…' : 'Share'}
               </button>
-              {organism?.lastSharedPostUrl && (
-                <a href={organism.lastSharedPostUrl} className="text-[10px] font-bold text-cyan-300 underline">Shared link</a>
+              {organism?.sharedPostUrls[session.sessionId] && (
+                <a href={organism.sharedPostUrls[session.sessionId]} className="text-[10px] font-bold text-cyan-300 underline">Shared link</a>
               )}
             </div>
           ),

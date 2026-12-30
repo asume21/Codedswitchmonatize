@@ -4,17 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   band: {
-    isRunning: true, isRecording: false, recordingMic: null, lastSavedSession: null as any, stop: vi.fn(),
+    isRunning: true, isRecording: false, recordingMic: null, sharedPostUrls: {} as Record<string, string>, stop: vi.fn(),
     startRecording: vi.fn(async () => {}), stopRecording: vi.fn(async () => null), downloadSession: vi.fn(), shareSession: vi.fn(async () => null),
   },
-  wake: vi.fn(async () => {}), send: vi.fn(async () => 'your voice'), toast: vi.fn(),
+  startFix: vi.fn(), wake: vi.fn(async () => {}), send: vi.fn(async () => 'your voice'), toast: vi.fn(),
 }));
 vi.mock('@/features/organism/live/liveSession', () => ({ useLiveWake: () => h.wake, getLiveSettings: () => ({ mode: 'heat', style: 'x', bpm: 90 }) }));
 vi.mock('@/features/organism/live/sendTakeToMix', () => ({ sendTakeToMix: h.send }));
 vi.mock('@/features/organism/GlobalOrganismWrapper', () => ({ useOrganismSafe: () => h.band }));
+vi.mock('@/lib/takeFix', async (real) => ({ ...(await real<typeof import('@/lib/takeFix')>()), startTakeFix: h.startFix }));
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast, useToast: () => ({ toast: h.toast }) }));
 vi.mock('@/lib/audioContext', () => ({ getAudioContext: () => ({ decodeAudioData: async () => { throw new Error('no audio here'); } }) }));
-vi.mock('@/lib/micLeak', () => ({ openLiveMic: vi.fn() }));
+vi.mock('@/lib/micLeak', () => ({ openLiveMic: vi.fn(), hearsTheBeat: () => false, matchSound: vi.fn() }));
 vi.mock('@/lib/micMonitor', () => ({ startMicMonitor: vi.fn(), stopMicMonitor: vi.fn() }));
 
 import { BandBooth } from '../BandBooth';
@@ -25,7 +26,7 @@ import { handOverTakes, setTakeOwner, swapTakeRowsForTest, takeTicket } from '@/
 const voice = new Blob(['voice']);
 const beat = new Blob(['beat']);
 const keep = (r: { vocalBlob?: Blob; beatBlob?: Blob; voiceHasBeat?: boolean }, ticket = takeTicket()) =>
-  act(() => keepBandTake({ vocalBlob: null, beatBlob: null, durationMs: 1000, sessionId: 's1', ...r }, ticket));
+  act(() => keepBandTake({ vocalBlob: null, beatBlob: null, durationMs: 1000, sessionId: 's1', ...r } as any, ticket));
 
 let play: ReturnType<typeof vi.spyOn>;
 let pause: ReturnType<typeof vi.spyOn>;
@@ -34,7 +35,7 @@ beforeEach(() => {
   swapTakeRowsForTest({ all: async () => [], put: async () => {}, remove: async () => {} });
   setTakeOwner('ann');
   clearBoothTakes();
-  Object.assign(h.band, { isRunning: true, isRecording: false, lastSavedSession: null });
+  Object.assign(h.band, { isRunning: true, isRecording: false });
   vi.clearAllMocks();
   URL.createObjectURL = vi.fn((b: Blob) => (b === voice ? 'blob:voice' : 'blob:beat'));
   URL.revokeObjectURL = vi.fn();
@@ -75,19 +76,54 @@ describe('the booth plays every recording of the band', () => {
     expect(h.band.startRecording).toHaveBeenCalledTimes(1);
   });
 
-  it('the newest take sends and downloads everything: beat, voice, MIDI', async () => {
-    await keep({ vocalBlob: voice, beatBlob: beat });
-    const session = { sessionId: 's1', vocalBlob: voice, beatBlob: beat, midiBlob: new Blob(['midi']), lyrics: 'bars' };
-    h.band.lastSavedSession = session;
+  it('every take sends, downloads and shares its own beat, voice and MIDI, not the newest one', async () => {
+    const first = { durationMs: 1000, sessionId: 's1', vocalBlob: voice, beatBlob: beat, midiBlob: new Blob(['midi']), lyrics: 'bars', band: { title: 'HEAT' } };
+    await keep(first as any);
+    await keep({ ...first, sessionId: 's2' } as any);
+    h.band.sharedPostUrls = { s1: '/p/1' };
     render(<BandBooth bpm={90} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ MIX' })); });
-    expect(h.send).toHaveBeenCalledWith(session);
+    const oldest = <T extends HTMLElement>(all: T[]) => all[all.length - 1];
+    await act(async () => { fireEvent.click(oldest(screen.getAllByRole('button', { name: '+ MIX' }))); });
+    expect(h.send).toHaveBeenCalledWith(first);
     fireEvent.click(screen.getByRole('button', { name: 'Download take 1' }));
-    expect(h.band.downloadSession).toHaveBeenLastCalledWith(session);
-    fireEvent.click(screen.getByRole('button', { name: 'Export MIDI' }));
-    expect(h.band.downloadSession).toHaveBeenLastCalledWith({ ...session, beatBlob: null, vocalBlob: null, lyrics: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
-    expect(h.band.shareSession).toHaveBeenCalledTimes(1);
+    expect(h.band.downloadSession).toHaveBeenLastCalledWith(first);
+    fireEvent.click(oldest(screen.getAllByRole('button', { name: 'Export MIDI' })));
+    expect(h.band.downloadSession).toHaveBeenLastCalledWith({ ...first, beatBlob: null, vocalBlob: null, lyrics: null });
+    fireEvent.click(oldest(screen.getAllByRole('button', { name: 'Share' })));
+    expect(h.band.shareSession).toHaveBeenCalledWith('HEAT', first);
+    expect(screen.getAllByRole('link', { name: 'Shared link' })).toHaveLength(1);
+  });
+
+  it('Fix from here starts at the playhead, Record ends it, and both takes are kept', async () => {
+    await keep({ vocalBlob: voice, beatBlob: beat });
+    let settle!: (s: unknown) => void;
+    const fix = { mic: null, startsIn: () => 3, finish: vi.fn(), cancel: vi.fn(), done: new Promise((r) => { settle = r; }) };
+    h.startFix.mockResolvedValue(fix);
+    render(<BandBooth bpm={90} />);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Place in take 1' }), { key: 'End' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fix from here' })); });
+    expect(h.startFix).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }), 1);
+    expect(h.band.stop).toHaveBeenCalled();
+    expect(screen.getByText('Listen. You start in 3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
+    expect(fix.finish).toHaveBeenCalledTimes(1);
+    expect(h.band.startRecording).not.toHaveBeenCalled();
+    await act(async () => { settle({ sessionId: 's2', vocalBlob: voice, beatBlob: beat, durationMs: 1000, fixedAtMs: 500 }); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play take 2' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Play take 1' })).toBeTruthy();
+    expect(screen.getByText(/Fixed from 0:00.50/)).toBeTruthy();
+  });
+
+  it('a fix is not offered without a voice and its beat, and is dropped when someone else signs in', async () => {
+    await keep({ beatBlob: beat });
+    render(<BandBooth bpm={90} />);
+    expect(screen.queryByRole('button', { name: 'Fix from here' })).toBeNull();
+    await keep({ vocalBlob: voice, beatBlob: beat });
+    const fix = { mic: null, startsIn: () => 3, finish: vi.fn(), cancel: vi.fn(), done: new Promise(() => {}) };
+    h.startFix.mockResolvedValue(fix);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fix from here' })); });
+    act(() => { handOverTakes('bob'); setTakeOwner('bob'); });
+    expect(fix.cancel).toHaveBeenCalled();
   });
 
   it('goes quiet when Record is pressed, and cannot be started into the recording', async () => {

@@ -1,6 +1,6 @@
 /**
  * Recording Engine — Real-time audio recording with multi-take,
- * punch-in/out, latency compensation, and input monitoring.
+ * latency compensation, and input monitoring.
  */
 
 import { getAudioContext, resumeAudioContext } from '@/lib/audioContext';
@@ -14,8 +14,6 @@ export interface RecordingConfig {
   latencyCompensationMs: number;
   monitorInput: boolean;
   monitorVolume: number;
-  punchInBeat: number | null;
-  punchOutBeat: number | null;
 }
 
 export interface RecordingTake {
@@ -42,8 +40,6 @@ const DEFAULT_CONFIG: RecordingConfig = {
   latencyCompensationMs: 0,
   monitorInput: false,
   monitorVolume: 0.8,
-  punchInBeat: null,
-  punchOutBeat: null,
 };
 
 let audioContext: AudioContext | null = null;

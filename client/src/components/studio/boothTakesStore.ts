@@ -10,8 +10,9 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { toast } from '@/hooks/use-toast';
-import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner, ticketIsMine, type TakeTicket } from '@/lib/takeVault';
-import type { VocalTake } from './boothTake';
+import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner, takeTicket, ticketIsMine, type TakeTicket } from '@/lib/takeVault';
+import type { SavedSession } from '@/features/organism/OrganismContext';
+import { BAND_BOOTH, whatItHolds, type VocalTake } from './boothTake';
 
 interface BoothTakesState {
   byTrack: Record<string, VocalTake[]>;
@@ -26,26 +27,73 @@ const useBoothTakesStore = create<BoothTakesState>()((set) => ({
 const EMPTY: VocalTake[] = [];
 const shelfOf = (trackId: string) => `booth:${trackId}`;
 
+const soundOf = (session?: SavedSession | null) => session?.vocalBlob ?? session?.beatBlob ?? null;
+
+/** What goes in the vault: no address (it dies with the page), and a session's sound only once. */
+function toKeep({ url: _url, blob, ...rest }: VocalTake): Omit<VocalTake, 'url' | 'blob'> & { blob?: Blob } {
+  return blob === soundOf(rest.session) ? rest : { ...rest, blob };
+}
+
 function save(trackId: string, prev: VocalTake[], next: VocalTake[]): void {
   for (const take of next) {
     if (prev.some((p) => p.id === take.id)) continue;
-    const { url: _url, ...kept } = take; // the address dies with the page
-    void keepTake(shelfOf(trackId), take.id, kept).then((ok) => {
+    void keepTake(shelfOf(trackId), take.id, toKeep(take)).then((ok) => {
       if (!ok) toast({ title: 'This take is not backed up', description: 'Your browser has no room to keep it after a refresh. Download it or send it to MIX.' });
     });
   }
   dropTakes(shelfOf(trackId), prev.filter((p) => !next.some((n) => n.id === p.id)).map((p) => p.id));
 }
 
+const blobOrNull = (value: unknown) => (value instanceof Blob ? value : null);
+
+export function readSession(value: unknown): SavedSession | null {
+  const s = value as SavedSession | null;
+  if (!s || typeof s.sessionId !== 'string') return null;
+  const session = {
+    ...s,
+    createdAt: Number(s.createdAt) || 0,
+    durationMs: Number(s.durationMs) || 0,
+    midiBlob: blobOrNull(s.midiBlob),
+    beatBlob: blobOrNull(s.beatBlob),
+    vocalBlob: blobOrNull(s.vocalBlob),
+  };
+  return soundOf(session) ? session : null;
+}
+
+/** Before 2026-12-30 the newest take's beat and notes had a shelf of their own. */
+const OLD_SHELF = 'last-take';
+
+/** Puts them into the take they belong to, or makes one. */
+async function takeInOldLastTake(): Promise<void> {
+  for (const value of await readTakes(OLD_SHELF)) {
+    const session = readSession(value);
+    if (!session) continue;
+    const ticket = takeTicket();
+    const booth = await readTakes(shelfOf(BAND_BOOTH));
+    if (!ticketIsMine(ticket)) return;
+    const mine = booth.find((v) => (v as { sessionId?: string } | null)?.sessionId === session.sessionId) as VocalTake | undefined;
+    const take = mine ?? {
+      id: session.sessionId, name: 'Take', durationMs: session.durationMs, createdAt: session.createdAt,
+      waveformPoints: [], latencyOffsetMs: 0, peakDb: -Infinity, holds: whatItHolds(session),
+    };
+    if (await keepTake(shelfOf(BAND_BOOTH), take.id, { ...take, session }, ticket) && ticketIsMine(ticket)) dropTakes(OLD_SHELF, [session.sessionId]);
+  }
+}
+
 export function readVocalTake(value: unknown): VocalTake | null {
   const take = value as VocalTake | null;
-  if (!take || typeof take.id !== 'string' || !(take.blob instanceof Blob)) return null;
+  if (!take || typeof take.id !== 'string') return null;
+  const session = readSession(take.session) ?? undefined;
+  const blob = take.blob instanceof Blob ? take.blob : soundOf(session);
+  if (!blob) return null;
   return {
     ...take,
+    session,
+    blob,
     name: String(take.name ?? 'Take'),
     durationMs: Number(take.durationMs) || 0,
     waveformPoints: Array.isArray(take.waveformPoints) ? take.waveformPoints : [],
-    url: URL.createObjectURL(take.blob),
+    url: URL.createObjectURL(blob),
   };
 }
 
@@ -64,8 +112,7 @@ function putTakes(trackId: string, next: VocalTake[]): void {
 export function addBoothTake(trackId: string, take: VocalTake, ticket: TakeTicket): VocalTake[] | null {
   if (!ticketIsMine(ticket)) {
     URL.revokeObjectURL(take.url);
-    const { url: _url, ...kept } = take;
-    void keepTake(shelfOf(trackId), take.id, kept, ticket);
+    void keepTake(shelfOf(trackId), take.id, toKeep(take), ticket);
     return null;
   }
   const next = [...(useBoothTakesStore.getState().byTrack[trackId] ?? EMPTY), take];
@@ -79,6 +126,7 @@ const filledFor = new Map<string, string>();
 async function fill(trackId: string, owner: string): Promise<void> {
   if (filledFor.get(trackId) === owner) return;
   filledFor.set(trackId, owner);
+  if (trackId === BAND_BOOTH) await takeInOldLastTake();
   const found = await readTakes(shelfOf(trackId));
   if (takeOwner() !== owner) return;
   const now = useBoothTakesStore.getState().byTrack[trackId] ?? EMPTY; // recorded while this was loading

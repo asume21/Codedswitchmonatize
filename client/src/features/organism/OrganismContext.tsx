@@ -1,4 +1,5 @@
 import type { BeatRecipe } from '../../organism/generators/playingBeat'
+import type { GeneratorType, OrganismSnapshot } from '../../stores/useStudioStore'
 import type { TakeSpan } from '../../stores/organismToStudioBridge'
 import { createContext, useContext, type RefObject } from 'react'
 import type { AudioAnalysisEngine }    from '../../organism/analysis/AudioAnalysisEngine'
@@ -71,6 +72,22 @@ export interface SavedSession {
   lyrics:       string | null
   /** The part of the beat it covers, in 16ths on the Transport. */
   take?:        TakeSpan
+  /** The band as it was set when this was recorded. Missing on older takes. */
+  band?:        TakeBand
+  /** How much later the beat recording starts than the voice recording. */
+  beatDelayMs?: number
+  /** Part of the voice was recorded again, from here on. */
+  fixedAtMs?:   number
+}
+
+export interface TakeBand {
+  /** For a caption. */
+  title:      string
+  bpm:        number
+  key:        OrganismSnapshot['key']
+  keyMode:    OrganismSnapshot['keyMode']
+  mutedParts: GeneratorType[]
+  mix:        OrganismSnapshot['mix']
 }
 
 export type OrganismInstrumentRole = 'lead' | 'bass' | 'chord' | 'texture'
@@ -194,8 +211,6 @@ export interface OrganismContextValue {
   recordingMic:      MediaStream | null
   startRecording:    (externalMicStream?: MediaStream) => Promise<void>
   stopRecording:     () => Promise<SavedSession | null>
-  lastSavedSession:  SavedSession | null
-  savedSessions:     SavedSession[]
   downloadSession:   (session: SavedSession) => void
 
   // Multi-take producer workflow
@@ -297,9 +312,10 @@ export interface OrganismContextValue {
   setFeaturedPerformance: (feature: FeaturedPerformance) => void
 
   // Session sharing
-  shareSession:       (caption: string) => Promise<{ postUrl: string } | null>
+  shareSession:       (caption: string, session: SavedSession) => Promise<{ postUrl: string } | null>
   isSharingSession:   boolean
-  lastSharedPostUrl:  string | null
+  /** Where each shared take can be seen, by session id. */
+  sharedPostUrls:     Record<string, string>
 
   // ACE Hybrid Stems Mode
   aceHybridMode:      import('./AceHybridController').AceHybridMode
