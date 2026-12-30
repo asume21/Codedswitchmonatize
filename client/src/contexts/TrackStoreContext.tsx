@@ -62,6 +62,7 @@ type Action =
   | { type: 'UPDATE_TRACK'; id: string; updates: TrackUpdates }
   | { type: 'REMOVE_TRACK'; id: string }
   | { type: 'SET_TRACKS'; tracks: TrackClip[] }
+  | { type: 'ORDER_TRACKS'; ids: string[] }
   | { type: 'CLEAR_TRACKS' }
   | { type: 'RESET' }
   | { type: 'SET_PROJECT_ID'; projectId: string | null }
@@ -103,6 +104,11 @@ function trackReducer(state: TrackStoreState, action: Action): TrackStoreState {
         tracks: [...action.tracks],
         isSynced: true,
       };
+    case 'ORDER_TRACKS': {
+      const place = new Map(action.ids.map((id, i) => [id, i]));
+      const at = (t: TrackClip) => place.get(t.id) ?? Infinity; // one it was not told about goes last
+      return { ...state, tracks: [...state.tracks].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b))), isSynced: false };
+    }
     case 'CLEAR_TRACKS':
       return { ...initialState, currentProjectId: state.currentProjectId };
     case 'RESET':
@@ -191,6 +197,8 @@ export interface TrackStoreContextValue {
   updateTrack: (id: string, updates: TrackUpdates) => void;
   removeTrack: (id: string) => void;
   setTracks: (tracks: TrackClip[]) => void;
+  /** Top to bottom, as the timeline shows them. */
+  orderTracks: (ids: string[]) => void;
   clearTracks: () => void;
   setProjectId: (projectId: string | null) => void;
   loadTracksFromServer: (projectId?: string) => Promise<void>;
@@ -231,6 +239,10 @@ export function TrackStoreProvider({ children }: { children: ReactNode }) {
 
   const setTracks = useCallback((tracks: TrackClip[]) => {
     dispatch({ type: 'SET_TRACKS', tracks });
+  }, []);
+
+  const orderTracks = useCallback((ids: string[]) => {
+    dispatch({ type: 'ORDER_TRACKS', ids });
   }, []);
 
   const clearTracks = useCallback(() => {
@@ -348,6 +360,7 @@ export function TrackStoreProvider({ children }: { children: ReactNode }) {
     updateTrack,
     removeTrack,
     setTracks,
+    orderTracks,
     clearTracks,
     setProjectId,
     loadTracksFromServer,
@@ -356,7 +369,7 @@ export function TrackStoreProvider({ children }: { children: ReactNode }) {
     updateClip,
     removeClip,
     moveClip,
-  }), [state.tracks, state.currentProjectId, state.isLoading, state.isSynced, addTrack, updateTrack, removeTrack, setTracks, clearTracks, setProjectId, loadTracksFromServer, saveTrackToServer, addClip, updateClip, removeClip, moveClip]);
+  }), [state.tracks, state.currentProjectId, state.isLoading, state.isSynced, addTrack, updateTrack, removeTrack, setTracks, orderTracks, clearTracks, setProjectId, loadTracksFromServer, saveTrackToServer, addClip, updateClip, removeClip, moveClip]);
 
   return (
     <TrackStoreContext.Provider value={value}>

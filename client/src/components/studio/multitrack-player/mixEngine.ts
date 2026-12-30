@@ -8,8 +8,8 @@
  * - Real-time mixing
  */
 
-import { getAudioContext } from './audioContext';
-import { timeStretch, calculatePlaybackRate, estimateBpm, type StretchConfig } from './timeStretch';
+import { getAudioContext } from '@/lib/audioContext';
+import { timeStretch, calculatePlaybackRate, estimateBpm, type StretchConfig } from '@/lib/timeStretch';
 
 export interface MixTrack {
   id: string;

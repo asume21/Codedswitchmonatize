@@ -148,7 +148,7 @@ export default function CodebeatStudio() {
         },
       };
       addTrack(clip);
-      toast({ title: '✅ Added to timeline', description: 'Your code beat is now an editable clip in the Multi-Track.' });
+      toast({ title: '✅ Added to timeline', description: 'Your code beat is now an editable clip in MIX.' });
     } catch (err: any) {
       toast({ variant: 'destructive', title: 'Capture failed', description: err?.message });
     } finally {

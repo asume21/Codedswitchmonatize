@@ -19,6 +19,10 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/ogg': 'ogg',
   'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
 };
 
 /** Without an account it stays on this device (lib/localAudio.ts), and the address says so. */

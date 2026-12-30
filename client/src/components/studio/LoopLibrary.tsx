@@ -162,7 +162,7 @@ export default function LoopLibrary() {
 
     toast({
       title: "Loop added to timeline",
-      description: `${loop.name} is now an audio track in the Multi-Track`,
+      description: `${loop.name} is now an audio track in MIX`,
     });
   };
 

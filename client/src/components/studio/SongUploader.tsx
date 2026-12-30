@@ -29,7 +29,6 @@ import { RecommendationList } from "@/components/studio/RecommendationCard";
 import { useTracks } from "@/hooks/useTracks";
 import { Textarea } from "@/components/ui/textarea";
 import { professionalAudio } from "@/lib/professionalAudio";
-import { AudioPremixCache } from "@/lib/audioPremix";
 import { giveFile } from '@/lib/giveFile';
 
 interface UploadContext {
@@ -93,8 +92,6 @@ export default function SongUploader() {
   const addMessage = aiContext?.addMessage || (() => {});
   const { createSession, updateSession } = useSongWorkSession();
   const { addTrack, tracks } = useTracks();
-  const premixCacheRef = useRef(new AudioPremixCache());
-  const inFlightPremixRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const songAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Stop this uploader's audio if any other player claims focus
@@ -280,22 +277,30 @@ export default function SongUploader() {
     });
   };
 
-  const registerSongTrack = useCallback((song: Song) => {
-    const audioUrl = (song as any).url || (song as any).audioUrl || (song as any).songURL || song.accessibleUrl;
-    if (!audioUrl) return;
+  /** @returns false when it is there already, or has no sound. */
+  const registerSongTrack = useCallback((song: Song, url?: string): boolean => {
+    const audioUrl = url || (song as any).url || (song as any).audioUrl || (song as any).songURL || song.accessibleUrl;
+    if (!audioUrl) return false;
     const trackId = `song-${song.id ?? audioUrl}`;
     const exists = tracks.some((track) => track.id === trackId || track.audioUrl === audioUrl);
-    if (exists) return;
+    if (exists) return false;
     addTrack({
       id: trackId,
       name: song.name || 'Uploaded Audio',
       type: 'audio',
       audioUrl,
       source: 'upload',
-      lengthBars: 8,
+      data: { lengthUnknown: true }, // the timeline reads it from the file
       startBar: 0,
     });
+    return true;
   }, [tracks, addTrack]);
+
+  const addSongToTimeline = (song: Song, url?: string) => {
+    toast(registerSongTrack(song, url)
+      ? { title: 'Added to your timeline', description: `"${song.name}" is on its own track in MIX.` }
+      : { title: 'Already on your timeline', description: `Look for "${song.name}" in MIX.` });
+  };
 
   const { data: songs, isLoading: songsLoading, refetch } = useQuery<Song[]>({
     queryKey: ['/api/songs'],
@@ -851,73 +856,7 @@ export default function SongUploader() {
         prevAudio.src = '';
       }
 
-      // Prepare candidate URLs for premixing (primary source + any separated stems stored in session)
-      const separatedStemsStorage = sessionStorage.getItem('separated_stems');
-      const routedStemSource = sessionStorage.getItem('separated_stems_source');
-      const stemSourceMatchesSelection = routedStemSource && (routedStemSource === song.name || routedStemSource === song.id?.toString());
-      const stemUrls: string[] = [];
-      if (separatedStemsStorage && stemSourceMatchesSelection) {
-        try {
-          const parsed = JSON.parse(separatedStemsStorage);
-          Object.values(parsed).forEach((url) => {
-            if (typeof url === 'string' && url.length) {
-              stemUrls.push(url);
-            }
-          });
-        } catch (error) {
-          console.warn('Failed to parse cached stems', error);
-        }
-      }
-
-      const targetUrls = stemUrls.length ? stemUrls : [accessibleURL];
-      const premixKey = `${song.id ?? accessibleURL}:${targetUrls.join('|')}`;
-      let premixedUrl: string | null = null;
-      if (!inFlightPremixRef.current.has(premixKey)) {
-        inFlightPremixRef.current.set(
-          premixKey,
-          premixCacheRef.current
-            .getOrCreate(premixKey, targetUrls)
-            .catch((err: unknown) => {
-              console.warn('Premix failed for uploaded song', err);
-              return null;
-            })
-        );
-      }
-      premixedUrl = await inFlightPremixRef.current.get(premixKey)!;
-      inFlightPremixRef.current.delete(premixKey);
-
-      const rawUrl = premixedUrl ?? accessibleURL;
-
-      // Normalize to absolute URL so fetch/decode works in multi-track
-      const finalUrl = rawUrl.startsWith('http')
-        ? rawUrl
-        : `${window.location.origin}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
-
-      if (!finalUrl) {
-        toast({
-          title: "Load Failed",
-          description: `Cannot load ${song.name}: missing audio URL`,
-          variant: "destructive",
-        });
-        return;
-      }
-
-      // Route into Multi-Track: import as an audio track and let the main transport handle playback
-      window.dispatchEvent(new CustomEvent('importToMultiTrack', {
-        detail: {
-          type: 'audio',
-          name: song.name || 'Track',
-          audioUrl: finalUrl,
-        }
-      }));
-
-      toast({
-        title: "Added to Multi-Track",
-        description: `${song.name} loaded. Use the main transport to play.`,
-      });
-
-      return;
-
+      addSongToTimeline(song, accessibleURL);
     } catch (error) {
       console.error('🚫 Audio playback error:', error instanceof Error ? error.message : 'Unknown error');
       toast({
@@ -1517,27 +1456,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                         </Button>
                         <Button
                           size="sm"
-                          onClick={() => {
-                            // Add to timeline track store
-                            registerSongTrack(song);
-                            
-                            // Also dispatch event for MasterMultiTrackPlayer
-                            const audioUrl = song.accessibleUrl || song.originalUrl || (song as any).songURL;
-                            if (audioUrl) {
-                              window.dispatchEvent(new CustomEvent('importToMultiTrack', {
-                                detail: {
-                                  type: 'audio',
-                                  name: song.name,
-                                  audioUrl: audioUrl,
-                                }
-                              }));
-                            }
-                            
-                            toast({
-                              title: "Added to Multi-Track!",
-                              description: `"${song.name}" is now available in the Multi-Track Studio for layering and recording.`,
-                            });
-                          }}
+                          onClick={() => addSongToTimeline(song)}
                           className="bg-blue-600 hover:bg-blue-500"
                           data-testid={`button-add-to-tracks-${song.id}`}
                         >

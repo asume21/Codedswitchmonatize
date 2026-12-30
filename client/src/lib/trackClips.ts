@@ -63,6 +63,12 @@ function atTempo(clip: ArrangementClip, bpm: number | undefined): ArrangementCli
   };
 }
 
+/** Does another clip still sound as this one fades in? */
+const crossfadeInto = (clips: ArrangementClip[], id: string) => {
+  const clip = clips.find((c) => c.id === id);
+  return !!clip && clips.some((c) => c.id !== id && c.startBeat < clip.startBeat && c.endBeat > clip.startBeat + SAME);
+};
+
 export function clipsOf(track: ClipTrack, { bpm, audioBeats }: ClipTime = {}): ArrangementClip[] {
   const audioUrl = trackAudioUrl(track);
   if (audioUrl) {
@@ -70,8 +76,9 @@ export function clipsOf(track: ClipTrack, { bpm, audioBeats }: ClipTime = {}): A
     if (own.length) {
       const now = own.map((c) => atTempo(c, bpm)).sort((a, b) => a.startBeat - b.startBeat);
       if (now.every((c) => own.includes(c))) return now;
-      // Pieces that grew stop where the next one starts.
-      return softEdges(now.map((c, i) => (now[i + 1] ? { ...c, endBeat: Math.min(c.endBeat, now[i + 1].startBeat) } : c))
+      // Pieces that grew stop where the next one starts, or where its crossfade ends.
+      const until = (next: ArrangementClip) => next.startBeat + (crossfadeInto(track.clips!, next.id) ? next.fadeInBeats : 0);
+      return softEdges(now.map((c, i) => (now[i + 1] ? { ...c, endBeat: Math.min(c.endBeat, until(now[i + 1])) } : c))
         .filter((c) => c.endBeat - c.startBeat > SAME));
     }
     const startBeat = (track.startBar ?? 0) * BEATS_PER_BAR;
@@ -257,6 +264,36 @@ export function fadeClip(
     if (piece.clip.type !== 'audio') return null;
     const clip = { ...piece.clip, ...clampFades(piece.clip, fades) };
     return pieces.map((p) => (p === piece ? { ...p, clip } : p));
+  });
+}
+
+/** Long enough to hide a join, short enough not to double a word. */
+const CROSSFADE_BEATS = 0.25;
+
+/**
+ * Melts a recording into the one right after it: they overlap, one fading out
+ * as the other fades in. Needs spare sound past at least one of the two edges.
+ * @param recordedBeats how long the clip's whole recording is.
+ */
+export function crossfadeClip(track: ClipTrack, clipId: string, recordedBeats: number, time?: ClipTime): TrackEdit | null {
+  return edit(track, clipId, time, (pieces, piece) => {
+    const a = piece.clip;
+    const next = pieces.find((p) => p !== piece && Math.abs(p.clip.startBeat - a.endBeat) < 1e-3);
+    if (!next || a.type !== 'audio' || a.loop || next.clip.loop || joined(a, next.clip)) return null;
+    const b = next.clip;
+    const lengthA = a.endBeat - a.startBeat;
+    const lengthB = b.endBeat - b.startBeat;
+    const wanted = Math.min(CROSSFADE_BEATS, lengthA / 2, lengthB / 2);
+    const spareA = Math.max(0, recordedBeats - a.offsetBeat - lengthA);
+    const early = Math.min(b.offsetBeat, Math.max(wanted / 2, wanted - spareA));
+    const late = Math.min(spareA, wanted - early);
+    const overlap = early + late;
+    if (overlap < MIN_CLIP_BEATS) return null;
+    return pieces.map((p) => {
+      if (p === piece) return { ...p, clip: { ...a, endBeat: a.endBeat + late, fadeOutBeats: overlap } };
+      if (p === next) return { ...p, clip: { ...b, startBeat: b.startBeat - early, offsetBeat: b.offsetBeat - early, fadeInBeats: overlap } };
+      return p;
+    });
   });
 }
 

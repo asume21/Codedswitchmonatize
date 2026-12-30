@@ -494,7 +494,7 @@ export default function PackGenerator() {
       });
     });
 
-    toast({ title: 'Sent to Multi-Track', description: `${samplesWithAudio.length} sample${samplesWithAudio.length === 1 ? '' : 's'} imported` });
+    toast({ title: 'Sent to your timeline', description: `${samplesWithAudio.length} sample${samplesWithAudio.length === 1 ? '' : 's'} imported` });
   };
 
   const startSamplePlaylist = (urls: string[], volume: number, onFallback: () => void) => {

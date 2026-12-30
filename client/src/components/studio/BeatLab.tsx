@@ -229,7 +229,7 @@ export default function BeatLab({ initialTab = "pro", isActive = false, projectT
                       });
                       toast({
                         title: "🎸 Bass Added to Tracks",
-                        description: `${bassNotes.length} bass notes sent to Multi-Track`,
+                        description: `${bassNotes.length} bass notes sent to your timeline`,
                       });
                     }
                   }}

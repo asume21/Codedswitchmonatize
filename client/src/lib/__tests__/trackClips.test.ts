@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addEmptyClip, clipsOf, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trimClipStart, type ClipTrack,
+  addEmptyClip, clipsOf, crossfadeClip, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trimClipStart, type ClipTrack,
 } from '../trackClips';
 
 const n = (step: number, length = 1, id = `n${step}`) => ({ id, note: 'C', octave: 4, step, length, velocity: 100 });
@@ -138,6 +138,49 @@ describe('changing the tempo after cutting', () => {
 
   it('comes back exactly when the tempo does', () => {
     expect(clipsOf(cut, { bpm: 120 })).toEqual(cut.clips);
+  });
+});
+
+describe('crossfade', () => {
+  // 16 beats recorded; beats 6 to 8 of the song are cut out and the rest pulled up to close the gap.
+  const id = clipsOf(voice)[0].id;
+  const one = after(voice, splitClip(voice, id, 8));
+  const two = after(one, splitClip(one, clipsOf(one)[1].id, 10));
+  const gone = after(two, deleteClip(two, clipsOf(two)[1].id));
+  const closed = after(gone, moveClip(gone, clipsOf(gone)[1].id, 8));
+  const faded = after(closed, crossfadeClip(closed, id, 16));
+
+  it('both clips sound through the join, and each word stays where it was', () => {
+    const [a, b] = clipsOf(faded);
+    expect([a.startBeat, a.endBeat, a.fadeOutBeats]).toEqual([4, 8.125, 0.25]);
+    expect([b.startBeat, b.offsetBeat, b.fadeInBeats]).toEqual([7.875, 5.875, 0.25]);
+    expect(b.offsetBeat - b.startBeat).toBe(clipsOf(closed)[1].offsetBeat - 8);
+  });
+
+  it('uses whichever side has sound to spare, and refuses when neither has', () => {
+    const [a, b] = clipsOf(after(closed, crossfadeClip(closed, id, 4))); // nothing recorded past the first clip
+    expect([a.endBeat, b.startBeat]).toEqual([8, 7.75]);
+    const fresh = { ...closed, clips: [clipsOf(closed)[0], { ...clipsOf(closed)[1], offsetBeat: 0 }] };
+    expect(crossfadeClip(fresh, id, 4)).toBeNull();
+  });
+
+  it('refuses clips that are apart, last, or still one recording', () => {
+    expect(crossfadeClip(gone, id, 16)).toBeNull();
+    expect(crossfadeClip(closed, clipsOf(closed)[1].id, 16)).toBeNull();
+    expect(crossfadeClip(one, id, 16)).toBeNull();
+  });
+
+  it('is still a crossfade when the song speeds up', () => {
+    const at120 = after(closed, crossfadeClip(closed, id, 16, { bpm: 120 }));
+    const [a, b] = clipsOf(at120, { bpm: 150 });
+    expect(a.endBeat - b.startBeat).toBeCloseTo(b.fadeInBeats);
+    expect(a.fadeOutBeats).toBeCloseTo(b.fadeInBeats);
+  });
+
+  it('goes away cleanly when a clip is moved off or deleted', () => {
+    const apart = after(faded, moveClip(faded, clipsOf(faded)[1].id, 12));
+    expect(clipsOf(apart)[1].startBeat).toBe(12);
+    expect(clipsOf(after(faded, deleteClip(faded, id)))).toHaveLength(1);
   });
 });
 

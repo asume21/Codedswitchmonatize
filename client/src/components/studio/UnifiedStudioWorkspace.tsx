@@ -49,7 +49,6 @@ import type { Note } from './types/pianoRollTypes';
 import BeatLab from './BeatLab';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 import { DawArrangementView } from './DawArrangementView';
-const MasterMultiTrackPlayer = React.lazy(() => import('./MasterMultiTrackPlayer'));
 const AIMasteringCard = React.lazy(() => import('./AIMasteringCard'));
 const AIArrangementBuilder = React.lazy(() => import('./AIArrangementBuilder'));
 const AIVocalMelody = React.lazy(() => import('./AIVocalMelody'));
@@ -74,6 +73,8 @@ import { GUEST_CLIENT_STATE_OWNER, readClientStateOwner } from '@/lib/clientStat
 import { needAccountTo } from '@/lib/accountGate';
 import { loadLocalAudio, uploadLocalAudio, withLiveAudio } from '@/lib/localAudio';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
+import { importAudioFiles } from '@/lib/importAudioFiles';
+import { TunerModal } from './TunerModal';
 import {
   isBlankProject, projectFingerprint, readAutosave, readCheckpoints, requestProjectInMix, takeRequestedProject, uniqueVersions,
 } from '@/lib/projectRecovery';
@@ -108,7 +109,7 @@ function TabLoadingFallback() {
 
 // Workflow Configuration Types
 interface WorkflowConfig {
-  activeView: 'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab' | 'multitrack';
+  activeView: 'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab';
   showAIAssistant: boolean;
   showMusicGen: boolean;
   showLyricsFocus?: boolean;
@@ -240,7 +241,7 @@ const WORKFLOW_CONFIGS: Record<WorkflowPreset['id'], WorkflowConfig> = {
     showLyricsFocus: true,
   },
   'ai-song-production': {
-    activeView: 'multitrack',
+    activeView: 'arrangement',
     showAIAssistant: true,
     showMusicGen: true,
     guidedMode: true,
@@ -532,6 +533,7 @@ export default function UnifiedStudioWorkspace() {
     addAndSaveTrack,
     writeTrack: updateTrackInStore,
     removeTrack: removeTrackFromStore,
+    orderTracks,
     loadTracks,
     isLoading: tracksLoading,
     isSynced: tracksSynced,
@@ -639,7 +641,11 @@ export default function UnifiedStudioWorkspace() {
         });
       }
     });
-  }, [addTrackToStore, updateTrackInStore, removeTrackFromStore]);
+
+    const kept = currentTracks.filter((t) => nextIds.has(t.id));
+    const inStore = [...kept, ...nextTracks.filter((t) => !kept.some((k) => k.id === t.id))];
+    if (nextTracks.some((t, i) => t.id !== inStore[i].id)) orderTracks(nextTracks.map((t) => t.id));
+  }, [addTrackToStore, updateTrackInStore, removeTrackFromStore, orderTracks]);
 
   // Faders, mutes, automation, names: one drag of one control is one undo step.
   const lastEditRef = useRef({ what: '', at: 0, n: 0 });
@@ -673,8 +679,8 @@ export default function UnifiedStudioWorkspace() {
   const [timelinePlayingTrack, setTimelinePlayingTrack] = useState<string | null>(null);
   const timelinePlayingTrackRef = useRef<string | null>(null);
   const [channelMeters, setChannelMeters] = useState<Record<string, { peak: number; rms: number }>>({});
-  const [activeView, setActiveViewRaw] = useState<'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab' | 'multitrack'>(() => {
-    const valid = ['arrangement','piano-roll','mixer','ai-studio','lyrics','song-uploader','code-to-music','audio-tools','beat-lab','multitrack'];
+  const [activeView, setActiveViewRaw] = useState<'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab'>(() => {
+    const valid = ['arrangement','piano-roll','mixer','ai-studio','lyrics','song-uploader','code-to-music','audio-tools','beat-lab'];
     const params = new URLSearchParams(window.location.search);
     // ?popout=view — used when the user pops a tab out into its own window
     const popout = params.get('popout');
@@ -685,7 +691,7 @@ export default function UnifiedStudioWorkspace() {
     const saved = sessionStorage.getItem('studio:activeView');
     return (saved && valid.includes(saved) ? saved : 'arrangement') as any;
   });
-  const setActiveView = useCallback((v: 'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab' | 'multitrack') => {
+  const setActiveView = useCallback((v: 'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab') => {
     sessionStorage.setItem('studio:activeView', v);
     // Sync URL so refresh/back-button/deep-link all work. Skip in popout mode — that's a separate-window concept.
     const url = new URL(window.location.href);
@@ -718,6 +724,8 @@ export default function UnifiedStudioWorkspace() {
   }, []);
   const [showKeyboardShortcuts, setShowKeyboardShortcuts] = useState(false);
   const [showAboutDialog, setShowAboutDialog] = useState(false);
+  const [showTuner, setShowTuner] = useState(false);
+  const [tunerFreq, setTunerFreq] = useState(440);
   const [showMetronomeSettings, setShowMetronomeSettings] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
@@ -1132,9 +1140,7 @@ export default function UnifiedStudioWorkspace() {
         case 'assistant':
           navigate('/studio/ai');
           break;
-        case 'multitrack':
-          setActiveView('multitrack');
-          break;
+        case 'multitrack': // the old second timeline
         case 'arrangement':
           setActiveView('arrangement');
           break;
@@ -1173,7 +1179,7 @@ export default function UnifiedStudioWorkspace() {
             navigate('/studio/ai');
           } else if (detail === 'code-to-music') {
             navigate('/studio/ai?tool=codebeat');
-          } else if (['arrangement', 'beat-lab', 'piano-roll', 'mixer', 'lyrics', 'song-uploader', 'audio-tools', 'multitrack'].includes(detail)) {
+          } else if (['arrangement', 'beat-lab', 'piano-roll', 'mixer', 'lyrics', 'song-uploader', 'audio-tools'].includes(detail)) {
             setActiveView(detail as any);
           }
           break;
@@ -1604,7 +1610,7 @@ export default function UnifiedStudioWorkspace() {
       if (detail.source !== 'organism-live') setSelectedTrack(newTrack.id);
 
       toast({
-        title: '🎛️ Added to Arrangement',
+        title: '🎛️ Added to your timeline',
         description: detail.bars ? `"${newTrack.name}" — ${Math.ceil(detail.bars)} bars` : `"${newTrack.name}"`,
         onClick: () => setActiveView('arrangement'),
       });
@@ -2277,6 +2283,31 @@ export default function UnifiedStudioWorkspace() {
   const editClips = useCallback((trackId: string, edit: TrackEdit) => {
     setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, ...edit } : t)));
   }, [setTracks]);
+
+  /** Puts a track where another one is. */
+  const moveTrackTo = useCallback((trackId: string, targetId: string) => {
+    const from = tracksRef.current.findIndex((t) => t.id === trackId);
+    const to = tracksRef.current.findIndex((t) => t.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    setTracks((prev) => {
+      const next = [...prev];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    });
+  }, [setTracks]);
+
+  const [importingAudio, setImportingAudio] = useState(false);
+  const importFiles = useCallback(async (files: File[]) => {
+    if (!files.length) return;
+    setImportingAudio(true);
+    try {
+      for (const { name, reason } of await importAudioFiles(files)) {
+        toast({ title: `"${name}" was not added`, description: reason, variant: 'destructive' });
+      }
+    } finally {
+      setImportingAudio(false);
+    }
+  }, [toast]);
 
   /** A vocal take, put where it was sung. */
   const addRecording = useCallback((trackId: string, take: { name: string; url: string; startBeat: number; beats: number }) => {
@@ -3282,10 +3313,7 @@ export default function UnifiedStudioWorkspace() {
   };
 
   // Tools menu actions
-  const handleTuner = () => {
-    setActiveView('audio-tools');
-    toast({ title: "Tuner", description: "Opening Audio Tools with tuner" });
-  };
+  const handleTuner = () => setShowTuner(true);
 
   const handleMetronome = () => {
     const newState = !metronomeEnabled;
@@ -3512,9 +3540,6 @@ export default function UnifiedStudioWorkspace() {
           {/* These two views had no mobile branch → blank screen (review M11). */}
           {activeView === 'audio-tools' && (
             <React.Suspense fallback={<TabLoadingFallback />}><AudioToolsPage /></React.Suspense>
-          )}
-          {activeView === 'multitrack' && (
-            <React.Suspense fallback={<TabLoadingFallback />}><MasterMultiTrackPlayer /></React.Suspense>
           )}
           {activeView === 'mixer' && <ProfessionalMixer />}
           {activeView === 'arrangement' && (
@@ -3962,8 +3987,7 @@ export default function UnifiedStudioWorkspace() {
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel max-h-[70vh] overflow-y-auto">
                 <div className="px-4 py-1 text-xs text-cyan-400 font-semibold uppercase tracking-wider">Tools</div>
                 <button onClick={menuAction(handleTuner)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>Tuner</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+U</span>
+                  <span>Tuning tone</span>
                 </button>
                 <button onClick={menuAction(handleMetronome)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{metronomeEnabled ? '✓' : '  '} Metronome</span>
@@ -4168,7 +4192,7 @@ export default function UnifiedStudioWorkspace() {
             className="h-8 px-3 text-xs astutely-button"
           >
             <Layers className="w-3 h-3 mr-1" />
-            Arrange
+            Timeline
           </Button>
           <Button
             variant={activeView === 'beat-lab' ? 'default' : 'ghost'}
@@ -4212,15 +4236,6 @@ export default function UnifiedStudioWorkspace() {
           >
             <Sliders className="w-3 h-3 mr-1" />
             Mixer
-          </Button>
-          <Button
-            variant={activeView === 'multitrack' ? 'default' : 'ghost'}
-            size="sm"
-            onClick={() => setActiveView('multitrack')}
-            className="h-8 px-3 text-xs astutely-button"
-          >
-            <Layers className="w-3 h-3 mr-1" />
-            Multi-Track
           </Button>
 
           <div className="w-px h-5 astutely-divider-green mx-1" />
@@ -4437,6 +4452,9 @@ export default function UnifiedStudioWorkspace() {
                 }}
                 onAddTrack={(name, type) => addTrack(name, type as 'midi' | 'audio' | 'beat' | 'vocal')}
                 onEditTrack={editClips}
+                onMoveTrack={moveTrackTo}
+                onImportFiles={(files) => void importFiles(files)}
+                importing={importingAudio}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 canUndo={trackHistory.length > 0}
@@ -4574,14 +4592,6 @@ export default function UnifiedStudioWorkspace() {
             </div>
           )}
 
-          {/* MULTI-TRACK PLAYER */}
-          {activeView === 'multitrack' && (
-            <div className="flex-1 overflow-hidden bg-gray-900 h-full pt-14">
-              <React.Suspense fallback={<TabLoadingFallback />}>
-                <MasterMultiTrackPlayer />
-              </React.Suspense>
-            </div>
-          )}
 
         </div>
 
@@ -4902,6 +4912,7 @@ export default function UnifiedStudioWorkspace() {
       </Dialog>
 
       {/* About Dialog */}
+      <TunerModal open={showTuner} onClose={() => setShowTuner(false)} freq={tunerFreq} setFreq={setTunerFreq} />
       <Dialog open={showAboutDialog} onOpenChange={setShowAboutDialog}>
         <DialogContent className="max-w-md bg-gray-900 border-gray-700 text-center" data-testid="dialog-about">
           <DialogTitle className="text-2xl font-bold text-white mb-2" data-testid="title-about">CodedSwitch Studio</DialogTitle>

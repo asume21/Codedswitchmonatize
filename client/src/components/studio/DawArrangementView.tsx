@@ -23,13 +23,13 @@ import { canvasWidthFor } from '@/lib/canvasWidth';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
 import { getCopiedClip, setCopiedClip } from '@/lib/copiedClip';
 import {
-  addEmptyClip, clampFades, clipsOf, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl, trimClipStart,
+  addEmptyClip, clampFades, clipsOf, crossfadeClip, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl, trimClipStart,
   MIN_CLIP_BEATS, type ClipTime, type Piece, type TrackEdit,
 } from '@/lib/trackClips';
 import {
   Plus, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Mic2, Piano,
   Layers, Music2, Drum, Trash2, Settings2, GripVertical, Sliders, Repeat, Download,
-  X, Maximize2,
+  X, Maximize2, Upload, Blend,
 } from 'lucide-react';
 import { SectionMarkers } from './SectionMarkers';
 import { AutomationLane, AUTO_LANE_H, EFFECT_AUTO_PARAMS, type AutoParam } from './AutomationLane';
@@ -190,6 +190,10 @@ export interface DawArrangementViewProps {
   onAddTrack?: (name: string, type: string) => void;
   /** Goes through MIX's one undo history. */
   onEditTrack: (trackId: string, edit: TrackEdit) => void;
+  /** Puts a track where another one is. */
+  onMoveTrack: (trackId: string, targetId: string) => void;
+  onImportFiles: (files: File[]) => void;
+  importing: boolean;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
@@ -201,10 +205,12 @@ export interface DawArrangementViewProps {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 export function DawArrangementView({
-  onOpenEditor, onAddTrack, onEditTrack, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
+  onOpenEditor, onAddTrack, onEditTrack, onMoveTrack, onImportFiles, importing, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
 }: DawArrangementViewProps) {
   useRenderCounter('DawArrangementView');
   const { tracks, updateTrack, removeTrack } = useTracks();
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
   const { tempo, isPlaying, setLoop, clearLoop, seek } = useTransport();
   // Playhead: subscribed directly from the store so only this component
   // re-renders at 60fps during playback (not the entire studio tree).
@@ -247,6 +253,10 @@ export function DawArrangementView({
     window.addEventListener('pointerup', onUp);
     return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
   });
+
+  // The track being dragged by its icon, and the one it is over
+  const [carried, setCarried] = useState<{ id: string; over: string | null } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Loop region drag on ruler
   const loopDragRef = useRef<{ startClientX: number; startBar: number } | null>(null);
@@ -496,6 +506,15 @@ export function DawArrangementView({
     }
   }, [applyEdit, timeOf, toast]);
 
+  const handleCrossfade = async (track: StudioTrack, clip: ArrangementClip) => {
+    const buffer = clip.audioUrl ? await arrangementScheduler.loadAudioBuffer(clip.audioUrl) : null;
+    const now = tracksRef.current.find((t) => t.id === track.id); // it may have changed while the file loaded
+    if (!now) return;
+    if (!buffer || !applyEdit(now, crossfadeClip(now, clip.id, (buffer.duration * tempo) / 60, timeOf(now)))) {
+      toast({ title: 'No crossfade here', description: 'It joins two different pieces of audio that touch. Drag the next clip up against this one first. One of them also needs some trimmed-off sound to blend with.' });
+    }
+  };
+
   const handleDelete = useCallback((clipId: string) => {
     const found = findClip(clipId);
     if (found) applyEdit(found.track, deleteClip(found.track, clipId, timeOf(found.track)));
@@ -609,7 +628,7 @@ export function DawArrangementView({
 
       {/* ── Toolbar ───────────────────────────────────────────────────────────── */}
       <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-white/[0.06]">
-        <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-cyan-500/40">Arrangement</span>
+        <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-cyan-500/40">Timeline</span>
 
         <div className="flex items-center gap-1">
           <button onClick={() => zoomTo(zoom / ZOOM_STEP)}
@@ -636,6 +655,13 @@ export function DawArrangementView({
           className="flex items-center gap-1 px-2.5 py-1 rounded border border-cyan-500/20 bg-cyan-500/8 hover:bg-cyan-500/20 hover:border-cyan-400/40 text-[11px] text-cyan-400/70 hover:text-cyan-100 transition-all">
           <Plus className="w-3 h-3" /> Add Track
         </button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={importing}
+          title="Add audio files from your computer. You can also drop them on the timeline."
+          className="flex items-center gap-1 px-2.5 py-1 rounded border border-cyan-500/20 bg-cyan-500/8 hover:bg-cyan-500/20 hover:border-cyan-400/40 text-[11px] text-cyan-400/70 hover:text-cyan-100 transition-all disabled:opacity-50">
+          <Upload className="w-3 h-3" /> {importing ? 'Adding…' : 'Add audio'}
+        </button>
+        <input ref={fileInputRef} type="file" accept="audio/*" multiple aria-label="Add audio files" className="hidden"
+          onChange={e => { onImportFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
 
         {/* Loop toggle */}
         <button
@@ -671,7 +697,13 @@ export function DawArrangementView({
       <input ref={colorInputRef} type="color" aria-label="Track colour" className="sr-only" onChange={onColorChange} />
 
       {/* ── Main scrollable viewport ──────────────────────────────────────────── */}
-      <div ref={outerRef} className="flex-1 overflow-auto relative" onScroll={measureView}>
+      <div ref={outerRef} className="flex-1 overflow-auto relative" onScroll={measureView}
+        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+        onDrop={e => {
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          onImportFiles(Array.from(e.dataTransfer.files));
+        }}>
         {/* Inner logical canvas */}
         <div className="relative" style={{ width: HEADER_W + totalW, minHeight: 200 }}>
 
@@ -744,8 +776,19 @@ export function DawArrangementView({
             const autoParam  = autoParams[track.id] ?? 'volume';
 
             return (
-              <div key={track.id} className="flex"
-                style={{ height: rh, borderBottom: '1px solid rgba(255,255,255,0.04)' }}
+              <div key={track.id} className="flex" data-track={track.id}
+                style={{ height: rh, borderBottom: '1px solid rgba(255,255,255,0.04)', boxShadow: carried && carried.over === track.id && carried.id !== track.id ? 'inset 0 0 0 1px #22d3ee' : undefined }}
+                onDragOver={e => {
+                  if (!carried) return;
+                  e.preventDefault();
+                  if (carried.over !== track.id) setCarried({ ...carried, over: track.id });
+                }}
+                onDrop={e => {
+                  if (!carried) return;
+                  e.preventDefault();
+                  onMoveTrack(carried.id, track.id);
+                  setCarried(null);
+                }}
                 onClick={() => setSelectedId(track.id)}
               >
 
@@ -768,8 +811,23 @@ export function DawArrangementView({
                     />
 
                     {/* Kind icon */}
-                    <div className="ml-2 w-6 h-6 rounded flex items-center justify-center flex-shrink-0"
-                      style={{ backgroundColor: color.dim, border: `1px solid ${color.base}45`, color: color.base }}>
+                    <div className="ml-2 w-6 h-6 rounded flex items-center justify-center flex-shrink-0 cursor-grab active:cursor-grabbing"
+                      style={{ backgroundColor: color.dim, border: `1px solid ${color.base}45`, color: color.base }}
+                      role="button" tabIndex={0} draggable
+                      aria-label={`Move ${track.name}: up and down arrow keys`}
+                      title="Drag up or down to move this track"
+                      onDragStart={e => {
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', track.id); // Firefox drags nothing without it
+                        setCarried({ id: track.id, over: null });
+                      }}
+                      onDragEnd={() => setCarried(null)}
+                      onKeyDown={e => {
+                        const target = tracks[i + ({ ArrowUp: -1, ArrowDown: 1 }[e.key] ?? NaN)];
+                        if (!target) return;
+                        e.preventDefault();
+                        onMoveTrack(track.id, target.id);
+                      }}>
                       <KindIcon kind={(track as any).kind ?? 'midi'} />
                     </div>
 
@@ -1235,6 +1293,14 @@ export function DawArrangementView({
             >
               <Scissors className="w-3 h-3" /> Cut at Playhead <span className="ml-auto text-gray-600 text-[10px]">S</span>
             </button>
+            {cmPiece.clip.type === 'audio' && (
+              <button
+                onClick={() => { void handleCrossfade(cmTrack, cmPiece.clip); setContextMenu(null); }}
+                className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-gray-300 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
+              >
+                <Blend className="w-3 h-3" /> Crossfade into the next clip
+              </button>
+            )}
             <div className="border-t border-white/[0.06] my-0.5" />
             <button
               onClick={() => { handleDelete(cmPiece.clip.id); setContextMenu(null); }}

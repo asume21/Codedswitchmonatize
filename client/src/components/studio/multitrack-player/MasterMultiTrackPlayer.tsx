@@ -55,12 +55,12 @@ import { professionalAudio } from '@/lib/professionalAudio';
 import { Resizable } from 'react-resizable';
 import 'react-resizable/css/styles.css';
 import { RepeatIcon } from 'lucide-react';
-import WaveformVisualizer from './WaveformVisualizer';
-import ProfessionalMixer from './ProfessionalMixer';
+import WaveformVisualizer from '../WaveformVisualizer';
+import ProfessionalMixer from '../ProfessionalMixer';
 import { GridOverlay } from './GridOverlay';
-import { TunerModal } from './TunerModal';
+import { TunerModal } from '../TunerModal';
 import { MTPHeaderContainer } from './MTPHeaderContainer';
-import { getMixEngine, MixEngineState } from '@/lib/mixEngine';
+import { getMixEngine, MixEngineState } from './mixEngine';
 import { openLiveMic } from '@/lib/micLeak';
 import { giveFile } from '@/lib/giveFile';
 

@@ -138,10 +138,7 @@ export default function SampleLibrary() {
     setPlayingUrl(sample.url);
   };
 
-  // Add sample to multi-track
-  // Into the project like every other surface. This fired
-  // 'importToMultiTrack', which only the Multitrack view listens for — from
-  // anywhere else the sample vanished.
+  // Into the project like every other surface.
   const handleAddToTrack = (sample: SampleFile) => {
     sendToProject({
       kind: 'audio',
@@ -303,7 +300,7 @@ export default function SampleLibrary() {
                 <button
                   onClick={() => handleAddToTrack(sample)}
                   className="flex-shrink-0 w-8 h-8 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 flex items-center justify-center transition-all border border-emerald-500/40"
-                  title="Add to Multi-Track"
+                  title="Add to your timeline"
                 >
                   <Plus className="w-4 h-4" />
                 </button>

@@ -1169,7 +1169,7 @@ export function ProAudioGenerator() {
                           <Label className="mb-1.5 block text-sm">Stem Import</Label>
                           <div className="flex items-center gap-2">
                             <Switch checked={false} onCheckedChange={() => setAutoImportStems(false)} disabled />
-                            <span className="text-sm text-muted-foreground">Auto-import stems into Multi-Track</span>
+                            <span className="text-sm text-muted-foreground">Auto-import stems into the timeline</span>
                           </div>
                           <div className="flex items-center gap-2">
                             <Switch checked={false} onCheckedChange={() => setRequireStems(false)} disabled />
