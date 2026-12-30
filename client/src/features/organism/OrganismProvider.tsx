@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/serverFetch'
 import React, {
   useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore
 } from 'react'
@@ -5,7 +6,7 @@ import { OrganismContext, OrganismPhysicsContext } from './OrganismContext'
 import { useKeepPlayingBeat } from './live/liveSession'
 import { keepLastTake, readLastTake } from './lastTake'
 import { onTakeOwner, takeOwner, takeTicket, ticketIsMine } from '../../lib/takeVault'
-import { openLiveMic } from '../../lib/micLeak'
+import { hearsTheBeat, openLiveMic } from '../../lib/micLeak'
 import type {
   OrganismContextValue,
   OrganismInstrumentAssignments,
@@ -498,6 +499,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
 
   // Recording state — captures beat audio + vocal audio + MIDI + lyrics
   const [isRecording,      setIsRecording]      = useState(false)
+  const [recordingMic,     setRecordingMic]     = useState<MediaStream | null>(null)
   // Ref kept in sync every render so async callbacks (stopRecording, stop) always
   // see the latest value without stale-closure issues from useCallback([]) deps.
   const isRecordingLiveRef = useRef(false)
@@ -2176,33 +2178,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         instruments: { lead: params.instrumentLead, bass: params.instrumentBass, chord: params.instrumentChord },
       })
     }
-
-    // 2. Background AI label enhancement — only updates the UI label if the AI
-    //    returns a more confident, descriptive result. Does NOT re-apply beat
-    //    params so there's no jarring double-change. Uses a short 1.5s timeout
-    //    so it either arrives quickly or is abandoned gracefully.
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 1500)
-    try {
-      const res = await fetch('/api/organism/interpret-vibe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-        signal: controller.signal,
-      })
-      if (res.ok) {
-        const aiParams = await res.json() as VibeParams
-        if (vibeInterpretTokenRef.current !== vibeToken) return
-        if (aiParams.confidence > params.confidence + 0.05 && aiParams.interpretation) {
-          orgLog('interpretVibe:ai-label', { text: text.slice(0, 60), label: aiParams.interpretation })
-          setVibeInterpretation({ text, result: aiParams.interpretation, confidence: aiParams.confidence })
-        }
-      }
-    } catch {
-      // AI unavailable or timed out — rule-based label already shown, no action needed
-    } finally {
-      clearTimeout(timeoutId)
-    }
   }, [quickStart])
 
   /**
@@ -2351,12 +2326,17 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       if (!micStream) {
         const analyzerInput = inputRef.current as unknown as { getStream?: () => MediaStream | null }
         if (inputSource === 'mic' && typeof analyzerInput?.getStream === 'function') {
-          micStream = analyzerInput.getStream() ?? null
+          // The same open mic, but our own tracks: Band listens may close and
+          // reopen its own mid-take, which cut the voice off.
+          micStream = analyzerInput.getStream()?.clone() ?? null
+          ownsVocalStreamRef.current = micStream !== null
         }
+      } else {
+        ownsVocalStreamRef.current = false  // the caller's: don't stop its tracks in stopRecording
       }
 
       if (micStream) {
-        ownsVocalStreamRef.current = false  // shared — don't stop tracks in stopRecording
+        // already open
       } else {
         // Raw (RAW_VOICE): right for headphones or a quiet room; on open speakers
         // the beat and the room are recorded too.
@@ -2375,6 +2355,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       vocalRecorder.onstart = () => { takeStartStepRef.current = heardStep() }
       vocalRecorderRef.current = vocalRecorder
       vocalRecorder.start(1000)
+      setRecordingMic(micStream)
     } catch (err) {
       console.warn('[OrganismProvider] Vocal recording failed (mic access):', err)
       setError(`Your voice is not being recorded. ${micErrorMessage(err)}`)
@@ -2431,13 +2412,14 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
         vocalBlob = new Blob(vocalChunksRef.current, { type: vocalRecorderRef.current.mimeType || 'audio/webm' })
       }
     }
+    const voiceHasBeat = vocalStreamRef.current !== null && hearsTheBeat(vocalStreamRef.current)
     // Release mic stream — but ONLY if startRecording opened it. When we
-    // reuse the AudioAnalysisEngine's stream, stopping tracks here would
-    // kill the organism's mic input too.
+    // were handed someone's stream, stopping its tracks would close their mic.
     if (ownsVocalStreamRef.current) {
       vocalStreamRef.current?.getTracks().forEach(t => t.stop())
     }
     vocalStreamRef.current = null
+    setRecordingMic(null)
     vocalRecorderRef.current = null
     ownsVocalStreamRef.current = false
 
@@ -2485,6 +2467,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       midiBlob,
       beatBlob,
       vocalBlob,
+      voiceHasBeat,
       lyrics: lyrics && lyrics.length > 0 ? lyrics : null,
       take: takeStartStep !== null && takeEndStep > takeStartStep
         ? { startStep: takeStartStep, endStep: takeEndStep } : undefined,
@@ -2494,7 +2477,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     if (dna && useAccountGate.getState().hasAccount) {
       void (async () => {
         try {
-          const response = await fetch('/api/organism/sessions', {
+          const response = await serverFetch('/api/organism/sessions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...dna, generatorEvents: [], userId: userIdRef.current }),
@@ -3483,7 +3466,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       if (dna) form.append('dna', JSON.stringify(dna))
       if (beatBlob) form.append('audio', beatBlob, 'session.webm')
 
-      const res = await fetch('/api/social/share-organism-session', { method: 'POST', body: form })
+      const res = await serverFetch('/api/social/share-organism-session', { method: 'POST', body: form })
       if (!res.ok) throw new Error('Share failed')
 
       const data = await res.json()
@@ -3778,6 +3761,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       transcriberRef.current?.exportLyrics()
     },
     isRecording,
+    recordingMic,
     startRecording,
     stopRecording,
     lastSavedSession,
@@ -4015,7 +3999,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     lastReport, generateReport,
     inputSource, inputSourceRevision, handleSetInputSource, setListening, autoEnergy, micMonitoringEnabled,
     transcription, transcriptionEnabled,
-    isRecording, startRecording, stopRecording,
+    isRecording, recordingMic, startRecording, stopRecording,
     lastSavedSession, savedSessions, downloadSession,
     isProgressionLocked,
     lockChordProgression,

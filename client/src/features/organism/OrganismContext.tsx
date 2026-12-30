@@ -66,6 +66,8 @@ export interface SavedSession {
   midiBlob:     Blob | null
   beatBlob:     Blob | null      // master bus audio (webm)
   vocalBlob:    Blob | null      // raw mic recording (webm)
+  /** The voice recording has the beat in it already: a mixer sent both. */
+  voiceHasBeat?: boolean
   lyrics:       string | null
   /** The part of the beat it covers, in 16ths on the Transport. */
   take?:        TakeSpan
@@ -188,6 +190,8 @@ export interface OrganismContextValue {
 
   // Recording — captures everything for permanent save
   isRecording:       boolean
+  /** The mic of the recording under way; null when only the beat is recorded. */
+  recordingMic:      MediaStream | null
   startRecording:    (externalMicStream?: MediaStream) => Promise<void>
   stopRecording:     () => Promise<SavedSession | null>
   lastSavedSession:  SavedSession | null

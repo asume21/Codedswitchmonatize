@@ -10,7 +10,8 @@ import {
 } from './types'
 import { getAudioContext, resumeAudioContext } from '../../lib/audioContext'
 import { onMicChosen } from '../../lib/micChoice'
-import { onMicLeak, openLiveMic } from '../../lib/micLeak'
+import { hearsTheBeat, openLiveMic, tapBeat } from '../../lib/micLeak'
+import { BeatInMic } from './beatInMic'
 
 type MessagePayload = {
   type: 'frame'
@@ -50,6 +51,8 @@ export class AudioAnalysisEngine {
   private stopFollowingChoice: () => void = () => {}
   private frameIndex = 0
   private lastFrame: AnalysisFrame | null = null
+  private beatTap: ReturnType<typeof tapBeat> | null = null
+  private readonly beatInMic = new BeatInMic()
 
   // Adaptive voice-activity threshold. On start() we measure the ambient noise
   // floor (which includes beat bleed through speakers) for ~1.4 seconds, then
@@ -151,7 +154,7 @@ export class AudioAnalysisEngine {
     // calibrated against. Echo cancellation puts the device in call processing.
     // Beat bleed, the only reason to want this on an analysis path, is handled
     // by that adaptive threshold. See AudioAnalysisEngine.micProcessing.test.ts.
-    // A headset that leaks the beat into its own mic is the one exception (micLeak.ts).
+    // An input that carries the beat itself (a USB mixer) is told apart by BeatInMic.
     const stream = await openLiveMic({ channelCount: 1 })
     const close = () => stream.getTracks().forEach((track) => track.stop())
     if (calledOff()) return close()
@@ -209,6 +212,7 @@ export class AudioAnalysisEngine {
       this.onWorkletFrame(payload.buffer, payload.frameIndex)
     }
 
+    this.beatTap = tapBeat(this.audioContext)
     this.running = true
     const reopen = () => {
       this.stop()
@@ -218,8 +222,7 @@ export class AudioAnalysisEngine {
         this.reopened.forEach((l) => l())
       }).catch((err) => console.warn('[AudioAnalysisEngine] the mic did not reopen:', err))
     }
-    const stops = [onMicChosen(reopen), onMicLeak(reopen)]
-    this.stopFollowingChoice = () => stops.forEach((stop) => stop())
+    this.stopFollowingChoice = onMicChosen(reopen)
   }
 
   stop(): void {
@@ -229,6 +232,9 @@ export class AudioAnalysisEngine {
       return
     }
     this.stopFollowingChoice()
+    this.beatTap?.stop()
+    this.beatTap = null
+    this.beatInMic.reset()
 
     if (this.workletNode) {
       this.workletNode.port.onmessage = null
@@ -326,6 +332,14 @@ export class AudioAnalysisEngine {
       flux: spectralFlux,
     } = this.spectralAnalyzer.process(linearSpectrum)
 
+    // The beat on its own is nobody: it must not wake the band or drive it.
+    const someone = !this.stream || !this.beatTap || !hearsTheBeat(this.stream)
+      || this.beatInMic.hearsVoice(rmsRaw, this.beatTap.level())
+    if (!someone) {
+      rms = 0
+      rmsRaw = 0
+    }
+
     // Calibration window: measure peak ambient RMS (beat bleed + room noise)
     // for the first ~1.4s, then lock the adaptive threshold to 3.5× that floor.
     // Rapping voice will always be significantly louder than passive beat bleed.
@@ -357,7 +371,7 @@ export class AudioAnalysisEngine {
       spectralCentroid,
       hnr,
       spectralFlux,
-      onsetDetected,
+      onsetDetected: onsetDetected && someone,
       onsetStrength,
       onsetTimestamp,
       voiceActive,

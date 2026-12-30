@@ -34,9 +34,7 @@ vi.mock('../micLeak', async () => {
     openLiveMic: vi.fn(() => openMic(RAW_VOICE)),
     watchForLeak: (_s: unknown, _c: unknown, on: (state: string) => void) => {
       tell = on
-      const leaking = leaks
-      leaks = false // the next one is opened cleaned
-      on(leaking ? 'leaks' : 'clean')
+      on(leaks ? 'leaks' : 'clean')
       return () => {}
     },
   }
@@ -110,17 +108,17 @@ describe('micMonitor', () => {
     expect(player.srcObject).toBeNull()
   })
 
-  it('a headset that leaks the beat is never played raw', async () => {
+  it('a mixer or headset that carries the beat is never played back, and the button is told', async () => {
     const gum = vi.fn(async () => fakeStream('own'))
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: gum } })
     leaks = true
-    await startMicMonitor(0.8, fakeStream('shared')) // its owner reopens it
+    const blocked = vi.fn()
+    await startMicMonitor(0.8, fakeStream('shared'), blocked)
+    await startMicMonitor(0.8, null, blocked)
+    leaks = false
+    expect(gum).toHaveBeenCalledTimes(1)
+    expect(blocked).toHaveBeenCalledTimes(2)
     expect(player.play).not.toHaveBeenCalled()
-    stopMicMonitor()
-    leaks = true
-    await startMicMonitor(0.8, null) // its own: reopened, then played
-    expect(gum).toHaveBeenCalledTimes(2)
-    expect(player.play).toHaveBeenCalledTimes(1)
   })
 
   it('goes quiet while a beat that just started is checked', async () => {

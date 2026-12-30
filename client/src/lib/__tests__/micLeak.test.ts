@@ -63,12 +63,12 @@ describe('the beat leaking into the mic', () => {
     return { leaked, checked }
   }
 
-  it('reports it once, and that mic opens with echo cancellation from then on', async () => {
+  it('reports it once and remembers it, and the mic still opens raw: call mode wrecks the voice and the music', async () => {
     const { leaked, checked } = run(() => leak(4800, 5), () => beat)
     expect(checked.mock.calls).toEqual([['checking'], ['leaks']])
     expect(leaked).toHaveBeenCalledTimes(1)
-    await lib.openLiveMic()
-    expect(openMic).toHaveBeenLastCalledWith(expect.objectContaining({ echoCancellation: true, autoGainControl: false }))
+    expect(lib.hearsTheBeat(await lib.openLiveMic())).toBe(true)
+    expect(openMic.mock.calls).toEqual([[{ echoCancellation: false, noiseSuppression: false, autoGainControl: false }]])
   })
 
   it.each([['a voice over the beat', voice, beat, ['checking', 'clean']], ['silence', () => new Float32Array(N), beat, ['checking', 'clean']], ['no beat yet', voice, new Float32Array(N), ['checking', 'clean']]] as const)(
@@ -106,12 +106,9 @@ describe('the beat leaking into the mic', () => {
     expect(checked.mock.calls.flat()).toEqual(['leaks'])
   })
 
-  it('a mic known to leak is opened once, already cleaned', async () => {
-    localStorage.setItem('studio:leaky-mics', '["Default - USB"]')
-    vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'default', label: 'Default - USB' }] } })
-    await lib.openLiveMic()
-    vi.unstubAllGlobals()
-    expect(openMic.mock.calls).toEqual([[expect.objectContaining({ echoCancellation: true })]])
+  it('a mic known to leak says so at once, so it is never played back', () => {
+    localStorage.setItem('studio:leaky-mics', '["USB"]')
+    expect(run(voice, () => beat).checked.mock.calls).toEqual([['leaks']])
   })
 
   it('survives damaged storage', async () => {

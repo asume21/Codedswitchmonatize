@@ -5,13 +5,17 @@
  * match). Listen took it for a rapper, and Hear myself sent it round again:
  * +15 dB of bass.
  *
- * So a live mic is compared with the beat. If it is hearing the beat it is
- * reopened with the browser's echo cancellation, which removes it. Everyone
- * else keeps a raw mic: call processing hurts the sound on phones and interfaces.
+ * So a live mic is compared with the beat, and one that hears it is remembered.
+ * It is never played back, and Band listens allows for the beat in its own sums
+ * (organism/analysis/beatInMic.ts).
+ *
+ * Every mic stays RAW. For a day this reopened a leaky one with the browser's
+ * echo cancellation: that is call mode, and it wrecked his voice and the music
+ * in his headphones on Record and Band listens (2026-12-29).
  */
 import * as Tone from 'tone'
 import { getAudioContext } from './audioContext'
-import { chosenMic, openMic, RAW_VOICE } from './micChoice'
+import { openMic, RAW_VOICE } from './micChoice'
 
 const KEY = 'studio:leaky-mics'
 const SAME_SOUND = 0.6
@@ -21,7 +25,7 @@ const WINDOW = 32768
 const HOWL = 0.45
 
 const listeners = new Set<() => void>()
-/** A mic in use turned out to leak: reopen it with openLiveMic(). */
+/** A mic in use turned out to leak. */
 export function onMicLeak(callback: () => void): () => void {
   listeners.add(callback)
   return () => { listeners.delete(callback) }
@@ -37,6 +41,8 @@ function leakyMics(): string[] {
 const seen = new Set<string>()
 const labelOf = (stream: MediaStream) => (stream.getAudioTracks()[0]?.label ?? '').slice(0, 200)
 const isLeaky = (label: string) => seen.has(label) || leakyMics().includes(label)
+/** Does this mic carry the beat as well as the voice? */
+export const hearsTheBeat = (stream: MediaStream): boolean => isLeaky(labelOf(stream))
 
 export function reportLeak(stream: MediaStream): void {
   const label = labelOf(stream)
@@ -46,25 +52,24 @@ export function reportLeak(stream: MediaStream): void {
   listeners.forEach((l) => l())
 }
 
-/** The mic about to open, by name. Browsers hide names until a mic was allowed once. */
-async function nextMicLeaks(): Promise<boolean> {
-  if (!seen.size && !leakyMics().length) return false
-  const id = chosenMic()?.id ?? 'default'
-  const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) ?? []
-  return devices.some((d) => d.kind === 'audioinput' && d.deviceId === id && isLeaky(d.label.slice(0, 200)))
+/** The mic for anything live or recorded: always raw. It is watched while open. */
+export async function openLiveMic(extra: MediaTrackConstraints = {}): Promise<MediaStream> {
+  const stream = await openMic({ ...extra, ...RAW_VOICE })
+  if (!hearsTheBeat(stream)) watchForLeak(stream, getAudioContext())
+  return stream
 }
 
-/** The mic for anything live or recorded: raw, unless this one is known to leak. It is watched while open. */
-export async function openLiveMic(extra: MediaTrackConstraints = {}): Promise<MediaStream> {
-  // Asked for once: opening it raw first and then again makes the sound skip.
-  if (await nextMicLeaks()) return openMic({ ...RAW_VOICE, ...extra, echoCancellation: true })
-  const stream = await openMic({ ...RAW_VOICE, ...extra })
-  if (!isLeaky(labelOf(stream))) {
-    watchForLeak(stream, getAudioContext())
-    return stream
+/** How loud the beat is right now, for telling it from a voice. */
+export function tapBeat(ctx: AudioContext): { level: () => number; stop: () => void } {
+  const tap = ctx.createAnalyser()
+  tap.fftSize = 1024
+  const output = Tone.getDestination()
+  output.connect(tap)
+  const now = new Float32Array(1024)
+  return {
+    level: () => { tap.getFloatTimeDomainData(now); return level(now) },
+    stop: () => { try { output.disconnect(tap) } catch { /* the audio was already torn down */ } },
   }
-  stream.getTracks().forEach((t) => t.stop())
-  return openMic({ ...RAW_VOICE, ...extra, echoCancellation: true })
 }
 
 const level = (x: Float32Array) => Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / (x.length || 1))
@@ -131,8 +136,8 @@ function playHiss(ctx: AudioContext, output: Tone.InputNode): void {
  */
 export function watchForLeak(stream: MediaStream, ctx: AudioContext, onState?: (state: LeakState) => void): () => void {
   const label = labelOf(stream)
-  if (isLeaky(label)) { // opened with echo cancellation: see openLiveMic
-    onState?.('clean')
+  if (isLeaky(label)) {
+    onState?.('leaks')
     return () => {}
   }
   const tap = () => { const a = ctx.createAnalyser(); a.fftSize = WINDOW; return a }

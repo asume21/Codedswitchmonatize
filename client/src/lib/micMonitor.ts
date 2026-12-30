@@ -27,7 +27,8 @@
  * out, and came back as an echo. A plain audio element plays a mic stream with
  * the device's own short delay, and keeps the one-AudioContext rule. The mic is
  * RAW: echo cancellation hears the monitored voice as echo and can warble it.
- * The exception is a headset that leaks the beat into the mic (micLeak.ts). MAX_LEVEL leaves the beat room, since nothing limits the two together.
+ * A mic that carries the beat (a mixer, a leaky headset: micLeak.ts) is never
+ * played back at all: it would go round and round. MAX_LEVEL leaves the beat room, since nothing limits the two together.
  *
  * CAVEAT: raw means headphones. On open speakers this can feed back; MAX_LEVEL
  * only bounds how loud. Tracked in docs/product-review.md "Target vs. Shipped".
@@ -37,6 +38,7 @@ import { getAudioContext, resumeAudioContext } from './audioContext'
 import { openLiveMic, watchForLeak } from './micLeak'
 
 const MAX_LEVEL = 0.6
+export const MONITOR_WOULD_LOOP = 'Monitor stays off with this mic: the beat comes in with your voice, so playing it back would loop. A mixer already lets you hear yourself.'
 const level = (volume: number) => Math.max(0, Math.min(MAX_LEVEL, volume))
 
 let monitorStream: MediaStream | null = null
@@ -53,10 +55,12 @@ export function isMonitorUsingSharedStream(): boolean {
 /**
  * @param shared the Organism analyser's live stream, when there is one.
  *   Pass `organism?.analysisEngine?.getStream() ?? null`.
+ * @param onBlocked the mic carries the beat, so it is not played: see MONITOR_WOULD_LOOP.
  */
 export async function startMicMonitor(
   volume: number,
   shared: MediaStream | null = null,
+  onBlocked: () => void = () => {},
 ): Promise<void> {
   if (player) return // already running or opening
 
@@ -81,12 +85,12 @@ export async function startMicMonitor(
       if (state === 'clean') { mine.play().then(resolve, reject); return }
       mine.pause()
       if (state === 'checking') return
-      // A borrowed mic belongs to someone else: stay quiet until they reopen it.
-      if (shared) { resolve(); return }
       stopMicMonitor()
-      startMicMonitor(volume, null).then(resolve, reject)
+      onBlocked()
+      resolve()
     })
     stopWatching = () => { stop(); resolve() }
+    if (player !== mine) stopWatching() // it was known to carry the beat
   })
 }
 

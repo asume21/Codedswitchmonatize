@@ -231,7 +231,7 @@ describe('OrganismProvider', () => {
     const clock = { rawContext: { createMediaStreamDestination: () => ({ stream: {} }) }, currentTime: 0 }
     vi.spyOn(Tone, 'getContext').mockReturnValue(clock as any)
     vi.spyOn(Tone, 'getTransport').mockReturnValue({ getTicksAtTime: () => 0, PPQ: 192, state: 'stopped' } as any)
-    const mic = { getTracks: () => [] } as unknown as MediaStream
+    const mic = { getAudioTracks: () => [], getTracks: () => [] } as unknown as MediaStream
     let ctx!: ReturnType<typeof useOrganism>
     const Probe = () => { ctx = useOrganism(); return null }
     const tree = (id: string) => <OrganismProvider userId={id}><Probe /></OrganismProvider>

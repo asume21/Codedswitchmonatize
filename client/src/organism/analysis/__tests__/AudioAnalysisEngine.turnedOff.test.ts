@@ -6,12 +6,13 @@ const h = vi.hoisted(() => ({
   mics: [] as { stopped: boolean }[],
   openMic: [] as (() => void)[],
   loadWorklet: [] as { ok: () => void; fail: (e: Error) => void }[],
-  leak: new Set<() => void>(),
+  chosen: new Set<() => void>(),
 }))
 
-vi.mock('../../../lib/micChoice', () => ({ onMicChosen: () => () => {} }))
+vi.mock('../../../lib/micChoice', () => ({ onMicChosen: (l: () => void) => { h.chosen.add(l); return () => h.chosen.delete(l) } }))
 vi.mock('../../../lib/micLeak', () => ({
-  onMicLeak: (l: () => void) => { h.leak.add(l); return () => h.leak.delete(l) },
+  hearsTheBeat: () => false,
+  tapBeat: () => ({ level: () => 0, stop: () => {} }),
   openLiveMic: () => new Promise((resolve) => {
     const mic: Mic = { stopped: false }
     h.mics.push(mic)
@@ -45,7 +46,7 @@ async function running() {
 }
 
 beforeEach(() => {
-  h.mics.length = 0; h.openMic.length = 0; h.loadWorklet.length = 0; h.leak.clear()
+  h.mics.length = 0; h.openMic.length = 0; h.loadWorklet.length = 0; h.chosen.clear()
   vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null }; connect() {} disconnect() {} })
 })
 
@@ -77,7 +78,7 @@ describe('turning the mic off while it opens', () => {
     const engine = await running()
     const told = vi.fn()
     engine.onReopened(told)
-    h.leak.forEach((l) => l())
+    h.chosen.forEach((l) => l())
     engine.stop()
     h.openMic[1]()
     await settle()

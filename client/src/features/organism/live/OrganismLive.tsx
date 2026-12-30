@@ -54,6 +54,7 @@ import {
 import { mixForProject } from './bandMix'
 import { LiveVisualizer } from './LiveVisualizer'
 import { LiveMicMonitor } from './LiveMicMonitor'
+import { LiveMicSign } from './LiveMicSign'
 import { MicPicker } from '../../../components/studio/MicPicker'
 import { LiveMixer } from './LiveMixer'
 import { LiveTake, RecordClock } from './LiveTake'
@@ -869,6 +870,8 @@ export function OrganismLive({ startMode = 'heat', showArchitecture = true }: Or
           </button>
         </div>
       </header>
+
+      {isRecording && <LiveMicSign mic={organism?.recordingMic ?? null} />}
 
       {organism?.lastSavedSession && !isRecording && (
         <LiveTake

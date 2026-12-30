@@ -1,6 +1,6 @@
 /** Hear yourself in headphones: the mic, dry, straight to the output. */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import { startMicMonitor, stopMicMonitor } from '../../../lib/micMonitor'
+import { MONITOR_WOULD_LOOP, startMicMonitor, stopMicMonitor } from '../../../lib/micMonitor'
 import { micErrorMessage } from '../../../lib/micRecording'
 import { onMicChosen } from '../../../lib/micChoice'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
@@ -25,14 +25,17 @@ export function LiveMicMonitor({ style, onError }: { style: (on: boolean) => CSS
   const start = useCallback(async () => {
     try {
       setOn(true)
-      await startMicMonitor(MONITOR_LEVEL, organism?.analysisEngine?.getStream() ?? null)
+      await startMicMonitor(MONITOR_LEVEL, organism?.analysisEngine?.getStream() ?? null, () => {
+        setOn(false)
+        onError(MONITOR_WOULD_LOOP)
+      })
     } catch (err) {
       stop()
       onError(micErrorMessage(err))
     }
   }, [organism?.analysisEngine, onError, stop])
 
-  // The headset leaks the beat into the mic, so the Organism reopened it cleaned.
+  // Another mic was picked, so the Organism reopened its own.
   const engine = organism?.analysisEngine
   useEffect(() => {
     if (!on) return

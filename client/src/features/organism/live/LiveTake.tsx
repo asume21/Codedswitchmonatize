@@ -61,8 +61,9 @@ export function LiveTake(props: LiveTakeProps) {
 
   const play = async () => {
     onBeforePlay()
-    // Voice and beat are separate recordings of the same moment: play both.
-    players.current = [take.beatBlob, take.vocalBlob]
+    // Voice and beat are separate recordings of the same moment: play both,
+    // unless a mixer put the beat in the voice recording as well.
+    players.current = [take.vocalBlob && take.voiceHasBeat ? null : take.beatBlob, take.vocalBlob]
       .filter((blob): blob is Blob => blob !== null)
       .map((blob) => new Audio(URL.createObjectURL(blob)))
     let left = players.current.length
@@ -78,7 +79,8 @@ export function LiveTake(props: LiveTakeProps) {
     }
   }
 
-  const caught = take.vocalBlob && take.beatBlob ? 'Your voice and the beat'
+  const caught = take.vocalBlob && take.voiceHasBeat ? 'Your voice and the beat together, the way your mixer sends them'
+    : take.vocalBlob && take.beatBlob ? 'Your voice and the beat'
     : take.vocalBlob ? 'Your voice only, no beat'
       : take.beatBlob ? 'The beat only. Your voice was not recorded.'
         : 'Nothing was recorded. Check the microphone and try again.'
