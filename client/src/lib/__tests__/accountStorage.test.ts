@@ -120,7 +120,8 @@ const DEVICE_OR_HANDLED = new Set([
   'authToken', 'authUserId', // the login itself
   'codedswitch-client-state-owner', 'codedswitch-client-state-sorted',
   'codedswitch-performance', 'cs_desktop_bridge_active', 'midi-custom-mappings', 'midi-keyboard-settings', // this device
-  'globalTransportPosition', 'hasSeenWorkflowSelector', 'selectedWorkflow', // panels and tours
+  'globalTransportPosition', // panels
+  'studio:metronome:level', // how loud the click is on this device
   'studio:activeView', 'studio:bounce:settings:v1', 'studio:floatingTransport:collapsed', 'studio:floatingTransport:pos',
   'studio:onboarding:v1:completed', 'organism-debug', 'perf-debug', 'chunk-reload-ts',
   'studio:microphone', // an id only this browser knows
