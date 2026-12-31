@@ -228,7 +228,7 @@ app.use(helmet({
       styleSrc: ["'self'", "'unsafe-inline'", "https:"],
       imgSrc: ["'self'", "data:", "blob:", "https:"],
       fontSrc: ["'self'", "data:", "https:"],
-      connectSrc: ["'self'", "https:", "wss:", process.env.APP_URL || ""].filter(Boolean),
+      connectSrc: ["'self'", "blob:", "https:", "wss:", process.env.APP_URL || ""].filter(Boolean),
       mediaSrc: ["'self'", "data:", "blob:", "https:"],
       workerSrc: ["'self'", "blob:"],
       frameSrc: ["'self'", "https://accounts.google.com"],
