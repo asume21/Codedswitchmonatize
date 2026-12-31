@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useRoute } from "wouter";
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/copyText";
 import { Card, CardContent } from "@/components/ui/card";
 import { Play, Pause, Share2, Music, User, Calendar, Clock } from "lucide-react";
 
@@ -121,8 +122,7 @@ export default function PublicSongPage() {
       }
     } else {
       // Fallback: copy to clipboard
-      await navigator.clipboard.writeText(shareUrl);
-      alert("Link copied to clipboard!");
+      await copyText(shareUrl, "Link copied");
     }
   };
 

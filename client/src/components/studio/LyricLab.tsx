@@ -22,6 +22,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, apiRequest } from "@/lib/queryClient";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
 import { useToast } from "@/hooks/use-toast";
+import { useAccountGate } from "@/lib/accountGate";
+import { copyText } from "@/lib/copyText";
 import { useAudio } from "@/hooks/use-audio";
 import { useStudioStore } from '@/stores/useStudioStore';
 // AIProviderSelector removed — lyrics generation moved to Astutely Create tab
@@ -501,6 +503,7 @@ export default function LyricLab() {
 
   const { data: savedLyrics } = useQuery({
     queryKey: ["/api/lyrics"],
+    enabled: useAccountGate((s) => s.hasAccount),
   });
 
   const handleSave = () => {
@@ -1590,10 +1593,7 @@ export default function LyricLab() {
                   Close
                 </button>
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(JSON.stringify(analysis, null, 2));
-                    alert('Analysis copied to clipboard!');
-                  }}
+                  onClick={() => void copyText(JSON.stringify(analysis, null, 2), 'Analysis copied')}
                   className="flex-1 bg-studio-accent hover:bg-blue-500 text-white py-2 px-4 rounded-lg"
                 >
                   Copy Analysis

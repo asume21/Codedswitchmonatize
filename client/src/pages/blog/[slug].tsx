@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Calendar, Clock, User, ArrowLeft, Share2, Twitter, Facebook, Linkedin } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { copyText } from '@/lib/copyText';
 
 interface BlogPost {
   id: number;
@@ -24,7 +24,6 @@ interface BlogPost {
 
 export default function BlogPostPage() {
   const [, params] = useRoute('/blog/:slug');
-  const { toast } = useToast();
   const slug = params?.slug;
 
   const { data: post, isLoading } = useQuery<BlogPost>({
@@ -50,11 +49,7 @@ export default function BlogPostPage() {
   };
 
   const copyLink = () => {
-    navigator.clipboard.writeText(shareUrl);
-    toast({
-      title: 'Link copied!',
-      description: 'Article link copied to clipboard',
-    });
+    void copyText(shareUrl, 'Link copied!');
   };
 
   if (isLoading) {

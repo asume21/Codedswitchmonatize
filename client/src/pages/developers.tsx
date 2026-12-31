@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
+import { copyText } from "@/lib/copyText";
 import {
   Ear, Terminal, Key, Copy, CheckCircle2, ExternalLink,
   Waves, Eye, Activity, Wifi, Shield, ScrollText, ArrowLeft,
@@ -33,8 +34,8 @@ export default function DevelopersPage() {
   }
 }`;
 
-  const copyConfig = () => {
-    navigator.clipboard.writeText(mcpConfig);
+  const copyConfig = async () => {
+    if (!(await copyText(mcpConfig, "Config copied"))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

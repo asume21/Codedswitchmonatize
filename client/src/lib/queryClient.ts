@@ -1,5 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { needAccountTo, useAccountGate } from "./accountGate";
+import { NEEDS_ACCOUNT, refuseGuest, useAccountGate } from "./accountGate";
 
 // ── Error types ──────────────────────────────────────────────────────────────
 
@@ -199,8 +199,8 @@ export async function apiRequest(
   // Everything a guest can use works without the server. What does not is an account's.
   const { hasAccount } = useAccountGate.getState();
   if (!hasAccount && !token && method !== 'GET' && !url.startsWith('/api/auth/') && !GUEST_POSTS.has(url)) {
-    needAccountTo('use this', () => {});
-    throw new ApiError(401, 'That needs a free account.');
+    refuseGuest();
+    throw new ApiError(401, 'That needs a free account.', NEEDS_ACCOUNT);
   }
 
   const init: RequestInit = {

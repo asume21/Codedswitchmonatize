@@ -6,6 +6,7 @@ import { RecordClock } from '@/features/organism/live/RecordClock';
 import { useLiveWake } from '@/features/organism/live/liveSession';
 import { sendTakeToMix } from '@/features/organism/live/sendTakeToMix';
 import { useToast } from '@/hooks/use-toast';
+import { needAccountTo } from '@/lib/accountGate';
 import { micErrorMessage } from '@/lib/micRecording';
 import type { SavedSession } from '@/features/organism/OrganismContext';
 import { canFix, startTakeFix, type TakeFix } from '@/lib/takeFix';
@@ -87,6 +88,11 @@ export function BandBooth({ bpm }: { bpm: number }) {
     }
   };
 
+  const share = async (session: SavedSession) => {
+    if (!organism || !needAccountTo('share this beat', () => void share(session))) return;
+    const shared = await organism.shareSession(session.band?.title ?? '', session);
+    if (!shared) toast({ title: 'Could not share this beat', description: 'Check your connection and try again.', variant: 'destructive' });
+  };
 
   return (
     <section id="vocal-booth" aria-label="Vocal booth" className="min-h-[420px] overflow-hidden rounded-md border border-red-500/20 bg-black shadow-sm">
@@ -115,7 +121,7 @@ export function BandBooth({ bpm }: { bpm: number }) {
                   Export MIDI
                 </button>
               )}
-              <button type="button" className={small} disabled={organism?.isSharingSession} onClick={() => void organism?.shareSession(session.band?.title ?? '', session)}>
+              <button type="button" className={small} disabled={organism?.isSharingSession} onClick={() => void share(session)}>
                 {organism?.isSharingSession ? 'Sharing…' : 'Share'}
               </button>
               {organism?.sharedPostUrls[session.sessionId] && (

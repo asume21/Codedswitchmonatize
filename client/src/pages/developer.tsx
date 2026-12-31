@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { copyText } from "@/lib/copyText";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLocation } from "wouter";
 import {
@@ -70,8 +71,7 @@ export default function DeveloperPage() {
   const copyKey = () => {
     const keyToCopy = fullKey || keyData?.maskedKey;
     if (!keyToCopy) return;
-    navigator.clipboard.writeText(keyToCopy);
-    toast({ title: "Copied to clipboard" });
+    void copyText(keyToCopy, "Copied to clipboard");
   };
 
   const displayKey = revealed && fullKey ? fullKey : (keyData?.maskedKey || "No key generated yet");
@@ -273,10 +273,7 @@ export default function DeveloperPage() {
                   size="icon"
                   aria-label="Copy config"
                   className="absolute top-2 right-2 h-6 w-6"
-                  onClick={() => {
-                    navigator.clipboard.writeText(claudeCodeConfig);
-                    toast({ title: "Config copied" });
-                  }}
+                  onClick={() => void copyText(claudeCodeConfig, "Config copied")}
                 >
                   <Copy className="h-3 w-3" />
                 </Button>

@@ -9,6 +9,7 @@
 
 import { reportCaptureFailure } from './captureFailure'
 import * as Tone from 'tone'
+import { useAccountGate } from './accountGate'
 import { runWebearCommand } from './webearCommands'
 
 declare global {
@@ -288,6 +289,12 @@ async function resolveWebEarApiKey(): Promise<string | null> {
     if (envKey?.startsWith('wbr_')) {
       resolvedApiKey = envKey
       return resolvedApiKey
+    }
+
+    // The key belongs to an account: do not ask for a guest's.
+    if (!useAccountGate.getState().hasAccount) {
+      setWebEarStatus('no-auth', 'Log in before WebEar can connect')
+      return null
     }
 
     const revealed = await fetchJson<{ key?: string }>('/api/webear-keys/reveal')
@@ -644,7 +651,11 @@ async function captureLocally(captureId: string, durationMs: number): Promise<vo
   log(`Local capture delivered — id: ${captureId}, bytes: ${blob.size}`)
 }
 
+let stopWatchingAccount: (() => void) | null = null
+
 export function disposeAudioDebugBridge(): void {
+  stopWatchingAccount?.()
+  stopWatchingAccount = null
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
@@ -679,6 +690,9 @@ function handleStorageAuthChange(e: StorageEvent): void {
 
 export function initAudioDebugBridge(): void {
   connectSSE()
+  stopWatchingAccount = useAccountGate.subscribe((now, before) => {
+    if (now.hasAccount && !before.hasAccount) requestReconnect('signed in')
+  })
   // The local audio-debug SSE talks to /api/audio-debug/events, which the
   // server only mounts when NODE_ENV !== 'production'. In prod the path
   // falls through to the SPA index.html → EventSource sees text/html and

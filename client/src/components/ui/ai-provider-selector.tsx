@@ -3,6 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Bot, Sparkles, Zap, FileText, Music, Edit3, Volume2 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { useAccountGate } from "@/lib/accountGate";
 
 type OutputType = 'midi' | 'audio' | 'text';
 
@@ -81,9 +82,11 @@ const FALLBACK_PROVIDERS: AIProvider[] = [
 
 export function AIProviderSelector({ value, onValueChange, className, feature }: AIProviderSelectorProps) {
   const [providers, setProviders] = useState<AIProvider[]>(FALLBACK_PROVIDERS);
-  const [loading, setLoading] = useState(true);
+  const hasAccount = useAccountGate((s) => s.hasAccount);
+  const [loading, setLoading] = useState(hasAccount);
 
   useEffect(() => {
+    if (!hasAccount) return; // the server only lists them for an account
     const fetchProviders = async () => {
       try {
         const response = await apiRequest('GET', '/api/ai-providers');
@@ -104,7 +107,7 @@ export function AIProviderSelector({ value, onValueChange, className, feature }:
       }
     };
     fetchProviders();
-  }, []);
+  }, [hasAccount]);
 
   // Filter providers based on feature context
   // For audio generation features, hide text-only providers (Grok, OpenAI, Local)

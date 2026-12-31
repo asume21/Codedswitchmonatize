@@ -117,6 +117,9 @@ export default function SampleLibraryPage() {
     const audio = new Audio(sample.url);
     audio.volume = 0.7;
     audio.play().catch(err => {
+      // Stopped, or another sample picked, before it started.
+      if (err?.name === 'AbortError') return;
+      setPlayingUrl(now => (now === sample.url ? null : now));
       console.error('Failed to play audio:', err);
       toast({
         title: "Playback Error",

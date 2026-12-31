@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { NEEDS_ACCOUNT } from "@/lib/accountGate";
 
 /**
  * Returns a function that yields a fresh `AbortSignal` for each call and
@@ -35,7 +36,8 @@ export function useAbortableRequest(): () => AbortSignal {
   }, []);
 }
 
-/** Type-guard for AbortError so handlers can silently ignore user-cancelled requests. */
+/** Nothing to report: the user cancelled, or a guest is already looking at the account box. */
 export function isAbortError(err: unknown): boolean {
+  if ((err as { errorCode?: unknown } | null)?.errorCode === NEEDS_ACCOUNT) return true;
   return err instanceof DOMException && err.name === "AbortError";
 }

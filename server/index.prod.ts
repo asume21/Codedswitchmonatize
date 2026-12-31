@@ -9,6 +9,7 @@ import { guardProcess } from "./processGuards";
 import { currentUser, requireAuthExcept } from "./middleware/auth";
 import { VOICE_CONVERT_STREAM_PATTERN } from "./routes/voiceConvert";
 import { globalLimiter } from "./middleware/rateLimiting";
+import { plainErrors } from "./middleware/plainErrors";
 import path from "path";
 import fs from "fs";
 import { ensureDataRoots } from "./services/localStorageService";
@@ -297,6 +298,7 @@ app.use(express.urlencoded({ extended: false, limit: '10mb' }));
 
 // Global rate limiting for all API endpoints
 app.use('/api/', globalLimiter);
+app.use('/api/', plainErrors);
 
 // Logging middleware
 app.use((req, res, next) => {

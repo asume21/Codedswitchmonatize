@@ -18,6 +18,7 @@ import { VOICE_CONVERT_STREAM_PATTERN } from "./routes/voiceConvert";
 import { runMigrations } from "./migrations/runMigrations";
 import { ensureDataRoots } from "./services/localStorageService";
 import { globalLimiter } from "./middleware/rateLimiting";
+import { plainErrors } from "./middleware/plainErrors";
 import { logger } from "./lib/logger";
 
 // Set LOCAL_OBJECTS_DIR early so all routes use consistent paths
@@ -348,6 +349,7 @@ app.use(express.urlencoded({ extended: false, limit: '10mb' }));
 
 // Global rate limiting for all API endpoints
 app.use('/api/', globalLimiter);
+app.use('/api/', plainErrors);
 
 app.use((req, res, next) => {
   const start = Date.now();

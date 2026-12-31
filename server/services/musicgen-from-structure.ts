@@ -168,7 +168,7 @@ Professional ${metadata.genre} production with ${productionNotes.mixing}.`;
         bpm: structureData.metadata.bpm,
         key: structureData.metadata.key
       },
-      message: `Structure data ready for MusicGen. Configure REPLICATE_API_TOKEN to enable audio generation.`
+      message: `The structure is ready. Audio is not available right now.`
     };
     
     // Save structure data for debugging
@@ -183,7 +183,7 @@ Professional ${metadata.genre} production with ${productionNotes.mixing}.`;
     return {
       success: false,
       audioUrl: '',
-      message: `Structure processed, but no audio generated. Set REPLICATE_API_TOKEN to enable real MusicGen output.`
+      message: `The structure is ready, but no audio was made.`
     };
   }
 

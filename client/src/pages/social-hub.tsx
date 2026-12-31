@@ -194,9 +194,9 @@ function FeedTab({ isAuthenticated = false }: { isAuthenticated?: boolean }) {
   const [postType, setPostType] = useState('status');
 
   const { data: feedData, isLoading } = useQuery({
-    queryKey: ['/api/social/posts'],
+    queryKey: ['/api/social/posts', isAuthenticated],
     queryFn: async () => {
-      try { const res = await apiRequest('GET', '/api/social/posts'); return await res.json(); }
+      try { const res = await apiRequest('GET', isAuthenticated ? '/api/social/posts' : '/api/social/feed/public'); return await res.json(); }
       catch { return { posts: [], stats: null }; }
     },
   });

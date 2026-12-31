@@ -175,7 +175,7 @@ const PROVIDER_OPTIONS = [
   {
     value: "jasco",
     label: "🎹 JASCO Chords/Drums/Melody",
-    description: "Hugging Face JASCO-1B model for theory-heavy arrangements (HUGGINGFACE_API_KEY).",
+    description: "Hugging Face JASCO-1B model for theory-heavy arrangements.",
   },
   {
     value: "structure",

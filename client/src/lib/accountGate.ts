@@ -31,6 +31,21 @@ export function needAccountTo(what: string, run: () => void): boolean {
   return false;
 }
 
+/** The error code on such a request: the box is open, so whoever asked has nothing to report. */
+export const NEEDS_ACCOUNT = 'NEEDS_ACCOUNT';
+
+/** A request a guest cannot make: open the box, and note it so the button that asked stays quiet. */
+let refusedAt = -Infinity;
+export function refuseGuest(): void {
+  refusedAt = performance.now();
+  needAccountTo('use this', () => {});
+}
+
+/** The account box just opened for this. A failure message on top would call it an error. */
+export function guestJustRefused(): boolean {
+  return performance.now() - refusedAt < 300 && useAccountGate.getState().wanted !== null;
+}
+
 export function closeAccountGate(): void {
   useAccountGate.setState({ wanted: null });
 }

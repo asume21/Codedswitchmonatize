@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
+import { copyText } from "@/lib/copyText";
 import { useToast } from "@/hooks/use-toast";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
 import { AIProviderSelector } from "@/components/ui/ai-provider-selector";
@@ -89,8 +90,7 @@ export default function TranslatorOverlay({ open, onClose }: TranslatorOverlayPr
 
   const copyOutput = () => {
     if (!output) return;
-    navigator.clipboard.writeText(output);
-    toast({ title: "Copied", description: "Translated code copied to clipboard." });
+    void copyText(output, "Translated code copied");
   };
 
   return (

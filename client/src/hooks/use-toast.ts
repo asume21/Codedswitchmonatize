@@ -1,5 +1,7 @@
 import * as React from "react"
 
+import { guestJustRefused } from "@/lib/accountGate"
+
 import type {
   ToastActionElement,
   ToastProps,
@@ -144,6 +146,7 @@ type Toast = Omit<ToasterToast, "id">
 
 function toast({ ...props }: Toast) {
   const id = genId()
+  const quiet = props.variant === "destructive" && guestJustRefused()
 
   const update = (props: ToasterToast) =>
     dispatch({
@@ -152,7 +155,7 @@ function toast({ ...props }: Toast) {
     })
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id })
 
-  dispatch({
+  if (!quiet) dispatch({
     type: "ADD_TOAST",
     toast: {
       ...props,

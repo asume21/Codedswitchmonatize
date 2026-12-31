@@ -13,6 +13,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { transcribeSong as requestTranscription, whyItFailed } from "@/lib/transcribeSong";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
+import { copyText } from "@/lib/copyText";
 import { useOrganismSafe } from "@/features/organism/GlobalOrganismWrapper";
 import { useStudioSession } from '@/contexts/StudioSessionContext';
 import { useStudioStore, getUploadedSongAudio, setUploadedSongAudio } from '@/stores/useStudioStore';
@@ -1641,8 +1642,7 @@ ${Array.isArray(analysis.instruments) ? analysis.instruments.join(', ') : analys
                                 className="h-7 text-xs text-orange-300 hover:text-orange-200"
                                 onClick={() => {
                                   const text = transcriptions.get(song.id.toString()) || '';
-                                  navigator.clipboard.writeText(text);
-                                  toast({ title: "Copied!", description: "Lyrics copied to clipboard." });
+                                  void copyText(text, "Lyrics copied");
                                 }}
                               >
                                 <Copy className="w-3 h-3 mr-1" />

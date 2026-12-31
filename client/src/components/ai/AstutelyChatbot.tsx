@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { setOutputLevel } from '@/lib/outputLevel';
 import { apiRequest } from '@/lib/queryClient';
+import { needAccountTo } from '@/lib/accountGate';
 import { cn } from '@/lib/utils';
 import { useAbortableRequest, isAbortError } from '@/hooks/use-abortable-request';
 import { useQuery } from '@tanstack/react-query';
@@ -1030,6 +1031,10 @@ The melody is now in your Piano Roll. Say "play" to hear it!`,
       }
 
       if (wantsRender(currentInput)) {
+        if (!needAccountTo('render with ACE', () => {})) {
+          setMessages(prev => [...prev, { role: 'assistant', content: 'Rendering with ACE needs a free account. Once you are in, ask me again.', timestamp: new Date() }]);
+          return;
+        }
         const intent = lastAceIntent ?? pickAstutelyBeatIntent(currentInput, status.bpm);
         setLastAceIntent(intent);
         const workingMessage: Message = {
@@ -1943,7 +1948,7 @@ play · stop · pause · set bpm to [n] · make a [genre] beat · status · go t
                       {msg.role === 'assistant' && (
                         <div className="absolute -left-1 -top-1 w-2 h-2 border-t border-l border-cyan-500" />
                       )}
-                      <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap">{msg.content}</p>
+                      <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap">{withBold(msg.content)}</p>
                       {msg.audioUrl && (
                         <div className="mt-2 p-2 bg-black/40 rounded-lg border border-cyan-500/20">
                           <audio
@@ -2093,6 +2098,11 @@ const GROOVE_MODES = [
 ];
 
 // Collapsible card wrapper used by each generation section
+/** Replies mark words with **stars**; show them bold. Text stays text, never HTML. */
+function withBold(text: string): React.ReactNode[] {
+  return text.split(/\*\*([^*\n]+)\*\*/).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
+}
+
 function CreateCard({
   title,
   icon: Icon,
@@ -2291,7 +2301,8 @@ function AstutelyCreateContent({
     toast({ title: 'Lyrics Generated!', description: `${lyricGenre} lyrics about "${lyricTheme}"` });
   });
 
-  const handleFullAudioGenerate = () => runWithProgress('audio', async () => {
+  const handleFullAudioGenerate = () => needAccountTo('render with ACE', () => void renderFullAudio()) && void renderFullAudio();
+  const renderFullAudio = () => runWithProgress('audio', async () => {
     const intent = audioPrompt.trim()
       ? pickAstutelyBeatIntent(audioPrompt.trim(), transport.tempo || 120)
       : lastAceIntent ?? pickAstutelyBeatIntent(`${beatGenre} instrumental`, transport.tempo || 120);
