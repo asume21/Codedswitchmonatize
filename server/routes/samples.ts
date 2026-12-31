@@ -11,11 +11,14 @@ const router = Router();
  * Provides access to local audio samples
  */
 
+/** Where a file sits on the server is nobody's business: `url` is how you fetch it. */
+const withoutPaths = <T extends { path: string }>(samples: T[]) => samples.map(({ path: _path, ...sample }) => sample);
+
 // Get all samples
 router.get("/", async (_req: Request, res: Response) => {
   try {
     const samples = await localSampleLibrary.getAllSamples();
-    res.json({ success: true, samples });
+    res.json({ success: true, samples: withoutPaths(samples) });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -26,7 +29,7 @@ router.get("/type/:type", async (req: Request, res: Response) => {
   try {
     const { type } = req.params;
     const samples = await localSampleLibrary.getSamplesByType(type as any);
-    res.json({ success: true, samples });
+    res.json({ success: true, samples: withoutPaths(samples) });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -40,7 +43,7 @@ router.get("/search", async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "Query parameter 'q' is required" });
     }
     const samples = await localSampleLibrary.searchSamples(query);
-    res.json({ success: true, samples });
+    res.json({ success: true, samples: withoutPaths(samples) });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }

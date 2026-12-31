@@ -14,18 +14,16 @@ describe('pickBestLoop', () => {
   beforeEach(() => { localStorage.clear() })
   afterEach(() => { setFreeplaySeed(null); setStyleTake(null) })
 
-  it('starts on a loop that scores better than a random one, in every rap style', () => {
+  it.each(STYLES)('starts on a loop that scores better than a random one: %s', (style) => {
     setFreeplaySeed(null)
-    for (const style of STYLES) {
-      let picked = 0
-      let random = 0
-      for (let i = 1; i <= 20; i++) {
-        setSessionSalt(i * 7919)
-        random += totalOf(style, i * 7919)
-        picked += totalOf(style, pickBestLoop(style))
-      }
-      expect(picked, style).toBeGreaterThan(random)
+    let picked = 0
+    let random = 0
+    for (let i = 1; i <= 20; i++) {
+      setSessionSalt(i * 7919)
+      random += totalOf(style, i * 7919)
+      picked += totalOf(style, pickBestLoop(style))
     }
+    expect(picked).toBeGreaterThan(random)
   })
 
   it('never opens on the kicks, the chords or the chord rhythm of the beat before', () => {

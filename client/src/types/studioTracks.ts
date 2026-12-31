@@ -16,7 +16,7 @@ export interface ArrangementClip {
   bpm?: number;             // the tempo the beats above were measured at; audio does not stretch
   fadeInBeats: number;
   fadeOutBeats: number;
-  gain: number;             // 0-2, 1 = unity
+  gain: number;             // 1 = unity
   loop: boolean;
   loopEndBeat: number;
   type: 'audio' | 'midi' | 'pattern';

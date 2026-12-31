@@ -15,7 +15,6 @@ import {
   playSlice,
   exportSlicesAsWav,
   type SlicedSample,
-  type SliceMarker,
 } from '@/lib/sampleSlicer';
 import { buildStemsZip } from '@/lib/exportStems';
 import { uploadAudioBlob } from '@/lib/uploadAudio';
@@ -23,17 +22,11 @@ import { sendToProject } from '@/lib/projectInbox';
 import { giveFile } from '@/lib/giveFile';
 
 interface SampleSlicerPanelProps {
-  audioUrl?: string;
-  audioName?: string;
   bpm?: number;
-  onSlicesReady?: (slices: SliceMarker[]) => void;
 }
 
 export default function SampleSlicerPanel({
-  audioUrl,
-  audioName,
   bpm = 120,
-  onSlicesReady,
 }: SampleSlicerPanelProps) {
   const { toast } = useToast();
   const [sample, setSample] = useState<SlicedSample | null>(null);
@@ -66,12 +59,6 @@ export default function SampleSlicerPanel({
     }
   }, [toast]);
 
-  useEffect(() => {
-    if (audioUrl && audioName) {
-      handleLoad(audioUrl, audioName);
-    }
-  }, [audioUrl, audioName, handleLoad]);
-
   const handleSlice = useCallback(() => {
     if (!sample) return;
     let result: SlicedSample;
@@ -89,23 +76,20 @@ export default function SampleSlicerPanel({
         return;
     }
     setSample(result);
-    onSlicesReady?.(result.slices);
     toast({ title: 'Sliced', description: `${result.slices.length} slices created` });
-  }, [sample, sliceMethod, numSlices, sensitivity, bpm, beatDivision, onSlicesReady, toast]);
+  }, [sample, sliceMethod, numSlices, sensitivity, bpm, beatDivision, toast]);
 
   const handleAddManualSlice = useCallback((timeSec: number) => {
     if (!sample) return;
     const result = addManualSlice(sample, timeSec);
     setSample(result);
-    onSlicesReady?.(result.slices);
-  }, [sample, onSlicesReady]);
+  }, [sample]);
 
   const handleRemoveSlice = useCallback((sliceId: string) => {
     if (!sample) return;
     const result = removeSlice(sample, sliceId);
     setSample(result);
-    onSlicesReady?.(result.slices);
-  }, [sample, onSlicesReady]);
+  }, [sample]);
 
   const handlePlaySlice = useCallback((sliceId: string) => {
     if (!sample) return;
@@ -356,27 +340,29 @@ export default function SampleSlicerPanel({
                 if (!slice) return null;
                 const isPlaying = playingSlice === slice.id;
                 return (
-                  <button
-                    key={slice.id}
-                    onClick={() => handlePlaySlice(slice.id)}
-                    className={`relative flex flex-col items-center justify-center p-2 rounded-lg border transition-all ${
-                      isPlaying
-                        ? 'bg-green-500/20 border-green-500/50 scale-95'
-                        : 'bg-zinc-800 border-zinc-700 hover:bg-zinc-700 hover:border-zinc-600 active:scale-95'
-                    }`}
-                  >
-                    <span className="text-xs font-bold text-white">{i + 1}</span>
-                    <span className="text-[8px] text-zinc-500 truncate w-full text-center">{slice.name}</span>
-                    <span className="text-[8px] text-zinc-600">
-                      {((slice.endTime - slice.startTime) * 1000).toFixed(0)}ms
-                    </span>
+                  <div key={slice.id} className="relative group">
                     <button
-                      onClick={(e) => { e.stopPropagation(); handleRemoveSlice(slice.id); }}
-                      className="absolute top-0.5 right-0.5 p-0.5 text-zinc-600 hover:text-red-400 opacity-0 group-hover:opacity-100"
+                      onClick={() => handlePlaySlice(slice.id)}
+                      className={`w-full flex flex-col items-center justify-center p-2 rounded-lg border transition-all ${
+                        isPlaying
+                          ? 'bg-green-500/20 border-green-500/50 scale-95'
+                          : 'bg-zinc-800 border-zinc-700 hover:bg-zinc-700 hover:border-zinc-600 active:scale-95'
+                      }`}
+                    >
+                      <span className="text-xs font-bold text-white">{i + 1}</span>
+                      <span className="text-[8px] text-zinc-500 truncate w-full text-center">{slice.name}</span>
+                      <span className="text-[8px] text-zinc-600">
+                        {((slice.endTime - slice.startTime) * 1000).toFixed(0)}ms
+                      </span>
+                    </button>
+                    <button
+                      aria-label={`Remove slice ${i + 1}`}
+                      onClick={() => handleRemoveSlice(slice.id)}
+                      className="absolute top-0.5 right-0.5 p-0.5 text-zinc-600 hover:text-red-400 opacity-0 group-hover:opacity-100 focus:opacity-100"
                     >
                       <Trash2 className="w-2.5 h-2.5" />
                     </button>
-                  </button>
+                  </div>
                 );
               })}
             </div>

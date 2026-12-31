@@ -44,11 +44,10 @@ import { bounceProjectAudio } from '@/lib/bounceProject';
 import { audibleTracks, audioClipsOf } from '@/lib/renderProject';
 const AudioAnalysisPanel = React.lazy(() => import('./AudioAnalysisPanel'));
 const AudioToolsPage = React.lazy(() => import('./AudioToolsPage'));
-import { EQPlugin, CompressorPlugin, DeesserPlugin, ReverbPlugin, LimiterPlugin, NoiseGatePlugin, type ToolType } from './effects';
 import type { Note } from './types/pianoRollTypes';
 import BeatLab from './BeatLab';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
-import { DawArrangementView } from './DawArrangementView';
+import { DawArrangementView, type TimelineZoom } from './DawArrangementView';
 const AIMasteringCard = React.lazy(() => import('./AIMasteringCard'));
 const AIArrangementBuilder = React.lazy(() => import('./AIArrangementBuilder'));
 const AIVocalMelody = React.lazy(() => import('./AIVocalMelody'));
@@ -66,7 +65,13 @@ import { loadMixMaster, recordMasterEdits, useMixMaster } from '@/lib/mixMaster'
 import type { MixMaster } from '@/lib/mixStrip';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { useNotePlayback } from '@/lib/useNotePlayback';
-import { pasteClip, trackAudioUrl, type TrackEdit } from '@/lib/trackClips';
+import { addEmptyClip, DEFAULT_GRID, GRID_SIZES, pasteClip, readGrid, trackAudioUrl, type Grid, type TrackEdit } from '@/lib/trackClips';
+import { followGroup, groupOf, groupTracks, ungroupTracks } from '@/lib/trackGroups';
+import {
+  bounceTrack, clipTimeOf, editMarkerTime, editTrackTime, fadeTrack, flattenTrack, freezeTrack, isFrozen, normalizeTrack, readMarkers, reverseTrack, unfreezeTrack,
+} from '@/lib/trackCommands';
+import { readClickLevel, saveClickLevel, startMetronome } from '@/lib/metronome';
+import { showKeyboardShortcuts } from './KeyboardShortcutsHelp';
 import 'react-resizable/css/styles.css';
 import { replayForMix } from '@/lib/mixEvents';
 import { GUEST_CLIENT_STATE_OWNER, readClientStateOwner } from '@/lib/clientStateOwner';
@@ -92,7 +97,6 @@ import { WindowManagerProvider } from '@/contexts/WindowManagerContext';
 import WindowLauncher from './WindowLauncher';
 const StudioWindowRenderer = React.lazy(() => import('./StudioWindowRenderer'));
 import UndoRedoControls from './UndoRedoControls';
-import { bounceMaster } from '@/lib/freezeBounce';
 import { StudioListenPanel } from './StudioListenPanel';
 import { giveFile } from '@/lib/giveFile';
 
@@ -107,28 +111,16 @@ function TabLoadingFallback() {
   );
 }
 
-// Workflow Configuration Types
+/** What a workflow opens. It is applied once, when it is picked. */
 interface WorkflowConfig {
   activeView: 'arrangement' | 'piano-roll' | 'mixer' | 'ai-studio' | 'lyrics' | 'song-uploader' | 'code-to-music' | 'audio-tools' | 'beat-lab';
-  showAIAssistant: boolean;
-  showMusicGen: boolean;
-  showLyricsFocus?: boolean;
-  expandedSections?: {
-    arrangementControls?: boolean;
-    instrumentsPanel?: boolean;
-    pianoRollTools?: boolean;
-    mixerPanel?: boolean;
-  };
-  guidedMode?: boolean; // For Beginner workflow
+  assistant?: boolean;
+  generate?: boolean;
+  lyricsFocus?: boolean;
+  instruments?: boolean;
+  fullScreen?: boolean;
   description: string;
 }
-
-// Legacy ID migration map for backwards compatibility
-const LEGACY_WORKFLOW_ID_MAP: Record<string, WorkflowPreset['id']> = {
-  'mixing-console': 'mixing',
-  'ai-assisted': 'ai',
-  'immersive-mode': 'immersive',
-};
 
 const DEFAULT_TRACK_HEIGHT = 180;
 const STUDIO_AUTOSAVE_INTERVAL_MS = 30000;
@@ -138,142 +130,28 @@ let projectOpenedFor: string | null = null;
 /** The tracks as they were when MIX was last left, and whose undo history they belong to. */
 let leftTracks: { key: string; tracks: StudioTrack[] } | null = null;
 const STUDIO_MAX_CHECKPOINTS = 10;
-const STUDIO_BOUNCE_SETTINGS_KEY = 'studio:bounce:settings:v1';
 const STUDIO_MAX_UNDO_ENTRIES = 100;
 /** The same control moved again within this long is still the same drag. */
 const SAME_DRAG_MS = 700;
 
-type ClipType = 'midi' | 'audio';
-interface TrackClip {
-  id: string;
-  trackId: string;
-  type: ClipType;
-  name: string;
-  startBar: number;
-  lengthBars: number;
-}
-
-interface Marker {
-  id: string;
-  bar: number;
-  label: string;
-}
-
-interface GridSettings {
-  division: '1' | '1/2' | '1/4' | '1/8' | '1/16' | '1/32';
-  triplet: boolean;
-}
-
 interface SessionSettings {
   bpm: number;
-  timeSignature: { numerator: number; denominator: number };
   key: string;
 }
 
 // Workflow Configuration Profiles
 const WORKFLOW_CONFIGS: Record<WorkflowPreset['id'], WorkflowConfig> = {
-  'song-analyzer': {
-    activeView: 'song-uploader',
-    showAIAssistant: true,
-    showMusicGen: false,
-    expandedSections: {},
-    description: 'Upload and analyze existing songs with AI-powered insights for BPM, key, structure, and production quality',
-  },
-  'mixing': {
-    activeView: 'mixer',
-    showAIAssistant: false,
-    showMusicGen: false,
-    expandedSections: {
-      mixerPanel: true,
-    },
-    description: 'Professional mixer focused on mixing and mastering with effects and automation',
-  },
-  'ai': {
-    activeView: 'ai-studio',
-    showAIAssistant: true,
-    showMusicGen: true,
-    expandedSections: {},
-    description: 'AI-first workflow with assistant and generation tools prominently visible',
-  },
-  'composition': {
-    activeView: 'piano-roll',
-    showAIAssistant: false,
-    showMusicGen: false,
-    expandedSections: {
-      pianoRollTools: true,
-      instrumentsPanel: true,
-    },
-    description: 'Focused on melody creation with piano roll and instrument selection',
-  },
-  'pro-beatmaker': {
-    activeView: 'beat-lab',
-    showAIAssistant: true,
-    showMusicGen: false,
-    expandedSections: {
-      pianoRollTools: true,
-    },
-    description: 'Beat-focused workflow for drum programming, basslines, loops, and fast arrangement moves',
-  },
-  'immersive': {
-    activeView: 'arrangement',
-    showAIAssistant: false,
-    showMusicGen: false,
-    expandedSections: {},
-    description: 'Distraction-free fullscreen arrangement view for focused production',
-  },
-  'beginner': {
-    activeView: 'arrangement',
-    showAIAssistant: true,
-    showMusicGen: false,
-    expandedSections: {
-      arrangementControls: true,
-      instrumentsPanel: true,
-    },
-    guidedMode: true,
-    description: 'Guided experience with helpful tips and simplified controls for newcomers',
-  },
-  'lyrics-focus': {
-    activeView: 'lyrics',
-    showAIAssistant: true,
-    showMusicGen: false,
-    expandedSections: {},
-    description: 'Lyrics-first layout with Lyric Lab front and center',
-    showLyricsFocus: true,
-  },
-  'ai-song-production': {
-    activeView: 'arrangement',
-    showAIAssistant: true,
-    showMusicGen: true,
-    guidedMode: true,
-    description: 'AI-powered song production workflow with guided steps',
-  },
-  'hybrid-workflow': {
-    activeView: 'arrangement',
-    showAIAssistant: true,
-    showMusicGen: true,
-    expandedSections: {
-      arrangementControls: true,
-      instrumentsPanel: true,
-    },
-    description: 'Balanced workflow that blends AI generation with manual arranging, editing, and mixing',
-  },
+  'song-analyzer': { activeView: 'song-uploader', description: 'Upload a song to find its BPM, key and structure.' },
+  'mixing': { activeView: 'mixer', description: 'The mixer: levels, effects and master for every track.' },
+  'ai': { activeView: 'ai-studio', description: 'The AI tools, all in one place.' },
+  'composition': { activeView: 'piano-roll', instruments: true, description: 'The piano roll, with the instruments beside it.' },
+  'pro-beatmaker': { activeView: 'beat-lab', description: 'Drums, bass and loops.' },
+  'immersive': { activeView: 'arrangement', fullScreen: true, description: 'The timeline, full screen. Press F11 to leave.' },
+  'beginner': { activeView: 'arrangement', assistant: true, description: 'The timeline, with Astutely open. Ask it how to do anything.' },
+  'lyrics-focus': { activeView: 'lyrics', lyricsFocus: true, description: 'Just the words, on a page of their own.' },
+  'ai-song-production': { activeView: 'arrangement', generate: true, description: 'Describe a beat, then build your song on it.' },
+  'hybrid-workflow': { activeView: 'arrangement', assistant: true, instruments: true, description: 'The timeline, with the instruments and Astutely beside it.' },
 };
-
-const AI_SONG_GUIDE_STEPS = [
-  { id: 'ctx', title: 'Set context', detail: 'Pick genre/mood/BPM/key; start a session.' },
-  { id: 'lyrics', title: 'Lyrics', detail: 'Generate lyrics, then run lyrics analysis for quality.' },
-  { id: 'plan', title: 'Song plan', detail: 'Generate song plan/sections (intro/verse/chorus/bridge).' },
-  { id: 'patterns', title: 'Patterns', detail: 'Create/edit patterns in Piano Roll (Astutely patterns).' },
-  { id: 'audio', title: 'Real audio', detail: 'Generate real audio (ACE-Step/MusicGen); load reference track.' },
-  { id: 'vocals', title: 'Vocals (optional)', detail: 'Generate/import vocals (e.g., ElevenLabs) and align to BPM/key.' },
-  { id: 'mix', title: 'Mix', detail: 'Balance levels/pan/EQ; loop main section for balance.' },
-  { id: 'master', title: 'Master & export', detail: 'Export master WAV/MP3; spot-check trims and loudness.' },
-];
-
-const INITIAL_AI_SONG_STATUS = AI_SONG_GUIDE_STEPS.reduce<Record<string, 'pending' | 'done'>>((acc, step) => {
-  acc[step.id] = 'pending';
-  return acc;
-}, {});
 
 type AstutelyTrackType = 'drums' | 'bass' | 'chords' | 'melody';
 
@@ -667,7 +545,7 @@ export default function UnifiedStudioWorkspace() {
     });
     recordTrackEdits((id, updates) => {
       const n = editNumber(`${id}:${Object.keys(updates).sort().join()}`);
-      setTracks((prev) => prev.map((t) => (t.id !== id ? t : {
+      setTracks((prev) => followGroup(prev, id, updates).map((t) => (t.id !== id ? t : {
         ...t, ...updates, ...(updates.payload ? { payload: { ...t.payload, ...updates.payload } } : {}),
       })), `edit-${n}`);
     });
@@ -705,7 +583,6 @@ export default function UnifiedStudioWorkspace() {
   const [showAstutely, setShowAstutely] = useState(false);
   const [showAIArrange, setShowAIArrange] = useState(false);
   const [showMusicGen, setShowMusicGen] = useState(false);
-  const [showAIAssistant, setShowAIAssistant] = useState(false);
   const [showLyricsFocus, setShowLyricsFocus] = useState(false);
   const [pianoRollExpanded, setPianoRollExpanded] = useState(false);
   const [lyricsExpanded, setLyricsExpanded] = useState(false);
@@ -714,7 +591,6 @@ export default function UnifiedStudioWorkspace() {
   const [instrumentsExpanded, setInstrumentsExpanded] = useState(false);
   const [showSampleBrowser, setShowSampleBrowser] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
-  const [showWaveformEditor, setShowWaveformEditor] = useState(false);
   const [showAudioDetector, setShowAudioDetector] = useState(false);
 
   // Timeline Recorder
@@ -722,8 +598,6 @@ export default function UnifiedStudioWorkspace() {
   useEffect(() => {
     return getTimelineRecorder().subscribe(setRecorderState);
   }, []);
-  const [showKeyboardShortcuts, setShowKeyboardShortcuts] = useState(false);
-  const [showAboutDialog, setShowAboutDialog] = useState(false);
   const [showTuner, setShowTuner] = useState(false);
   const [tunerFreq, setTunerFreq] = useState(440);
   const [showMetronomeSettings, setShowMetronomeSettings] = useState(false);
@@ -745,25 +619,24 @@ export default function UnifiedStudioWorkspace() {
   // Helper: wrap a menu-item click so it fires the action then closes the menu
   const menuAction = (fn: () => void) => () => { fn(); setOpenMenu(null); };
 
-  const [effectsDialogOpen, setEffectsDialogOpen] = useState(false);
-  const [activeEffectTool, setActiveEffectTool] = useState<string | null>(null);
   const [snapToGridEnabled, setSnapToGridEnabled] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
+  const [grid, setGrid] = useState<Grid>(DEFAULT_GRID);
+  const [showGridDialog, setShowGridDialog] = useState(false);
+  const [groupDraft, setGroupDraft] = useState<{ name: string; ids: string[] } | null>(null);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
-  const [focusModeEnabled, setFocusModeEnabled] = useState(false);
+  const [clickLevel, setClickLevel] = useState(readClickLevel);
+  const clickLevelRef = useRef(clickLevel);
+  clickLevelRef.current = clickLevel;
+  useEffect(() => (metronomeEnabled ? startMetronome(() => clickLevelRef.current) : undefined), [metronomeEnabled]);
   const [beatLabTab, setBeatLabTab] = useState<'pro' | 'bass-studio' | 'loop-library' | 'pack-generator'>('pro');
   // Desktop menu bar (File/Edit/View/…) is tucked behind a ☰ button by default so
   // MIX reads as a surface, not a DAW. Power users click ☰ to reveal it.
   const [menuBarExpanded, setMenuBarExpanded] = useState(false);
   const [pianoRollTool, setPianoRollTool] = useState<'select' | 'draw' | 'erase'>('draw');
-  const [zoom, setZoom] = useState(50);
+  const timelineZoomRef = useRef<TimelineZoom | null>(null);
   const [trackListWidth, setTrackListWidth] = useState(200);
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({});
-  const [waveformData, setWaveformData] = useState<Record<string, any>>({});
-  const [waveformTrimStart, setWaveformTrimStart] = useState(0);
-  const [waveformTrimEnd, setWaveformTrimEnd] = useState(100);
   const [playheadPosition, setPlayheadPosition] = useState(0);
-  const [recordingLatencyCompensationMs, setRecordingLatencyCompensationMs] = useState(0);
 
   // Sync playheadPosition with transport position so the Piano Roll
   // receives real-time position updates and can trigger note playback
@@ -772,7 +645,6 @@ export default function UnifiedStudioWorkspace() {
   }, [position]);
   const audioContextRef = useRef<AudioContext | null>(null);
   const trackListRef = useRef<HTMLDivElement>(null);
-  const waveformCacheRef = useRef<Map<string, any>>(new Map());
 
   // Track control helpers
   const toggleTrackMute = useCallback((trackId: string) => {
@@ -891,12 +763,9 @@ export default function UnifiedStudioWorkspace() {
       onClick: () => { setActiveView('piano-roll'); setPianoRollExpanded(true); },
     });
   }, [setTransportTempo, setActiveView, toast]);
-  // Clips, markers, and session/grid state
-  const [clips, setClips] = useState<TrackClip[]>([]);
-  const clipsRef = useRef(clips);
-  clipsRef.current = clips;
-  const [markers, setMarkers] = useState<Marker[]>([]);
-  const [gridSettings, setGridSettings] = useState<GridSettings>({ division: '1/16', triplet: false });
+  // Section markers are the ones on the timeline's ruler; the project saves them.
+  const markers = useStudioStore((s) => s.sectionMarkers);
+  const setMarkers = useStudioStore((s) => s.setSectionMarkers);
 
   // ── sessionSettings reads from the Zustand store (single source of truth) ──
   const storeBpm = useStudioStore((s) => s.bpm);
@@ -908,49 +777,37 @@ export default function UnifiedStudioWorkspace() {
   const inboxHandlersRef = useRef<Partial<Record<'notes' | 'snapshot' | 'audio', (e: Event) => void>>>({});
   const cloudAutosaveFailedRef = useRef(false);
   const storeKey = useStudioStore((s) => s.key);
-  const storeTimeSignature = useStudioStore((s) => s.timeSignature);
   const storeSetBpm = useStudioStore((s) => s.setBpm);
   const storeSetKey = useStudioStore((s) => s.setKey);
-  const storeSetTimeSignature = useStudioStore((s) => s.setTimeSignature);
 
   const sessionSettings: SessionSettings = useMemo(() => ({
     bpm: storeBpm,
-    timeSignature: storeTimeSignature,
     key: storeKey,
-  }), [storeBpm, storeTimeSignature, storeKey]);
+  }), [storeBpm, storeKey]);
 
   // Shim so existing code that calls setSessionSettings still works
   const setSessionSettings = useCallback((updater: SessionSettings | ((prev: SessionSettings) => SessionSettings)) => {
     const prev: SessionSettings = {
       bpm: useStudioStore.getState().bpm,
-      timeSignature: useStudioStore.getState().timeSignature,
       key: useStudioStore.getState().key,
     };
     const next = typeof updater === 'function' ? updater(prev) : updater;
     if (next.bpm !== undefined) storeSetBpm(next.bpm);
     if (next.key !== undefined) storeSetKey(next.key as MusicalKey);
-    if (next.timeSignature !== undefined) storeSetTimeSignature(next.timeSignature);
-  }, [storeSetBpm, storeSetKey, storeSetTimeSignature]);
-  const [showGridSettingsDialog, setShowGridSettingsDialog] = useState(false);
+  }, [storeSetBpm, storeSetKey]);
   const [showTempoMapDialog, setShowTempoMapDialog] = useState(false);
-  const [showTimeSignatureDialog, setShowTimeSignatureDialog] = useState(false);
   const [showKeySignatureDialog, setShowKeySignatureDialog] = useState(false);
   const [showMarkerListDialog, setShowMarkerListDialog] = useState(false);
   const [showInsertTimeDialog, setShowInsertTimeDialog] = useState(false);
   const [insertTimeBars, setInsertTimeBars] = useState(4);
-  const [timeDialogMode, setTimeDialogMode] = useState<'insert' | 'delete' | 'duplicate'>('insert');
-  const gridDivisions: GridSettings['division'][] = ['1', '1/2', '1/4', '1/8', '1/16', '1/32'];
+  const [timeDialogMode, setTimeDialogMode] = useState<'insert' | 'delete' | 'duplicate' | 'loop'>('insert');
   const keySignatures = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
-  const [gridDivisionDraft, setGridDivisionDraft] = useState<GridSettings['division']>('1/16');
-  const [gridTripletDraft, setGridTripletDraft] = useState(false);
   const [tempoMap, setTempoMap] = useState(sessionSettings.bpm);
-  const [timeSignatureDraft, setTimeSignatureDraft] = useState(sessionSettings.timeSignature);
   const [keySignatureDraft, setKeySignatureDraft] = useState(sessionSettings.key);
 
   // Keep dialog drafts in sync when the store is updated from an external source
   // (e.g. Organism detects a new key/BPM, or another tab updates the store).
   useEffect(() => { setTempoMap(storeBpm); }, [storeBpm]);
-  useEffect(() => { setTimeSignatureDraft(storeTimeSignature); }, [storeTimeSignature]);
   useEffect(() => { setKeySignatureDraft(storeKey); }, [storeKey]);
   const [insertTimeError, setInsertTimeError] = useState<string | null>(null);
   const tabScrollRef = useRef<HTMLDivElement>(null);
@@ -1036,7 +893,7 @@ export default function UnifiedStudioWorkspace() {
       // Skip if typing in input/textarea
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       // Skip if modifier keys are pressed
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
       // Don't steal number keys from piano roll or beat lab — they're used for notes and chords
       if (activeView === 'piano-roll' || activeView === 'beat-lab') return;
 
@@ -1076,23 +933,10 @@ export default function UnifiedStudioWorkspace() {
   }, [showTempoMapDialog, sessionSettings.bpm]);
 
   useEffect(() => {
-    if (showTimeSignatureDialog) {
-      setTimeSignatureDraft(sessionSettings.timeSignature);
-    }
-  }, [showTimeSignatureDialog, sessionSettings.timeSignature]);
-
-  useEffect(() => {
     if (showKeySignatureDialog) {
       setKeySignatureDraft(sessionSettings.key);
     }
   }, [showKeySignatureDialog, sessionSettings.key]);
-
-  useEffect(() => {
-    if (showGridSettingsDialog) {
-      setGridDivisionDraft(gridSettings.division);
-      setGridTripletDraft(gridSettings.triplet);
-    }
-  }, [showGridSettingsDialog, gridSettings.division, gridSettings.triplet]);
 
   useEffect(() => {
     if (showInsertTimeDialog) {
@@ -1214,84 +1058,48 @@ export default function UnifiedStudioWorkspace() {
   // Arrange / timeline actions
   const getCurrentBar = () => Math.max(1, Math.floor(position / 4) + 1);
 
-  const handleInsertTime = (bars: number) => {
+  /** What each time edit starts from: the bar the playhead is in. */
+  const handleTimeEdit = async (how: 'insert' | 'delete' | 'duplicate', bars: number) => {
     const bar = getCurrentBar();
-    setClips(prev =>
-      prev.map(c => (c.startBar >= bar ? { ...c, startBar: c.startBar + bars } : c))
-    );
-    setMarkers(prev =>
-      prev.map(m => (m.bar >= bar ? { ...m, bar: m.bar + bars } : m))
-    );
-    toast({ title: "Inserted Time", description: `${bars} bars at bar ${bar}` });
+    const from = (bar - 1) * 4;
+    const before = tracksRef.current;
+    const times = await Promise.all(before.map((t) => clipTimeOf(t, storeBpm)));
+    if (tracksRef.current !== before) return stillWorking();
+    const edited = before.map((t, i) => editTrackTime(t, how, from, bars * 4, times[i]) ?? t);
+    if (edited.some((t, i) => t !== before[i])) setTracks(edited);
+    setMarkers(editMarkerTime(useStudioStore.getState().sectionMarkers, how, from, bars * 4));
+    const said = { insert: 'added', delete: 'removed', duplicate: 'repeated' }[how];
+    toast({ title: `${bars} bar${bars === 1 ? '' : 's'} ${said}`, description: `From bar ${bar}, on every track.` });
   };
-
-  const handleDeleteTime = (bars: number) => {
-    const bar = getCurrentBar();
-    setClips(prev =>
-      prev
-        .map(c => (c.startBar >= bar ? { ...c, startBar: Math.max(1, c.startBar - bars) } : c))
-        .filter(c => c.lengthBars > 0)
-    );
-    setMarkers(prev =>
-      prev.map(m => (m.bar >= bar ? { ...m, bar: Math.max(1, m.bar - bars) } : m))
-    );
-    toast({ title: "Deleted Time", description: `${bars} bars at bar ${bar}` });
-  };
-
-  const handleDuplicateTime = (bars: number) => {
-    const bar = getCurrentBar();
-    const windowEnd = bar + bars;
-    const windowClips = clips.filter(c => {
-      const clipEnd = c.startBar + c.lengthBars;
-      return !(clipEnd <= bar || c.startBar >= windowEnd);
-    });
-    const duplicated = windowClips.map(c => ({
-      ...c,
-      id: `clip-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
-      startBar: c.startBar + bars,
-    }));
-    setClips(prev => [...prev, ...duplicated]);
-    toast({ title: "Duplicated Time", description: `${bars} bars from bar ${bar}` });
-  };
+  const stillWorking = () => toast({ title: 'Try that again', description: 'The project changed while it was working.' });
 
   const handleAddMarker = () => {
     const bar = getCurrentBar();
-    const marker: Marker = { id: `marker-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`, bar, label: `Marker ${markers.length + 1}` };
-    setMarkers(prev => [...prev, marker]);
-    toast({ title: "Marker Added", description: `Marker at bar ${bar}` });
-  };
-
-  const handleLoopSelection = () => {
-    const bar = getCurrentBar();
-    setLoop({ enabled: true, start: bar - 1, end: bar - 1 + 4 });
-    toast({ title: "Loop Enabled", description: `Looping bars ${bar}-${bar + 3}` });
+    setMarkers([...markers, {
+      id: `marker-${crypto.randomUUID()}`, beat: (bar - 1) * 4, label: `Marker ${markers.length + 1}`, color: '#06b6d4', type: 'section',
+    }]);
+    setActiveView('arrangement');
+    toast({ title: 'Marker added', description: `At bar ${bar}. Double-click it on the ruler to rename it.` });
   };
 
   const handleSetLoopLength = (bars: number) => {
     const bar = getCurrentBar();
-    setLoop({ enabled: true, start: bar - 1, end: bar - 1 + bars });
-    toast({ title: "Loop Length Set", description: `${bars} bars starting at ${bar}` });
+    setLoop({ enabled: true, start: (bar - 1) * 4, end: (bar - 1 + bars) * 4 }); // the loop is in beats
+    toast({ title: 'Loop on', description: bars === 1 ? `Bar ${bar}` : `Bars ${bar} to ${bar + bars - 1}` });
   };
 
+  const openTimeDialog = (mode: typeof timeDialogMode) => {
+    setTimeDialogMode(mode);
+    setShowInsertTimeDialog(true);
+  };
   const handleApplyTimeDialog = () => {
-    if (insertTimeBars <= 0 || Number.isNaN(insertTimeBars)) {
-      setInsertTimeError('Enter a positive number of bars.');
+    if (!Number.isInteger(insertTimeBars) || insertTimeBars < 1 || insertTimeBars > 200) {
+      setInsertTimeError('Enter a whole number of bars, from 1 to 200.');
       return;
     }
-    if (timeDialogMode === 'insert') {
-      handleInsertTime(insertTimeBars);
-    } else if (timeDialogMode === 'delete') {
-      handleDeleteTime(insertTimeBars);
-    } else {
-      handleDuplicateTime(insertTimeBars);
-    }
+    if (timeDialogMode === 'loop') handleSetLoopLength(insertTimeBars);
+    else void handleTimeEdit(timeDialogMode, insertTimeBars);
     setShowInsertTimeDialog(false);
-  };
-
-  const handleSaveGridSettings = () => {
-    setGridSettings({ division: gridDivisionDraft, triplet: gridTripletDraft });
-    setShowGridSettingsDialog(false);
-    toast({ title: 'Grid Settings Updated', description: `${gridDivisionDraft}${gridTripletDraft ? ' triplet' : ''}` });
   };
 
   const handleSaveTempoMap = () => {
@@ -1302,14 +1110,6 @@ export default function UnifiedStudioWorkspace() {
     toast({ title: 'Tempo Updated', description: `${bpm} BPM` });
   };
 
-  const handleSaveTimeSignature = () => {
-    const numerator = Math.max(1, Math.floor(timeSignatureDraft.numerator || 4));
-    const denominator = Math.max(1, Math.floor(timeSignatureDraft.denominator || 4));
-    setSessionSettings((prev) => ({ ...prev, timeSignature: { numerator, denominator } }));
-    setShowTimeSignatureDialog(false);
-    toast({ title: 'Time Signature Updated', description: `${numerator}/${denominator}` });
-  };
-
   const handleSaveKeySignature = () => {
     setSessionSettings((prev) => ({ ...prev, key: keySignatureDraft }));
     setShowKeySignatureDialog(false);
@@ -1317,7 +1117,7 @@ export default function UnifiedStudioWorkspace() {
   };
 
   const handleDeleteMarker = (id: string) => {
-    setMarkers((prev) => prev.filter((m) => m.id !== id));
+    setMarkers(markers.filter((m) => m.id !== id));
   };
 
   useEffect(() => {
@@ -1405,27 +1205,10 @@ export default function UnifiedStudioWorkspace() {
 
   // Workflow Selector State
   const [showWorkflowSelector, setShowWorkflowSelector] = useState(false);
-  const [currentWorkflow, setCurrentWorkflow] = useState<WorkflowPreset['id'] | null>(null);
 
   // Handle audio import events from other tools (e.g., Audio Tools router)
   // studio:importAudioTrack used to be handled here; its producers now send
   // 'audio' items through the project inbox (see the inbox drain below).
-
-  const getTrackEffectsChain = useCallback((trackId: string | null) => {
-    if (!trackId) return [] as ToolType[];
-    const track = tracks.find((t) => t.id === trackId);
-    const chain = (track?.data as any)?.effectsChain;
-    if (!Array.isArray(chain)) return [] as ToolType[];
-    return chain as ToolType[];
-  }, [tracks]);
-
-  const setTrackEffectsChain = useCallback((trackId: string, chain: ToolType[]) => {
-    setTracks(tracks.map((t) => (
-      t.id === trackId
-        ? { ...t, data: { ...(t.data ?? {}), effectsChain: chain } }
-        : t
-    )));
-  }, [setTracks, tracks]);
 
   useEffect(() => {
     const handleAstutelyGenerated = (event: Event) => {
@@ -1707,21 +1490,6 @@ export default function UnifiedStudioWorkspace() {
     }
   }, [tracks, storeBpm, toast]);
 
-  const openEffectEditor = useCallback((tool: ToolType) => {
-    if (!selectedTrack) {
-      toast({ title: 'Select a track', description: 'Choose a track before editing effects.' });
-      return;
-    }
-
-    const existingChain = getTrackEffectsChain(selectedTrack);
-    if (!existingChain.includes(tool)) {
-      setTrackEffectsChain(selectedTrack, [...existingChain, tool]);
-    }
-
-    setActiveEffectTool(tool);
-    setEffectsDialogOpen(true);
-  }, [getTrackEffectsChain, selectedTrack, setTrackEffectsChain, toast]);
-
   // ── One undo history for MIX: the arrangement, the piano roll and the menu share it ──
   const stepHistory = useCallback((back: boolean) => {
     const from = back ? trackHistory : trackFuture;
@@ -1831,175 +1599,6 @@ export default function UnifiedStudioWorkspace() {
     return () => window.removeEventListener('resize', measureWidth);
   }, []);
 
-  // Pre-decode waveforms for audio tracks so timeline can render real data
-  useEffect(() => {
-    const loadWaveforms = async () => {
-      if (!audioContextRef.current) return;
-      const ctx = audioContextRef.current;
-      const updates: Record<string, Float32Array> = {};
-
-      for (const track of tracks) {
-        if (track.type !== 'audio') continue;
-        const url = (track as any).audioUrl || (track.payload as any)?.audioUrl;
-        if (!url) continue;
-        if (waveformCacheRef.current.has(track.id)) {
-          updates[track.id] = waveformCacheRef.current.get(track.id)!;
-          continue;
-        }
-
-        try {
-          const response = await fetch(url);
-          const arrayBuffer = await response.arrayBuffer();
-          const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-          const channel = audioBuffer.getChannelData(0);
-          const buckets = 400;
-          const samplesPerBucket = Math.max(1, Math.floor(channel.length / buckets));
-          const reduced = new Float32Array(buckets);
-
-          for (let i = 0; i < buckets; i++) {
-            let sum = 0;
-            const start = i * samplesPerBucket;
-            const end = Math.min(channel.length, start + samplesPerBucket);
-            for (let j = start; j < end; j++) {
-              sum += Math.abs(channel[j]);
-            }
-            reduced[i] = sum / (end - start || 1);
-          }
-
-          waveformCacheRef.current.set(track.id, reduced);
-          updates[track.id] = reduced;
-        } catch (error) {
-          console.error('Failed to decode waveform', error);
-        }
-      }
-
-      if (Object.keys(updates).length) {
-        setWaveformData(prev => ({ ...prev, ...updates }));
-      }
-    };
-
-    loadWaveforms();
-  }, [tracks]);
-
-  const TimelineWaveformCanvas: React.FC<{ data: Float32Array; height: number }> = ({ data, height }) => {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-
-    useEffect(() => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const width = canvas.width;
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, width, height);
-
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1;
-
-      for (let x = 0; x < width; x++) {
-        const idx = Math.floor((x / width) * data.length);
-        const amp = data[idx] ?? 0;
-        const barHeight = Math.max(1, amp * height);
-        const y = (height - barHeight) / 2;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x, y + barHeight);
-        ctx.stroke();
-      }
-    }, [data, height]);
-
-    return <canvas ref={canvasRef} width={600} height={height} className="w-full h-full" />;
-  };
-
-  const renderWaveformEditor = () => {
-    const track = tracks.find((t) => t.id === selectedTrack);
-    if (!track || track.type !== 'audio') return null;
-    const data = waveformData[track.id];
-
-    return (
-      <Dialog open={showWaveformEditor} onOpenChange={setShowWaveformEditor}>
-        <DialogContent className="max-w-[95vw] md:max-w-3xl bg-gray-900 border-gray-700">
-          <DialogTitle className="text-lg font-semibold">Waveform Editor · {track.name}</DialogTitle>
-          <div className="space-y-4">
-            <div className="bg-gray-800 rounded p-3 border border-gray-700">
-              {data ? (
-                <div className="h-40">
-                  <TimelineWaveformCanvas data={data} height={160} />
-                </div>
-              ) : (
-                <div className="text-sm text-gray-400">Waveform is decoding... try again in a moment.</div>
-              )}
-            </div>
-            <div className="flex items-center gap-4">
-              <div className="flex-1">
-                <div className="text-xs text-gray-400 mb-1">Start (%)</div>
-                <Slider aria-label="Trim start" value={[waveformTrimStart]} onValueChange={([v]) => setWaveformTrimStart(v)} min={0} max={95} step={1} />
-              </div>
-              <div className="flex-1">
-                <div className="text-xs text-gray-400 mb-1">End (%)</div>
-                <Slider aria-label="Trim end" value={[waveformTrimEnd]} onValueChange={([v]) => setWaveformTrimEnd(v)} min={5} max={100} step={1} />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowWaveformEditor(false)}>Close</Button>
-              <Button
-                onClick={() => {
-                  const clampedStart = Math.min(waveformTrimStart, waveformTrimEnd - 5);
-                  const clampedEnd = Math.max(waveformTrimEnd, clampedStart + 5);
-                  setTracks(tracks.map((t) =>
-                    t.id === track.id
-                      ? { ...t, payload: { ...(t.payload || {}), trimStartPct: clampedStart, trimEndPct: clampedEnd } }
-                      : t
-                  ));
-                  toast({
-                    title: "Waveform trimmed",
-                    description: `Applied ${clampedStart}% - ${clampedEnd}% to ${track.name}`,
-                  });
-                  setShowWaveformEditor(false);
-                }}
-              >
-                Apply Trim
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-    );
-  };
-
-  // Check if this is the first time visiting the studio and load persisted workflow
-  useEffect(() => {
-    const hasSeenWorkflowSelector = localStorage.getItem('hasSeenWorkflowSelector');
-    let savedWorkflow = localStorage.getItem('selectedWorkflow') as string | null;
-    
-    if (!hasSeenWorkflowSelector) {
-      // First time - do not auto-open the modal (it blocks UI interactions).
-      // Users can still open it explicitly via the Change Workflow button.
-      localStorage.setItem('hasSeenWorkflowSelector', 'true');
-    } else if (savedWorkflow) {
-      // Migrate legacy workflow IDs to new format
-      if (LEGACY_WORKFLOW_ID_MAP[savedWorkflow]) {
-        const migratedId = LEGACY_WORKFLOW_ID_MAP[savedWorkflow];
-        savedWorkflow = migratedId;
-        // Save the migrated ID to localStorage
-        localStorage.setItem('selectedWorkflow', migratedId);
-      }
-      
-      // Load saved workflow configuration if valid
-      const workflowId = savedWorkflow as WorkflowPreset['id'];
-      if (WORKFLOW_CONFIGS[workflowId]) {
-        const config = WORKFLOW_CONFIGS[workflowId];
-        setCurrentWorkflow(workflowId);
-        setActiveView(config.activeView);
-        setShowAIAssistant(config.showAIAssistant);
-        setShowMusicGen(config.showMusicGen);
-        setShowLyricsFocus(!!config.showLyricsFocus);
-      }
-    }
-  }, []);
-
   // Handle workflow selection
   const handleSelectWorkflow = (workflowId: WorkflowPreset['id']) => {
     const config = WORKFLOW_CONFIGS[workflowId];
@@ -2009,40 +1608,18 @@ export default function UnifiedStudioWorkspace() {
       return;
     }
 
-    // Apply workflow configuration with batch state updates
-    setCurrentWorkflow(workflowId);
     setActiveView(config.activeView);
-    setShowAIAssistant(config.showAIAssistant);
-    setShowMusicGen(config.showMusicGen);
-    setShowLyricsFocus(!!config.showLyricsFocus);
-    
-    // Persist selections
-    localStorage.setItem('hasSeenWorkflowSelector', 'true');
-    localStorage.setItem('selectedWorkflow', workflowId);
+    setShowAstutely(!!config.assistant);
+    setShowMusicGen(!!config.generate);
+    setShowLyricsFocus(!!config.lyricsFocus);
+    setInstrumentsExpanded(!!config.instruments);
+    if (config.fullScreen && !document.fullscreenElement) void handleToggleFullScreen();
     setShowWorkflowSelector(false);
-    
-    // Show success toast with workflow description
-    toast({
-      title: "Workflow Applied",
-      description: config.description,
-      duration: 4000,
-    });
-
-    // Special handling for guided beginner mode
-    if (config.guidedMode) {
-      setTimeout(() => {
-        toast({
-          title: "Welcome, Beginner!",
-          description: "The AI Assistant is here to guide you. Click 'Generate Music' to get started quickly!",
-          duration: 6000,
-        });
-      }, 1000);
-    }
+    toast({ title: 'Workflow applied', description: config.description, duration: 4000 });
   };
 
   // Handle skip/close workflow selector
   const handleSkipWorkflow = () => {
-    localStorage.setItem('hasSeenWorkflowSelector', 'true');
     setShowWorkflowSelector(false);
   };
 
@@ -2060,8 +1637,8 @@ export default function UnifiedStudioWorkspace() {
       name: `${instrument} ${tracks.length + 1}`,
       kind,
       type: payloadType as StudioTrack['type'],
-      instrument,
-      data: [],
+      instrument: kind === 'audio' || kind === 'vocal' ? 'audio' : AVAILABLE_INSTRUMENTS.some((i) => i.value === instrument) ? instrument : 'piano',
+      data: {},
       notes: [],
       volume: 0.8,
       pan: 0,
@@ -2427,28 +2004,24 @@ export default function UnifiedStudioWorkspace() {
     version: 1,
     timestamp: new Date().toISOString(),
     tracks,
-    clips,
     markers,
-    gridSettings,
     sessionSettings,
     loop,
     tempo,
     selectedTrack,
     snapToGridEnabled,
-    showGrid,
+    grid,
     mixMaster,
   }), [
     mixMaster,
     tracks,
-    clips,
     markers,
-    gridSettings,
     sessionSettings,
     loop,
     tempo,
     selectedTrack,
     snapToGridEnabled,
-    showGrid,
+    grid,
   ]);
 
   const downloadProject = (data: any) => {
@@ -2471,9 +2044,7 @@ export default function UnifiedStudioWorkspace() {
       payload: t.payload ?? {},
     }));
     setTracks(normalizedTracks);
-    setClips(projectData.clips ?? []);
-    setMarkers(projectData.markers ?? []);
-    if (projectData.gridSettings) setGridSettings(projectData.gridSettings);
+    setMarkers(readMarkers(projectData.markers));
     if (projectData.sessionSettings) {
       setSessionSettings(projectData.sessionSettings);
       if (projectData.sessionSettings.bpm) {
@@ -2485,11 +2056,11 @@ export default function UnifiedStudioWorkspace() {
     if (projectData.loop) setLoop(projectData.loop);
     loadMixMaster(projectData.mixMaster);
     if (projectData.selectedTrack) setSelectedTrack(projectData.selectedTrack);
+    setGrid(readGrid(projectData.grid));
     if (typeof projectData.snapToGridEnabled === 'boolean') setSnapToGridEnabled(projectData.snapToGridEnabled);
-    if (typeof projectData.showGrid === 'boolean') setShowGrid(projectData.showGrid);
     setTrackHistory([]);
     setTrackFuture([]);
-  }, [setClips, setGridSettings, setLoop, setMarkers, setSelectedTrack, setSessionSettings, setShowGrid, setSnapToGridEnabled, setTracks, setTransportTempo]);
+  }, [setLoop, setMarkers, setSelectedTrack, setSessionSettings, setSnapToGridEnabled, setTracks, setTransportTempo]);
 
   // The browser backup used to fail silently once storage filled up (review
   // M12). Say so once — the account save is the real safety net.
@@ -2569,7 +2140,6 @@ export default function UnifiedStudioWorkspace() {
     const moved = withLiveAudio(data);
     if (moved !== data) {
       setTracks(withLiveAudio(tracksRef.current) as StudioTrack[]);
-      setClips((prev: any) => withLiveAudio(prev));
     }
     return moved;
   };
@@ -2633,7 +2203,7 @@ export default function UnifiedStudioWorkspace() {
     // not the account project their last visit left linked.
     const guests = studioBackupKeys(GUEST_CLIENT_STATE_OWNER).autosave;
     const joined = projectOpenedFor === guests && keys.autosave !== guests
-      && !isBlankProject({ tracks: tracksRef.current, clips: clipsRef.current });
+      && !isBlankProject({ tracks: tracksRef.current });
     if (joined && !wanted) {
       setCloudProject(null);
       if (autosaveRecoveryReadyKey === guests) return finishOpening(keys.autosave);
@@ -2644,9 +2214,6 @@ export default function UnifiedStudioWorkspace() {
     if (!wanted && projectOpenedFor === keys.autosave) {
       // Back from another tab: the tracks are still here, the rest lived in this view.
       if (local) {
-        setClips(local.projectData.clips ?? []);
-        setMarkers(local.projectData.markers ?? []);
-        if (local.projectData.gridSettings) setGridSettings(local.projectData.gridSettings);
         if (local.projectData.sessionSettings) setSessionSettings(local.projectData.sessionSettings);
       }
       return finishOpening(keys.autosave);
@@ -2707,7 +2274,6 @@ export default function UnifiedStudioWorkspace() {
   const handleNewProject = () => {
     if (confirm('Create new project? This will clear all tracks.')) {
       setTracks([]);
-      setClips([]);
       setMarkers([]);
       loadMixMaster(null);
       setSelectedTrack(null);
@@ -2878,38 +2444,22 @@ export default function UnifiedStudioWorkspace() {
 
     const newTrack = duplicateTrackData(trackToDupe) as StudioTrack;
     setTracks([...tracks, newTrack]);
+    setSelectedTrack(newTrack.id);
     toast({ title: "Duplicated", description: `Created copy of ${trackToDupe.name}` });
   };
 
   const handleDelete = () => {
-    if (selectedTrack) {
-      setTracks(tracks.filter(t => t.id !== selectedTrack));
-      setSelectedTrack(null);
-      toast({ title: "Deleted", description: "Track deleted" });
+    const track = tracks.find((t) => t.id === selectedTrack);
+    if (!track) {
+      toast({ title: 'No Selection', description: 'Select a track to delete' });
+      return;
     }
-  };
-
-  const handleSelectAll = () => {
-    if (tracks.length > 0 && !selectedTrack) {
-      setSelectedTrack(tracks[0].id);
-    }
-    toast({ title: 'Select All', description: `${tracks.length} track(s) in project` });
+    setTracks(tracks.filter(t => t.id !== selectedTrack));
+    setSelectedTrack(null);
+    toast({ title: 'Deleted', description: `${track.name}. Undo brings it back.` });
   };
 
   // Create menu actions
-  const addClip = (trackId: string, type: ClipType, name: string, lengthBars = 4) => {
-    const clip: TrackClip = {
-      id: `clip-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
-      trackId,
-      type,
-      name,
-      startBar: getCurrentBar(),
-      lengthBars,
-    };
-    setClips((prev) => [...prev, clip]);
-    return clip;
-  };
-
   const handleNewMIDITrack = () => {
     const newTrack: StudioTrack = {
       id: `track-${Date.now()}`,
@@ -2967,269 +2517,108 @@ export default function UnifiedStudioWorkspace() {
   };
 
   const handleNewInstrumentTrack = () => {
-    const newTrack: StudioTrack = {
-      id: `track-${Date.now()}`,
-      name: `Instrument ${tracks.length + 1}`,
-      kind: 'midi',
-      type: 'midi',
-      instrument: 'piano',
-      notes: [],
-      volume: 0.8,
-      pan: 0,
-      muted: false,
-      solo: false,
-      lengthBars: 4,
-      startBar: 0,
-      source: 'user-created',
-      bpm: 120,
-      payload: createTrackPayload({ type: 'midi', instrument: 'piano' }),
-      data: {},
-      sendA: -60,
-      sendB: -60,
-    };
-    setTracks([...tracks, newTrack]);
-    setSelectedTrack(newTrack.id);
-    setActiveView('arrangement');
-    setTimelineExpanded(true);
-    toast({ title: "Instrument Track Created", description: newTrack.name });
-  };
-
-  const handleNewReturnTrack = () => {
-    const newTrack: StudioTrack = {
-      id: `return-${Date.now()}`,
-      name: `Return ${tracks.length + 1}`,
-      kind: 'aux',
-      type: 'aux',
-      instrument: 'aux',
-      notes: [],
-      volume: 0.7,
-      pan: 0,
-      muted: false,
-      solo: false,
-      lengthBars: 0,
-      startBar: 0,
-      source: 'user-created',
-      bpm: sessionSettings.bpm,
-      payload: createTrackPayload({ type: 'aux' as any }),
-      data: { returns: true },
-      sendA: -60,
-      sendB: -60,
-    };
-    setTracks([...tracks, newTrack]);
-    setSelectedTrack(newTrack.id);
-    setActiveView('arrangement');
-    setTimelineExpanded(true);
-    toast({ title: "Return Track Created", description: newTrack.name });
-  };
-
-  const ensureTrackForEffect = (kind: 'audio' | 'midi') => {
-    if (selectedTrack) return selectedTrack;
-    if (kind === 'audio') {
-      handleNewAudioTrack();
-      return `track-${Date.now()}`; // fallback; selection set in handler
-    }
     handleNewMIDITrack();
-    return `track-${Date.now()}`;
+    setInstrumentsExpanded(true); // where its sound is chosen
   };
 
-  const handleInsertEffect = (tool: ToolType, kind: 'audio' | 'midi') => {
-    const targetId = selectedTrack || ensureTrackForEffect(kind);
-    const existingChain = getTrackEffectsChain(targetId);
-    if (!existingChain.includes(tool)) {
-      setTrackEffectsChain(targetId, [...existingChain, tool]);
-    }
-    setSelectedTrack(targetId);
-    setActiveEffectTool(tool);
-    setEffectsDialogOpen(true);
-    toast({ title: `${tool} inserted`, description: `Added to ${tracks.find(t => t.id === targetId)?.name || 'track'}` });
-  };
-
-  const handleNewSend = () => {
-    const sendTrack: StudioTrack = {
-      id: `send-${Date.now()}`,
-      name: `Send ${tracks.length + 1}`,
-      kind: 'aux',
-      type: 'aux',
-      instrument: 'aux',
-      notes: [],
-      volume: 0.7,
-      pan: 0,
-      muted: false,
-      solo: false,
-      lengthBars: 0,
-      startBar: 0,
-      source: 'user-created',
-      bpm: sessionSettings.bpm,
-      payload: createTrackPayload({ type: 'aux' as any }),
-      data: { send: true },
-      sendA: -60,
-      sendB: -60,
-    };
-    setTracks([...tracks, sendTrack]);
-    if (selectedTrack) {
-      setTracks(prev => prev.map(t => t.id === selectedTrack ? { ...t, data: { ...(t.data ?? {}), sends: [...((t.data as any)?.sends ?? []), { targetId: sendTrack.id, level: 0.5 }] } } : t));
-    }
-    setActiveView('arrangement');
-    setTimelineExpanded(true);
-    toast({ title: "Send Created", description: sendTrack.name });
-  };
-
-  const handleNewBus = () => {
-    const busTrack: StudioTrack = {
-      id: `bus-${Date.now()}`,
-      name: `Bus ${tracks.length + 1}`,
-      kind: 'aux',
-      type: 'aux',
-      instrument: 'aux',
-      notes: [],
-      volume: 0.7,
-      pan: 0,
-      muted: false,
-      solo: false,
-      lengthBars: 0,
-      startBar: 0,
-      source: 'user-created',
-      bpm: sessionSettings.bpm,
-      payload: createTrackPayload({ type: 'aux' as any }),
-      data: { bus: true },
-      sendA: -60,
-      sendB: -60,
-    };
-    setTracks([...tracks, busTrack]);
-    setActiveView('arrangement');
-    setTimelineExpanded(true);
-    toast({ title: "Bus Created", description: busTrack.name });
-  };
-
-  const handleInsertClip = (name: string, preferAudio = false) => {
-    if (!selectedTrack) {
-      toast({ title: "Select a track", description: "Choose a track before adding a clip." });
+  const handleChooseInstrument = (instrument: { value: string; label: string }) => {
+    const track = tracksRef.current.find((t) => t.id === selectedTrack);
+    if (!track || trackAudioUrl(track)) {
+      toast({ title: track ? `${track.name} is a recording` : 'Select a track first', description: 'Instruments play notes. Click a track that has notes, or make one with Create, New MIDI Track.' });
       return;
     }
-    const track = tracks.find(t => t.id === selectedTrack);
-    if (!track) return;
-    const type: ClipType = preferAudio || track.type === 'audio' || track.kind === 'audio' ? 'audio' : 'midi';
-    const clip = addClip(track.id, type, name, 4);
-    toast({ title: `${name} Added`, description: `${name} at bar ${clip.startBar}` });
+    setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, instrument: instrument.value } : t)));
+    toast({ title: instrument.label, description: `Now on ${track.name}` });
+  };
+
+  const handleEmptyClip = () => {
+    const track = tracksRef.current.find((t) => t.id === selectedTrack);
+    if (!track || trackAudioUrl(track)) {
+      toast({ title: 'Select a track for notes', description: 'An empty clip is somewhere to write notes.' });
+      return;
+    }
+    const bar = getCurrentBar();
+    const edit = addEmptyClip(track, (bar - 1) * 4, 16);
+    if (!edit) {
+      toast({ title: 'No room there', description: `${track.name} already has a clip in bars ${bar} to ${bar + 3}. Move the playhead to an empty spot.` });
+      return;
+    }
+    editClips(track.id, edit);
+    setActiveView('arrangement');
+    toast({ title: 'Empty clip added', description: `${track.name}, bars ${bar} to ${bar + 3}. Double-click it to write notes.` });
   };
 
   // Mix menu actions
-  const handleNormalize = () => {
-    if (!selectedTrack) {
-      toast({ title: 'Select a track', description: 'Choose a track to normalize', variant: 'destructive' });
+  const [trackBusy, setTrackBusy] = useState(false);
+  /** Runs one change on the selected track, as one undo step. */
+  const changeTrack = async (
+    change: (track: StudioTrack) => StudioTrack | null | Promise<StudioTrack | null>,
+    done: (track: StudioTrack) => { title: string; description?: string },
+    nothing: string,
+    apply = (next: StudioTrack) => setTracks((prev) => prev.map((t) => (t.id === next.id ? next : t))),
+    trackId = selectedTrack,
+  ) => {
+    const track = tracksRef.current.find((t) => t.id === trackId);
+    if (!track) {
+      toast({ title: 'Select a track first', description: 'Click its name in the timeline.' });
       return;
     }
-    setTracks(prev => prev.map(t => t.id === selectedTrack ? { ...t, volume: 0.8 } : t));
-    const track = tracks.find(t => t.id === selectedTrack);
-    toast({ title: 'Normalize', description: `${track?.name || 'Track'} volume normalized to 0dB` });
-  };
-
-  const handleReverse = () => {
-    if (!selectedTrack) {
-      toast({ title: 'Select a track', description: 'Choose a track to reverse', variant: 'destructive' });
-      return;
-    }
-    setTracks(prev => prev.map(t => {
-      if (t.id !== selectedTrack || !t.notes?.length) return t;
-      const maxStep = Math.max(...t.notes.map(n => n.step + (n.length || 1)));
-      const reversed = t.notes.map(n => ({ ...n, step: maxStep - n.step - (n.length || 1) }));
-      return { ...t, notes: reversed };
-    }));
-    toast({ title: 'Reverse', description: 'Notes reversed in selected track' });
-  };
-
-  const handleBounceToAudio = () => {
-    if (selectedTrack) {
-      const track = tracks.find(t => t.id === selectedTrack);
-      if (track) {
-        const bounced: StudioTrack = {
-          ...track,
-          id: `track-${Date.now()}`,
-          name: `${track.name} (Bounced)`,
-          kind: 'audio',
-          type: 'audio',
-        };
-        setTracks([...tracks, bounced]);
-        toast({ title: "Bounced", description: `${track.name} bounced to audio` });
+    if (trackBusy) return;
+    setTrackBusy(true);
+    try {
+      const next = await change(track);
+      if (!next) toast({ title: 'Nothing changed', description: nothing });
+      else if (tracksRef.current.find((t) => t.id === track.id) !== track) stillWorking();
+      else {
+        apply(next);
+        toast(done(track));
       }
+    } catch (err) {
+      toast({ title: 'That did not work', description: String((err as Error)?.message ?? err), variant: 'destructive' });
+    } finally {
+      setTrackBusy(false);
     }
   };
+  const EMPTY = 'The track is empty.';
 
+  const handleNormalize = () => changeTrack((t) => normalizeTrack(t, storeBpm),
+    (t) => ({ title: 'Normalized', description: `The loudest moment of ${t.name} is now at full level.` }), EMPTY);
+  const handleReverse = () => changeTrack((t) => reverseTrack(t, storeBpm),
+    (t) => ({ title: 'Reversed', description: `${t.name} now plays backwards.` }), EMPTY);
+  const handleFade = (end: 'in' | 'out') => changeTrack(async (t) => fadeTrack(t, end, await clipTimeOf(t, storeBpm)),
+    (t) => ({ title: end === 'in' ? 'Fade in added' : 'Fade out added', description: `One bar, on ${t.name}.` }), EMPTY);
+
+  const handleBounceToAudio = (trackId = selectedTrack) => changeTrack((t) => bounceTrack(t, tracksRef.current, storeBpm),
+    (t) => ({ title: 'Bounced to audio', description: `${t.name} is muted, and its sound is on a new track.` }), EMPTY,
+    (audio) => {
+      setTracks((prev) => prev.flatMap((t) => (t.id === trackId ? [{ ...t, muted: true }, audio] : [t])));
+      setSelectedTrack(audio.id);
+    }, trackId);
+  const handleFreezeTrack = (trackId = selectedTrack) => (isFrozen(tracksRef.current.find((t) => t.id === trackId))
+    ? changeTrack(unfreezeTrack, (t) => ({ title: 'Unfrozen', description: `${t.name} can be edited again.` }), EMPTY, undefined, trackId)
+    : changeTrack((t) => freezeTrack(t, tracksRef.current, storeBpm),
+      (t) => ({ title: 'Frozen', description: `${t.name} is now a recording of itself. Unfreeze it to edit it again.` }), EMPTY, undefined, trackId));
+  const handleFlattenTrack = () => changeTrack(flattenTrack,
+    (t) => ({ title: 'Flattened', description: `${t.name} is audio for good now.` }), 'Freeze the track first. Flatten then keeps only its sound.');
+
+  const openGroupDialog = () => {
+    if (tracks.length < 2) {
+      toast({ title: 'A group needs two tracks', description: 'Add another track first.' });
+      return;
+    }
+    setGroupDraft({ name: '', ids: selectedTrack ? [selectedTrack] : [] });
+  };
   const handleGroupTracks = () => {
-    if (!selectedTrack) {
-      toast({ title: 'No Selection', description: 'Select tracks to group', variant: 'destructive' });
-      return;
-    }
-    const groupId = `group-${Date.now()}`;
-    setTracks(prev => prev.map(t => t.id === selectedTrack ? { ...t, data: { ...((t.data as any) || {}), groupId } } : t));
-    toast({ title: 'Group Created', description: `Track added to group ${groupId.slice(-4)}` });
+    if (!groupDraft || groupDraft.ids.length < 2) return;
+    setTracks((prev) => groupTracks(prev, groupDraft.ids, groupDraft.name));
+    toast({ title: `${groupDraft.name.trim() || 'Group'}: ${groupDraft.ids.length} tracks`, description: 'Mute, solo or turn one down and the rest follow.' });
+    setGroupDraft(null);
   };
-
+  const selectedGroup = groupOf(tracks.find((t) => t.id === selectedTrack));
   const handleUngroupTracks = () => {
-    if (!selectedTrack) {
-      toast({ title: 'No Selection', description: 'Select a grouped track to ungroup', variant: 'destructive' });
-      return;
-    }
-    setTracks(prev => prev.map(t => {
-      if (t.id !== selectedTrack) return t;
-      const data = { ...((t.data as any) || {}) };
-      delete data.groupId;
-      return { ...t, data };
-    }));
-    toast({ title: 'Ungrouped', description: 'Track removed from group' });
-  };
-
-  const handleFadeIn = () => {
-    if (!selectedTrack) {
-      toast({ title: "Select a track", description: "Choose a track to apply fade in" });
-      return;
-    }
-    // Apply fade in to selected track's clips
-    setClips(prev => prev.map(clip => 
-      clip.trackId === selectedTrack ? { ...clip, fadeIn: 0.5 } : clip
-    ));
-    toast({ title: "Fade In Applied", description: "0.5s fade in added to track clips" });
-  };
-
-  const handleFadeOut = () => {
-    if (!selectedTrack) {
-      toast({ title: "Select a track", description: "Choose a track to apply fade out" });
-      return;
-    }
-    // Apply fade out to selected track's clips
-    setClips(prev => prev.map(clip => 
-      clip.trackId === selectedTrack ? { ...clip, fadeOut: 0.5 } : clip
-    ));
-    toast({ title: "Fade Out Applied", description: "0.5s fade out added to track clips" });
-  };
-
-  const handleFreezeTrack = () => {
-    if (!selectedTrack) {
-      toast({ title: "Select a track", description: "Choose a track to freeze" });
-      return;
-    }
-    const track = tracks.find(t => t.id === selectedTrack);
-    if (track) {
-      setTracks(tracks.map(t => t.id === selectedTrack ? { ...t, frozen: true } : t));
-      toast({ title: "Track Frozen", description: `${track.name} frozen - effects rendered to audio` });
-    }
-  };
-
-  const handleFlattenTrack = () => {
-    if (!selectedTrack) {
-      toast({ title: "Select a track", description: "Choose a track to flatten" });
-      return;
-    }
-    const track = tracks.find(t => t.id === selectedTrack);
-    if (track) {
-      // Flatten merges all clips into one and removes automation
-      toast({ title: "Track Flattened", description: `${track.name} flattened - clips merged` });
-    }
-  };
-
-  const handleClickTrackSettings = () => {
-    setShowMetronomeSettings(true);
-    toast({ title: "Click Track Settings", description: "Opening metronome settings..." });
+    if (!selectedGroup) return;
+    setTracks((prev) => ungroupTracks(prev, selectedGroup.id));
+    toast({ title: 'Ungrouped', description: `The tracks in ${selectedGroup.name} are on their own again.` });
   };
 
   const handleSoloAll = () => {
@@ -3272,26 +2661,6 @@ export default function UnifiedStudioWorkspace() {
     });
   };
 
-  const handleToggleGrid = () => {
-    setShowGrid((prev) => {
-      const next = !prev;
-      toast({ title: 'Grid', description: next ? 'Shown' : 'Hidden' });
-      return next;
-    });
-  };
-
-  const handleZoomIn = () => {
-    setZoom(z => Math.min(100, z + 5));
-  };
-
-  const handleZoomOut = () => {
-    setZoom(z => Math.max(10, z - 5));
-  };
-
-  const handleZoomToFit = () => {
-    setZoom(50);
-  };
-
   const handleToggleFullScreen = async () => {
     try {
       if (!document.fullscreenElement) {
@@ -3309,7 +2678,10 @@ export default function UnifiedStudioWorkspace() {
   // Window menu actions
   const handleResetLayout = () => {
     setActiveView('arrangement');
-    toast({ title: "Layout Reset", description: "Default layout restored" });
+    setInstrumentsExpanded(false);
+    setShowSampleBrowser(false);
+    setShowInspector(false);
+    toast({ title: 'Layout reset' });
   };
 
   // Tools menu actions
@@ -3320,16 +2692,8 @@ export default function UnifiedStudioWorkspace() {
     setMetronomeEnabled(newState);
     toast({ 
       title: newState ? "Metronome On" : "Metronome Off", 
-      description: newState ? "Click track will play during playback" : "Click track disabled" 
+      description: newState ? "Clicks when you press Play" : undefined
     });
-  };
-
-  const handleShowKeyboardShortcuts = () => {
-    setShowKeyboardShortcuts(true);
-  };
-
-  const handleShowAbout = () => {
-    setShowAboutDialog(true);
   };
 
   const handleMusicGenerated = (_audioUrl: string, metadata: any) => {
@@ -3371,119 +2735,6 @@ export default function UnifiedStudioWorkspace() {
     }
     setShowLyricsFocus(false);
   };
-
-  const handleRecordingLatencyMeasured = useCallback((latencyMs: number) => {
-    const bounded = Math.max(0, Math.min(500, Math.round(latencyMs || 0)));
-    setRecordingLatencyCompensationMs(bounded);
-
-    try {
-      const raw = localStorage.getItem(STUDIO_BOUNCE_SETTINGS_KEY);
-      const parsed = raw ? JSON.parse(raw) as Record<string, unknown> : {};
-      localStorage.setItem(STUDIO_BOUNCE_SETTINGS_KEY, JSON.stringify({
-        ...parsed,
-        latencyCompensationMs: bounded,
-      }));
-    } catch {
-      // non-blocking persistence
-    }
-  }, []);
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STUDIO_BOUNCE_SETTINGS_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<{ latencyCompensationMs: number }>;
-      if (typeof parsed.latencyCompensationMs === 'number') {
-        setRecordingLatencyCompensationMs(Math.max(0, Math.min(500, Math.round(parsed.latencyCompensationMs))));
-      }
-    } catch {
-      // ignore invalid persisted bounce settings
-    }
-  }, []);
-
-  const selectedTrackEntity = useMemo(
-    () => (tracks as StudioTrack[]).find((t) => t.id === selectedTrack) || (tracks as StudioTrack[])[0] || null,
-    [tracks, selectedTrack],
-  );
-
-  const freezeWindowTracks = useMemo(() => {
-    const secondsPerBeat = 60 / Math.max(1, tempo || 120);
-    return (tracks as StudioTrack[]).map((track) => {
-      const trackAny = track as any;
-      const payload = trackAny.payload || {};
-      const startBar = typeof trackAny.startBar === 'number' ? trackAny.startBar : 0;
-
-      return {
-        id: track.id,
-        name: track.name,
-        audioUrl: track.audioUrl || payload.audioUrl,
-        volume: typeof track.volume === 'number' ? track.volume : 0.8,
-        pan: typeof track.pan === 'number' ? track.pan : 0,
-        startTimeSeconds:
-          typeof trackAny.startTimeSeconds === 'number'
-            ? trackAny.startTimeSeconds
-            : startBar * 4 * secondsPerBeat,
-        trimStartSeconds: typeof payload.trimStartSeconds === 'number' ? payload.trimStartSeconds : undefined,
-        trimEndSeconds: typeof payload.trimEndSeconds === 'number' ? payload.trimEndSeconds : undefined,
-        latencyCompensationMs:
-          typeof payload.latencyCompensationMs === 'number'
-            ? payload.latencyCompensationMs
-            : recordingLatencyCompensationMs,
-        effects: trackAny.effects,
-        notes: track.notes,
-        clips: trackAny.clips,
-      };
-    });
-  }, [tracks, tempo, recordingLatencyCompensationMs]);
-
-  const handleWindowTakeReady = useCallback((take: { trackId: string; audioUrl: string }) => {
-    if (!take?.trackId || !take?.audioUrl) return;
-
-    setTracks((prev) =>
-      prev.map((track) => {
-        if (track.id !== take.trackId) return track;
-        const payload = (track as any).payload || {};
-        return {
-          ...track,
-          type: 'audio',
-          kind: 'audio',
-          audioUrl: take.audioUrl,
-          payload: {
-            ...payload,
-            audioUrl: take.audioUrl,
-            latencyCompensationMs: recordingLatencyCompensationMs,
-          },
-        } as StudioTrack;
-      }),
-    );
-    toast({ title: 'Take Imported', description: 'Recorded take attached to track for editing and bounce.' });
-  }, [setTracks, recordingLatencyCompensationMs, toast]);
-
-  const handleWindowTrackFrozen = useCallback((trackId: string, frozenAudioUrl: string) => {
-    setTracks((prev) =>
-      prev.map((track) => {
-        if (track.id !== trackId) return track;
-        const payload = (track as any).payload || {};
-        return {
-          ...track,
-          frozen: true,
-          audioUrl: frozenAudioUrl,
-          payload: {
-            ...payload,
-            audioUrl: frozenAudioUrl,
-          },
-        } as StudioTrack;
-      }),
-    );
-  }, [setTracks]);
-
-  const handleWindowTrackUnfrozen = useCallback((trackId: string) => {
-    setTracks((prev) => prev.map((track) => (track.id === trackId ? ({ ...(track as any), frozen: false } as StudioTrack) : track)));
-  }, [setTracks]);
-
-  const handleWindowBounceComplete = useCallback((url: string) => {
-    toast({ title: 'Bounce Ready', description: `Rendered bounce available: ${url.slice(0, 42)}...` });
-  }, [toast]);
 
   // Mobile Layout - Simplified UI for touch devices
   if (isMobile) {
@@ -3582,23 +2833,17 @@ export default function UnifiedStudioWorkspace() {
   // Desktop Layout - Full featured UI
   return (
     <WindowManagerProvider>
-    <div className="h-full w-full flex flex-col bg-black astutely-app astutely-scanlines astutely-grid-bg astutely-scrollbar overflow-visible">
+    <div className="h-full w-full flex flex-col bg-black astutely-app astutely-scanlines astutely-grid-bg astutely-scrollbar overflow-visible isolate">
       {/* Floating Window Renderer — renders all open draggable windows */}
       <React.Suspense fallback={null}>
         <StudioWindowRenderer
           getProjectData={buildProjectData}
           onProjectLoaded={(data) => { applyProjectData(data); pushProjectCheckpoint('restore'); }}
-          recordingTrackId={selectedTrackEntity?.id}
-          recordingTrackName={selectedTrackEntity?.name || 'Track'}
-          currentBeat={position}
-          onTakeReady={handleWindowTakeReady}
-          onRecordingLatencyMeasured={handleRecordingLatencyMeasured}
-          freezeTracks={freezeWindowTracks}
-          freezeBpm={tempo}
-          freezeTotalBeats={Math.max(64, Math.ceil(playheadPosition || 64))}
-          onTrackFrozen={handleWindowTrackFrozen}
-          onTrackUnfrozen={handleWindowTrackUnfrozen}
-          onBounceComplete={handleWindowBounceComplete}
+          slicerBpm={tempo}
+          freezeTracks={tracks as StudioTrack[]}
+          freezeBusy={trackBusy}
+          onFreezeTrack={(id) => void handleFreezeTrack(id)}
+          onBounceTrack={(id) => void handleBounceToAudio(id)}
         />
       </React.Suspense>
       {recovery && (
@@ -3660,7 +2905,6 @@ export default function UnifiedStudioWorkspace() {
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel">
                 <button onClick={menuAction(handleNewProject)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>New Project</span>
-                  <span className="text-xs text-cyan-400">Ctrl+N</span>
                 </button>
                 <button onClick={menuAction(() => setShowProjectsDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Open Project...</span>
@@ -3683,7 +2927,6 @@ export default function UnifiedStudioWorkspace() {
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(() => setActiveView('song-uploader'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Import Audio...</span>
-                  <span className="text-xs text-cyan-400">Ctrl+I</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(handleExport)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
@@ -3708,24 +2951,18 @@ export default function UnifiedStudioWorkspace() {
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(handleCut)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Cut</span>
-                  <span className="text-xs text-cyan-400">Ctrl+X</span>
                 </button>
                 <button onClick={menuAction(handleCopy)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Copy</span>
-                  <span className="text-xs text-cyan-400">Ctrl+C</span>
                 </button>
                 <button onClick={menuAction(handlePaste)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Paste</span>
-                  <span className="text-xs text-cyan-400">Ctrl+V</span>
                 </button>
-                <button onClick={menuAction(handleDelete)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(handleDuplicate)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Duplicate</span>
+                </button>
+                <button onClick={menuAction(handleDelete)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Delete</span>
-                  <span className="text-xs text-cyan-400">Del</span>
-                </button>
-                <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleSelectAll)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>Select All</span>
-                  <span className="text-xs text-cyan-400">Ctrl+A</span>
                 </button>
               </div>
               )}
@@ -3736,75 +2973,60 @@ export default function UnifiedStudioWorkspace() {
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel">
                 <button onClick={menuAction(() => setActiveView('arrangement'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'arrangement' ? '✓' : '  '} Arrangement</span>
-                  <span className="text-xs text-cyan-400">F1</span>
+                  <span className="text-xs text-cyan-400">4</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('beat-lab'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'beat-lab' ? '✓' : '  '} Beat Lab</span>
-                  <span className="text-xs text-cyan-400">F2</span>
+                  <span className="text-xs text-cyan-400">1</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('piano-roll'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'piano-roll' ? '✓' : '  '} Piano Roll</span>
-                  <span className="text-xs text-cyan-400">F3</span>
+                  <span className="text-xs text-cyan-400">2</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('mixer'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'mixer' ? '✓' : '  '} Mixer</span>
-                  <span className="text-xs text-cyan-400">F4</span>
+                  <span className="text-xs text-cyan-400">3</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(() => navigate('/studio/ai'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Astutely AI</span>
-                  <span className="text-xs text-cyan-400">F5</span>
                 </button>
                 <button onClick={menuAction(() => navigate('/studio/ai?tool=codebeat'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Codebeat</span>
-                  <span className="text-xs text-cyan-400">F6</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('lyrics'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'lyrics' ? '✓' : '  '} Lyrics</span>
-                  <span className="text-xs text-cyan-400">F7</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('audio-tools'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'audio-tools' ? '✓' : '  '} Audio Tools</span>
-                  <span className="text-xs text-cyan-400">F8</span>
                 </button>
                 <button onClick={menuAction(() => setActiveView('song-uploader'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{activeView === 'song-uploader' ? '✓' : '  '} Upload</span>
-                  <span className="text-xs text-cyan-400">F9</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(() => setInstrumentsExpanded(!instrumentsExpanded))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{instrumentsExpanded ? '✓' : '  '} Instrument Library</span>
-                  <span className="text-xs text-cyan-400">Ctrl+1</span>
                 </button>
                 <button onClick={menuAction(() => { setShowSampleBrowser(!showSampleBrowser); toast({ title: showSampleBrowser ? "Sample Browser Hidden" : "Sample Browser Shown" }); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{showSampleBrowser ? '✓' : '  '} Sample Browser</span>
-                  <span className="text-xs text-cyan-400">Ctrl+2</span>
                 </button>
                 <button onClick={menuAction(() => { setShowInspector(!showInspector); toast({ title: showInspector ? "Inspector Hidden" : "Inspector Shown" }); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{showInspector ? '✓' : '  '} Inspector</span>
-                  <span className="text-xs text-cyan-400">Ctrl+3</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleZoomIn)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => timelineZoomRef.current?.('in'))} disabled={activeView !== 'arrangement'} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Zoom In</span>
-                  <span className="text-xs text-cyan-400">Ctrl++</span>
                 </button>
-                <button onClick={menuAction(handleZoomOut)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => timelineZoomRef.current?.('out'))} disabled={activeView !== 'arrangement'} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Zoom Out</span>
-                  <span className="text-xs text-cyan-400">Ctrl+-</span>
                 </button>
-                <button onClick={menuAction(handleZoomToFit)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => timelineZoomRef.current?.('fit'))} disabled={activeView !== 'arrangement'} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Zoom to Fit</span>
-                  <span className="text-xs text-cyan-400">Ctrl+0</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <button onClick={menuAction(handleToggleFullScreen)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Full Screen</span>
                   <span className="text-xs text-cyan-400">F11</span>
-                </button>
-                <button onClick={menuAction(() => { setFocusModeEnabled(!focusModeEnabled); toast({ title: focusModeEnabled ? "Focus Mode Off" : "Focus Mode On", description: focusModeEnabled ? "UI elements restored" : "Distraction-free mode enabled" }); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>{focusModeEnabled ? '✓' : '  '} Focus Mode</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+F</span>
                 </button>
               </div>
               )}
@@ -3817,42 +3039,23 @@ export default function UnifiedStudioWorkspace() {
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel">
                 <button onClick={menuAction(handleNewMIDITrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>New MIDI Track</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+T</span>
                 </button>
                 <button onClick={menuAction(handleNewAudioTrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>New Audio Track</span>
-                  <span className="text-xs text-cyan-400">Ctrl+T</span>
                 </button>
                 <button onClick={menuAction(handleNewInstrumentTrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
                   New Instrument Track
                 </button>
-                <button onClick={menuAction(handleNewReturnTrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  New Return Track
+                <div className="border-t border-cyan-500/30 my-1"></div>
+                <button onClick={menuAction(() => setActiveView('mixer'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>EQ and Effects...</span>
+                </button>
+                <button onClick={menuAction(() => setInstrumentsExpanded(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Choose Instrument...</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(() => handleInsertEffect('EQ', 'audio'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Insert Audio Effect...
-                </button>
-                <button onClick={menuAction(() => handleInsertEffect('Compressor', 'midi'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Insert MIDI Effect...
-                </button>
-                <button onClick={menuAction(() => handleInsertEffect('Reverb', 'midi'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Insert Instrument...
-                </button>
-                <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleNewSend)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  New Send
-                </button>
-                <button onClick={menuAction(handleNewBus)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  New Bus
-                </button>
-                <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(() => handleInsertClip('Empty Clip'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(handleEmptyClip)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Empty Clip</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+M</span>
-                </button>
-                <button onClick={menuAction(() => handleInsertClip('Recording Clip', true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Recording Clip
                 </button>
               </div>
               )}
@@ -3863,30 +3066,25 @@ export default function UnifiedStudioWorkspace() {
               <Button variant="ghost" size="sm" className="astutely-button" onClick={() => setOpenMenu(openMenu === 'arrange' ? null : 'arrange')}>Arrange ▼</Button>
               {openMenu === 'arrange' && (
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel">
-                <button onClick={menuAction(() => { setTimeDialogMode('insert'); setShowInsertTimeDialog(true); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => openTimeDialog('insert'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Insert Time...</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+I</span>
                 </button>
-                <button onClick={menuAction(() => { setTimeDialogMode('delete'); setShowInsertTimeDialog(true); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => openTimeDialog('delete'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Delete Time...</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+Del</span>
                 </button>
-                <button onClick={menuAction(() => { setTimeDialogMode('duplicate'); setShowInsertTimeDialog(true); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => openTimeDialog('duplicate'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Duplicate Time...</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+D</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleLoopSelection)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>Loop Selection</span>
-                  <span className="text-xs text-cyan-400">Ctrl+L</span>
+                <button onClick={menuAction(() => handleSetLoopLength(4))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Loop 4 Bars Here</span>
                 </button>
-                <button onClick={menuAction(() => handleSetLoopLength(4))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Set Loop Length...
+                <button onClick={menuAction(() => openTimeDialog('loop'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Set Loop Length...</span>
                 </button>
                 <div className="border-t border-gray-700 my-1"></div>
                 <button onClick={menuAction(handleAddMarker)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Add Marker</span>
-                  <span className="text-xs text-cyan-400">M</span>
                 </button>
                 <button onClick={menuAction(() => setShowMarkerListDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
                   Marker List...
@@ -3894,24 +3092,16 @@ export default function UnifiedStudioWorkspace() {
                 <div className="border-t border-gray-700 my-1"></div>
                 <button onClick={menuAction(handleSnapToGrid)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{snapToGridEnabled ? '✓' : '  '} Snap to Grid</span>
-                  <span className="text-xs text-cyan-400">Ctrl+G</span>
-                </button>
-                <button onClick={menuAction(handleToggleGrid)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>{showGrid ? '✓' : '  '} Show Grid</span>
-                  <span className="text-xs text-cyan-400">G</span>
-                </button>
-                <button onClick={menuAction(() => setShowGridSettingsDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Grid Settings...
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(() => setShowTempoMapDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Tempo Map...
+                <button onClick={menuAction(() => setShowGridDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Grid... ({grid.size === 'auto' ? 'auto' : grid.size}{grid.triplet ? ' triplet' : ''})</span>
                 </button>
-                <button onClick={menuAction(() => setShowTimeSignatureDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Time Signature...
+                <button onClick={menuAction(() => setShowTempoMapDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
+                  Tempo...
                 </button>
                 <button onClick={menuAction(() => setShowKeySignatureDialog(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Key Signature...
+                  Key...
                 </button>
               </div>
               )}
@@ -3922,41 +3112,36 @@ export default function UnifiedStudioWorkspace() {
               <Button variant="ghost" size="sm" className="astutely-button" onClick={() => setOpenMenu(openMenu === 'mix' ? null : 'mix')}>Mix ▼</Button>
               {openMenu === 'mix' && (
               <div className="absolute top-full left-0 bg-black/90 backdrop-blur-md border border-cyan-500/40 rounded-lg shadow-[0_0_30px_rgba(6,182,212,0.3)] w-56 z-[9999] astutely-panel">
-                <button onClick={menuAction(handleNormalize)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => void handleNormalize())} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Normalize</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+N</span>
                 </button>
-                <button onClick={menuAction(handleReverse)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => void handleReverse())} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Reverse</span>
-                  <span className="text-xs text-cyan-400">Ctrl+R</span>
                 </button>
-                <button onClick={menuAction(handleFadeIn)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Fade In
+                <button onClick={menuAction(() => void handleFade('in'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Fade In</span>
                 </button>
-                <button onClick={menuAction(handleFadeOut)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Fade Out
+                <button onClick={menuAction(() => void handleFade('out'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Fade Out</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleBounceToAudio)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(() => void handleBounceToAudio())} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Bounce to Audio</span>
-                  <span className="text-xs text-cyan-400">Ctrl+B</span>
                 </button>
-                <button onClick={menuAction(handleFreezeTrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Freeze Track
+                <button onClick={menuAction(() => void handleFreezeTrack())} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>{isFrozen(tracks.find((t) => t.id === selectedTrack)) ? 'Unfreeze Track' : 'Freeze Track'}</span>
                 </button>
-                <button onClick={menuAction(handleFlattenTrack)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Flatten Track
-                </button>
-                <div className="border-t border-cyan-500/30 my-1"></div>
-                <button onClick={menuAction(handleGroupTracks)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>Group Tracks</span>
-                  <span className="text-xs text-cyan-400">Ctrl+G</span>
-                </button>
-                <button onClick={menuAction(handleUngroupTracks)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  <span>Ungroup Tracks</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Shift+G</span>
+                <button onClick={menuAction(() => void handleFlattenTrack())} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Flatten Track</span>
                 </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
+                <button onClick={menuAction(openGroupDialog)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Group Tracks...</span>
+                </button>
+                <button onClick={menuAction(handleUngroupTracks)} disabled={!selectedGroup} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Ungroup</span>
+                </button>
+                <div className="border-t border-cyan-500/20 my-1"></div>
                 <button onClick={menuAction(handleSoloAll)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
                   Solo All Tracks
                 </button>
@@ -3991,10 +3176,9 @@ export default function UnifiedStudioWorkspace() {
                 </button>
                 <button onClick={menuAction(handleMetronome)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>{metronomeEnabled ? '✓' : '  '} Metronome</span>
-                  <span className="text-xs text-cyan-400">C</span>
                 </button>
-                <button onClick={menuAction(handleClickTrackSettings)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Click Track Settings...
+                <button onClick={menuAction(() => setShowMetronomeSettings(true))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>Metronome Settings...</span>
                 </button>
                 <button onClick={menuAction(() => { setShowAudioDetector(true); })} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
                   Spectrum / Chord / BPM Detector
@@ -4003,7 +3187,6 @@ export default function UnifiedStudioWorkspace() {
                 <div className="px-4 py-1 text-xs text-cyan-400 font-semibold uppercase tracking-wider">Window</div>
                 <button onClick={menuAction(handleResetLayout)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
                   <span>Reset Layout</span>
-                  <span className="text-xs text-cyan-400">Ctrl+Alt+R</span>
                 </button>
                 <button onClick={menuAction(() => setInstrumentsExpanded(!instrumentsExpanded))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
                   {instrumentsExpanded ? '✓' : '  '} Show Instrument Library
@@ -4012,20 +3195,14 @@ export default function UnifiedStudioWorkspace() {
                   <span>Full Screen</span>
                   <span className="text-xs text-cyan-400">F11</span>
                 </button>
-                <button onClick={menuAction(() => setFocusModeEnabled(!focusModeEnabled))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  {focusModeEnabled ? '✓' : '  '} Focus Mode
-                </button>
                 <div className="border-t border-cyan-500/30 my-1"></div>
                 <div className="px-4 py-1 text-xs text-cyan-400 font-semibold uppercase tracking-wider">Help</div>
-                <button onClick={menuAction(handleShowKeyboardShortcuts)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item">
+                <button onClick={menuAction(showKeyboardShortcuts)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
                   <span>Keyboard Shortcuts</span>
                   <span className="text-xs text-cyan-400">?</span>
                 </button>
-                <button onClick={menuAction(() => window.open('/docs', '_blank'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  Documentation
-                </button>
-                <button onClick={menuAction(handleShowAbout)} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer bg-transparent border-none text-cyan-100 astutely-menu-item">
-                  About CodedSwitch
+                <button onClick={menuAction(() => window.open('/about', '_blank', 'noopener'))} className="w-full text-left px-4 py-2 hover:bg-cyan-500/20 text-sm cursor-pointer flex items-center justify-between bg-transparent border-none text-cyan-100 astutely-menu-item disabled:opacity-40 disabled:cursor-default">
+                  <span>About CodedSwitch</span>
                 </button>
               </div>
               )}
@@ -4377,9 +3554,8 @@ export default function UnifiedStudioWorkspace() {
           <React.Suspense fallback={<TabLoadingFallback />}>
             <InstrumentLibrary 
               onClose={() => setInstrumentsExpanded(false)}
-              onInstrumentSelect={(instrument) => {
-                toast({ title: 'Instrument Loaded', description: instrument.name });
-              }}
+              current={tracks.find((t) => t.id === selectedTrack)?.instrument}
+              onInstrumentSelect={handleChooseInstrument}
             />
           </React.Suspense>
         )}
@@ -4446,6 +3622,9 @@ export default function UnifiedStudioWorkspace() {
                 </div>
               )}
               <DawArrangementView
+                selectedTrackId={selectedTrack}
+                onSelectTrack={setSelectedTrack}
+                zoomRef={timelineZoomRef}
                 onOpenEditor={(trackId, view) => {
                   setSelectedTrack(trackId);
                   setActiveView(view ?? 'piano-roll');
@@ -4460,6 +3639,7 @@ export default function UnifiedStudioWorkspace() {
                 canUndo={trackHistory.length > 0}
                 canRedo={trackFuture.length > 0}
                 snap={snapToGridEnabled}
+                grid={grid}
                 renderEditor={(trackId) => renderPianoRoll(trackId, true)}
               />
             </div>
@@ -4607,8 +3787,9 @@ export default function UnifiedStudioWorkspace() {
 
       {/* Floating/Overlay Components */}
 
-      {showMusicGen && (
-        <div className="fixed inset-0 bg-black/70 z-[60] flex flex-col items-center p-4">
+      {/* Over the studio's bars, which hid its Close button; under menus and dialogs (z-50), so its lists open. */}
+      {showMusicGen && createPortal(
+        <div className="fixed inset-0 bg-black/70 z-[48] flex flex-col items-center p-4">
           <div className="w-full max-w-5xl flex justify-end shrink-0 mb-2">
             <Button
               onClick={() => setShowMusicGen(false)}
@@ -4626,7 +3807,8 @@ export default function UnifiedStudioWorkspace() {
               </React.Suspense>
             </ErrorBoundary>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {showLyricsFocus && (
@@ -4637,8 +3819,6 @@ export default function UnifiedStudioWorkspace() {
         />
         </React.Suspense>
       )}
-
-      {renderWaveformEditor()}
 
       {/* Workflow Selector Modal */}
       <Dialog open={showWorkflowSelector} onOpenChange={setShowWorkflowSelector}>
@@ -4651,30 +3831,6 @@ export default function UnifiedStudioWorkspace() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={effectsDialogOpen} onOpenChange={setEffectsDialogOpen}>
-        <DialogContent className="max-w-[95vw] md:max-w-4xl bg-gray-900 border border-gray-700">
-          <DialogTitle className="sr-only">Audio Effects</DialogTitle>
-          {activeEffectTool === 'EQ' && (
-            <EQPlugin
-              audioUrl={tracks.find((t) => t.id === selectedTrack)?.audioUrl}
-              onClose={() => setEffectsDialogOpen(false)}
-            />
-          )}
-          {activeEffectTool === 'Compressor' && (
-            <CompressorPlugin
-              audioUrl={tracks.find((t) => t.id === selectedTrack)?.audioUrl}
-              onClose={() => setEffectsDialogOpen(false)}
-            />
-          )}
-          {activeEffectTool === 'NoiseGate' && (
-            <NoiseGatePlugin
-              audioUrl={tracks.find((t) => t.id === selectedTrack)?.audioUrl}
-              onClose={() => setEffectsDialogOpen(false)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
       {/* Insert/Delete/Duplicate Time Dialog */}
       <Dialog open={showInsertTimeDialog} onOpenChange={setShowInsertTimeDialog}>
         <DialogContent className="max-w-md bg-gray-900 border border-gray-700">
@@ -4682,7 +3838,11 @@ export default function UnifiedStudioWorkspace() {
             {timeDialogMode === 'insert' && 'Insert Time'}
             {timeDialogMode === 'delete' && 'Delete Time'}
             {timeDialogMode === 'duplicate' && 'Duplicate Time'}
+            {timeDialogMode === 'loop' && 'Loop Length'}
           </DialogTitle>
+          <p className="text-sm text-gray-400">
+            {{ insert: 'Adds empty bars', delete: 'Cuts out bars', duplicate: 'Repeats bars', loop: 'Loops' }[timeDialogMode]} from bar {getCurrentBar()}, where the playhead is.
+          </p>
           <div className="space-y-3">
             <label className="text-sm text-gray-300 flex items-center justify-between">
               Bars
@@ -4703,51 +3863,55 @@ export default function UnifiedStudioWorkspace() {
                 {timeDialogMode === 'insert' && 'Insert'}
                 {timeDialogMode === 'delete' && 'Delete'}
                 {timeDialogMode === 'duplicate' && 'Duplicate'}
+                {timeDialogMode === 'loop' && 'Loop'}
               </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* Grid Settings Dialog */}
-      <Dialog open={showGridSettingsDialog} onOpenChange={setShowGridSettingsDialog}>
-        <DialogContent className="max-w-md bg-gray-900 border border-gray-700">
-          <DialogTitle className="text-lg font-bold text-white mb-2">Grid Settings</DialogTitle>
-          <div className="space-y-4">
-            <label className="text-sm text-gray-300 flex items-center justify-between">
-              Division
-              <select
-                value={gridDivisionDraft}
-                onChange={(e) => setGridDivisionDraft(e.target.value as GridSettings['division'])}
-                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white ml-2"
-              >
-                {gridDivisions.map((div) => (
-                  <option key={div} value={div}>
-                    {div}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-300">Triplet Grid</span>
-              <Switch checked={gridTripletDraft} onCheckedChange={setGridTripletDraft} />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setShowGridSettingsDialog(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" onClick={handleSaveGridSettings}>
-                Save
-              </Button>
-            </div>
-          </div>
+      <Dialog open={showGridDialog} onOpenChange={setShowGridDialog}>
+        <DialogContent className="max-w-sm bg-gray-900 border border-gray-700">
+          <DialogTitle className="text-lg font-bold text-white">Grid</DialogTitle>
+          <label className="text-sm text-gray-300 flex items-center justify-between">
+            Size
+            <select value={grid.size} onChange={(e) => setGrid({ ...grid, size: e.target.value as Grid['size'] })}
+              className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white">
+              {Object.keys(GRID_SIZES).map((size) => <option key={size} value={size}>{size === 'auto' ? 'Auto (follows the zoom)' : size}</option>)}
+            </select>
+          </label>
+          <label className="text-sm text-gray-300 flex items-center justify-between">
+            Triplets (three in the time of two)
+            <input type="checkbox" checked={grid.triplet} disabled={grid.size === '1 bar'} onChange={(e) => setGrid({ ...grid, triplet: e.target.checked })} />
+          </label>
+          <p className="text-xs text-gray-500">Clips on the timeline snap to this. In the piano roll, choose triplets under SNAP.</p>
         </DialogContent>
       </Dialog>
 
-      {/* Tempo Map Dialog */}
+      <Dialog open={!!groupDraft} onOpenChange={(open) => { if (!open) setGroupDraft(null); }}>
+        <DialogContent className="max-w-sm bg-gray-900 border border-gray-700">
+          <DialogTitle className="text-lg font-bold text-white">Group tracks</DialogTitle>
+          <p className="text-sm text-gray-400">Mute, solo or turn one down and the whole group follows.</p>
+          <Input aria-label="Group name" placeholder="Name, like Drums" maxLength={40} value={groupDraft?.name ?? ''}
+            onChange={(e) => setGroupDraft((d) => d && { ...d, name: e.target.value })} className="bg-gray-800 border-gray-700 text-white" />
+          <div className="max-h-60 overflow-y-auto space-y-1">
+            {tracks.map((t) => (
+              <label key={t.id} className="flex items-center gap-2 text-sm text-gray-200">
+                <input type="checkbox" checked={!!groupDraft?.ids.includes(t.id)} onChange={(e) => setGroupDraft((d) => d && {
+                  ...d, ids: e.target.checked ? [...d.ids, t.id] : d.ids.filter((id) => id !== t.id),
+                })} />
+                <span className="truncate">{t.name}</span>
+              </label>
+            ))}
+          </div>
+          <Button size="sm" disabled={(groupDraft?.ids.length ?? 0) < 2} onClick={handleGroupTracks}>Group</Button>
+        </DialogContent>
+      </Dialog>
+
+      {/* Tempo Dialog */}
       <Dialog open={showTempoMapDialog} onOpenChange={setShowTempoMapDialog}>
         <DialogContent className="max-w-md bg-gray-900 border border-gray-700">
-          <DialogTitle className="text-lg font-bold text-white mb-2">Tempo Map</DialogTitle>
+          <DialogTitle className="text-lg font-bold text-white mb-2">Tempo</DialogTitle>
           <div className="space-y-3">
             <label className="text-sm text-gray-300 flex items-center justify-between">
               BPM (20-400)
@@ -4772,47 +3936,10 @@ export default function UnifiedStudioWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {/* Time Signature Dialog */}
-      <Dialog open={showTimeSignatureDialog} onOpenChange={setShowTimeSignatureDialog}>
-        <DialogContent className="max-w-md bg-gray-900 border border-gray-700">
-          <DialogTitle className="text-lg font-bold text-white mb-2">Time Signature</DialogTitle>
-          <div className="space-y-3">
-            <label className="text-sm text-gray-300 flex items-center justify-between">
-              Numerator
-              <Input
-                type="number"
-                min={1}
-                value={timeSignatureDraft.numerator}
-                onChange={(e) => setTimeSignatureDraft({ ...timeSignatureDraft, numerator: Number(e.target.value) })}
-                className="bg-gray-800 border-gray-700 text-white w-24 ml-2"
-              />
-            </label>
-            <label className="text-sm text-gray-300 flex items-center justify-between">
-              Denominator
-              <Input
-                type="number"
-                min={1}
-                value={timeSignatureDraft.denominator}
-                onChange={(e) => setTimeSignatureDraft({ ...timeSignatureDraft, denominator: Number(e.target.value) })}
-                className="bg-gray-800 border-gray-700 text-white w-24 ml-2"
-              />
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" size="sm" onClick={() => setShowTimeSignatureDialog(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" onClick={handleSaveTimeSignature}>
-                Save
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       {/* Key Signature Dialog */}
       <Dialog open={showKeySignatureDialog} onOpenChange={setShowKeySignatureDialog}>
         <DialogContent className="max-w-md bg-gray-900 border border-gray-700">
-          <DialogTitle className="text-lg font-bold text-white mb-2">Key Signature</DialogTitle>
+          <DialogTitle className="text-lg font-bold text-white mb-2">Key</DialogTitle>
           <div className="space-y-4">
             <label className="text-sm text-gray-300 flex items-center justify-between">
               Key
@@ -4849,7 +3976,7 @@ export default function UnifiedStudioWorkspace() {
             {markers.map((m) => (
               <div key={m.id} className="flex items-center justify-between bg-gray-800 rounded px-2 py-1">
                 <div className="text-sm text-gray-200">
-                  <span className="font-semibold">Bar {m.bar}</span>
+                  <button className="font-semibold hover:text-cyan-300" title="Go there" onClick={() => seek(m.beat)}>Bar {Math.floor(m.beat / 4) + 1}</button>
                   <span className="text-gray-400 ml-2">{m.label}</span>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => handleDeleteMarker(m.id)}>
@@ -4866,76 +3993,23 @@ export default function UnifiedStudioWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {/* Keyboard Shortcuts Dialog */}
-      <Dialog open={showKeyboardShortcuts} onOpenChange={setShowKeyboardShortcuts}>
-        <DialogContent className="max-w-2xl bg-gray-900 border-gray-700" data-testid="dialog-keyboard-shortcuts">
-          <DialogTitle className="text-xl font-bold text-white mb-4" data-testid="title-keyboard-shortcuts">Keyboard Shortcuts</DialogTitle>
-          <div className="grid grid-cols-2 gap-6 text-sm">
-            <div>
-              <h3 className="font-semibold text-white mb-2">Transport</h3>
-              <div className="space-y-1 text-gray-300">
-                <div className="flex justify-between"><span>Play/Pause</span><span className="text-gray-500">Space</span></div>
-                <div className="flex justify-between"><span>Stop</span><span className="text-gray-500">Enter</span></div>
-                <div className="flex justify-between"><span>Record</span><span className="text-gray-500">R</span></div>
-                <div className="flex justify-between"><span>Loop Toggle</span><span className="text-gray-500">L</span></div>
-              </div>
-              <h3 className="font-semibold text-white mb-2 mt-4">Views</h3>
-              <div className="space-y-1 text-gray-300">
-                <div className="flex justify-between"><span>Beat Lab</span><span className="text-gray-500">1</span></div>
-                <div className="flex justify-between"><span>Piano Roll</span><span className="text-gray-500">2</span></div>
-                <div className="flex justify-between"><span>Mixer</span><span className="text-gray-500">3</span></div>
-                <div className="flex justify-between"><span>Arrangement</span><span className="text-gray-500">4</span></div>
-              </div>
-            </div>
-            <div>
-              <h3 className="font-semibold text-white mb-2">Editing</h3>
-              <div className="space-y-1 text-gray-300">
-                <div className="flex justify-between"><span>Undo</span><span className="text-gray-500">Ctrl+Z</span></div>
-                <div className="flex justify-between"><span>Redo</span><span className="text-gray-500">Ctrl+Y</span></div>
-                <div className="flex justify-between"><span>Cut</span><span className="text-gray-500">Ctrl+X</span></div>
-                <div className="flex justify-between"><span>Copy</span><span className="text-gray-500">Ctrl+C</span></div>
-                <div className="flex justify-between"><span>Paste</span><span className="text-gray-500">Ctrl+V</span></div>
-                <div className="flex justify-between"><span>Delete</span><span className="text-gray-500">Del</span></div>
-                <div className="flex justify-between"><span>Select All</span><span className="text-gray-500">Ctrl+A</span></div>
-              </div>
-              <h3 className="font-semibold text-white mb-2 mt-4">Tools</h3>
-              <div className="space-y-1 text-gray-300">
-                <div className="flex justify-between"><span>Metronome</span><span className="text-gray-500">C</span></div>
-                <div className="flex justify-between"><span>Snap to Grid</span><span className="text-gray-500">Ctrl+G</span></div>
-                <div className="flex justify-between"><span>Show Grid</span><span className="text-gray-500">G</span></div>
-                <div className="flex justify-between"><span>Zoom In</span><span className="text-gray-500">Ctrl++</span></div>
-                <div className="flex justify-between"><span>Zoom Out</span><span className="text-gray-500">Ctrl+-</span></div>
-              </div>
-            </div>
+      <Dialog open={showMetronomeSettings} onOpenChange={setShowMetronomeSettings}>
+        <DialogContent className="max-w-sm bg-gray-900 border border-gray-700">
+          <DialogTitle className="text-lg font-bold text-white">Metronome</DialogTitle>
+          <label className="text-sm text-gray-300 flex items-center justify-between">
+            Click when I press Play
+            <input type="checkbox" checked={metronomeEnabled} onChange={(e) => setMetronomeEnabled(e.target.checked)} />
+          </label>
+          <div className="text-sm text-gray-300">
+            <div className="flex justify-between mb-2"><span>Click volume</span><span>{Math.round(clickLevel * 100)}%</span></div>
+            <Slider aria-label="Click volume" value={[clickLevel * 100]} min={0} max={100} step={1}
+              onValueChange={([v]) => { setClickLevel(v / 100); saveClickLevel(v / 100); }} />
           </div>
+          <p className="text-xs text-gray-500">The click is never in an export.</p>
         </DialogContent>
       </Dialog>
 
-      {/* About Dialog */}
       <TunerModal open={showTuner} onClose={() => setShowTuner(false)} freq={tunerFreq} setFreq={setTunerFreq} />
-      <Dialog open={showAboutDialog} onOpenChange={setShowAboutDialog}>
-        <DialogContent className="max-w-md bg-gray-900 border-gray-700 text-center" data-testid="dialog-about">
-          <DialogTitle className="text-2xl font-bold text-white mb-2" data-testid="title-about">CodedSwitch Studio</DialogTitle>
-          <div className="space-y-4">
-            <p className="text-gray-400">Professional AI-Powered Music Production</p>
-            <div className="py-4 border-y border-gray-700">
-              <div className="text-4xl mb-2">🎵</div>
-              <p className="text-lg font-semibold text-white">Version 1.0</p>
-              <p className="text-sm text-gray-500">Build 2024.12.19</p>
-            </div>
-            <div className="text-sm text-gray-400 space-y-1">
-              <p>AI-powered beat creation, melody composition, and mixing</p>
-              <p>MIDI controller support for hands-on production</p>
-              <p>Code-to-music transformation technology</p>
-            </div>
-            <div className="pt-4 text-xs text-gray-500">
-              <p>Made with passion for music creators</p>
-              <p>codedswitch.com</p>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       {/* Floating Transport Bar REMOVED 2026-08-01. Disabled in place on 2026-07-23
           with `false &&` because it duplicated the canonical full-width
           GlobalTransportBar (z-40) and rendered on top of it, overlapping the

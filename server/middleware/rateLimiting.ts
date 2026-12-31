@@ -210,6 +210,6 @@ export const demoPercieveLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,  // 1 hour
   max: 5,
   handler: jsonRateLimitHandler(
-    'Demo limit reached (5 per hour). Sign up to keep going with credits.',
+    'Listen limit reached (5 an hour). Try again later.',
   ),
 });

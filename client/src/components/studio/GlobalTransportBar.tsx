@@ -178,6 +178,26 @@ export default function GlobalTransportBar({ variant = 'fixed' }: GlobalTranspor
     }
   };
 
+  // Space plays and pauses, Home goes back to the start.
+  const playRef = useRef(handlePlay);
+  playRef.current = handlePlay;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+      const on = e.target instanceof HTMLElement ? e.target : null;
+      if (on?.closest('input:not([type="range"]), textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      if (e.key === 'Home') seek(0);
+      else if (e.key === ' ') {
+        // Someone moving through the page with Tab still presses buttons with Space.
+        if (on?.closest('button, a, [role="button"], [role="slider"], [role="tab"]') && on.matches(':focus-visible')) return;
+        void playRef.current();
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [seek]);
+
   // Stop handler
   const handleStop = async () => {
     stopTransport();

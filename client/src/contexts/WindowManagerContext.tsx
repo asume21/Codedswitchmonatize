@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
 import {
-  Save, Undo2, Sliders, Music, Mic, Scissors, Snowflake, Layers, Layers2, Piano, Wand2,
+  Save, Music, Scissors, Snowflake, Layers, Layers2,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -28,10 +28,9 @@ export interface WindowState {
 export const STUDIO_WINDOWS: WindowConfig[] = [
   { id: 'project-manager', title: 'Project Manager', icon: Save, defaultWidth: 420, defaultHeight: 480, minWidth: 320, minHeight: 300, resizable: true },
   { id: 'mixer', title: 'Mixer', icon: Layers, defaultWidth: 700, defaultHeight: 420, minWidth: 400, minHeight: 300, resizable: true },
-  { id: 'recording', title: 'Recording', icon: Mic, defaultWidth: 340, defaultHeight: 520, minWidth: 300, minHeight: 400, resizable: true },
   { id: 'sample-slicer', title: 'Sample Slicer', icon: Scissors, defaultWidth: 600, defaultHeight: 450, minWidth: 400, minHeight: 300, resizable: true },
   { id: 'freeze-bounce', title: 'Freeze / Bounce', icon: Snowflake, defaultWidth: 340, defaultHeight: 480, minWidth: 280, minHeight: 350, resizable: true },
-  { id: 'stem-generator', title: 'AI Stem Generator', icon: Layers2, defaultWidth: 380, defaultHeight: 580, minWidth: 320, minHeight: 400, resizable: true },
+  { id: 'stem-generator', title: 'Stem Separator', icon: Layers2, defaultWidth: 380, defaultHeight: 580, minWidth: 320, minHeight: 400, resizable: true },
   { id: 'sample-library', title: 'Sample Library', icon: Music, defaultWidth: 420, defaultHeight: 600, minWidth: 360, minHeight: 450, resizable: true },
 ];
 
@@ -55,7 +54,7 @@ let nextZ = 100;
 
 function cascadePosition(index: number): { x: number; y: number } {
   const offset = (index % 8) * 30;
-  return { x: 80 + offset, y: 60 + offset };
+  return { x: 80 + offset, y: 190 + offset }; // below the bars, so the tabs stay in reach
 }
 
 export function WindowManagerProvider({ children }: { children: ReactNode }) {

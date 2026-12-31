@@ -4,8 +4,8 @@ import { X } from 'lucide-react';
 
 interface PerceptionResult {
   bpm: number | null;
-  rmsDb: number;
-  peakDb: number;
+  rmsDb: number | null; // null: silence (JSON has no -Infinity)
+  peakDb: number | null;
   dynamicRange: number;
   clipping: { percent: number; count: number };
   spectralCentroidHz: number | null;
@@ -96,7 +96,7 @@ export function StudioListenPanel() {
       const res = await fetch('/api/demo/perceive', { method: 'POST', body: fd, credentials: 'include' });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message ?? `Server error ${res.status}`);
+        throw new Error(body.message ?? body.error ?? `Server error ${res.status}`);
       }
       const data: PerceptionResult = await res.json();
       setResult(data);
@@ -119,7 +119,7 @@ export function StudioListenPanel() {
         variant="ghost"
         onClick={() => setOpen(o => !o)}
         className={`astutely-button gap-1 text-xs ${open ? 'bg-cyan-500/20 text-cyan-300' : ''}`}
-        title="AI Listen — hear what Claude thinks of your mix"
+        title="Listen: measure 5 seconds of your mix and describe it"
       >
         👂 <span className="hidden sm:inline">Listen</span>
       </Button>
@@ -172,7 +172,7 @@ export function StudioListenPanel() {
                 <div className="grid grid-cols-3 gap-2">
                   {[
                     { label: 'BPM', value: result.bpm ?? '—', accent: 'text-cyan-300' },
-                    { label: 'RMS', value: `${result.rmsDb === -Infinity ? '-∞' : result.rmsDb.toFixed(1)} dBFS`, accent: '' },
+                    { label: 'RMS', value: `${result.rmsDb === null ? '-∞' : result.rmsDb.toFixed(1)} dBFS`, accent: '' },
                     { label: 'Clip', value: `${result.clipping.percent.toFixed(2)}%`, accent: clippingColor },
                   ].map(m => (
                     <div key={m.label} className="bg-black/60 border border-cyan-500/20 rounded-lg p-2 text-center">
@@ -194,9 +194,13 @@ export function StudioListenPanel() {
                 {/* AI description */}
                 {result.description && (
                   <div className="bg-cyan-500/5 border border-cyan-500/20 rounded-lg p-3">
-                    <p className="text-xs text-cyan-400 font-semibold mb-1">Claude hears…</p>
+                    <p className="text-xs text-cyan-400 font-semibold mb-1">What it hears</p>
                     <p className="text-xs text-cyan-100/80 leading-relaxed">{result.description}</p>
                   </div>
+                )}
+
+                {result.descriptionGated && (
+                  <p className="text-xs text-cyan-400/70">Sign in with a free account to also get a description in words.</p>
                 )}
 
                 <p className="text-xs text-cyan-400/30 text-right">{result.durationSec}s · WebEar</p>

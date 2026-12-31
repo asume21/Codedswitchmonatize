@@ -1,11 +1,11 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useWindowManager, STUDIO_WINDOWS } from '@/contexts/WindowManagerContext';
 import FloatingWindow from '@/components/studio/FloatingWindow';
-import { Save, Undo2, Sliders, Music, Mic, Scissors, Snowflake, Wand2 } from 'lucide-react';
+import type { StudioTrack } from '@/hooks/useTracks';
 
 const ProjectManagerPanel = React.lazy(() => import('@/components/studio/ProjectManagerPanel'));
 const ProfessionalMixer = React.lazy(() => import('@/components/studio/ProfessionalMixer'));
-const RecordingPanel = React.lazy(() => import('@/components/studio/RecordingPanel'));
 const SampleSlicerPanel = React.lazy(() => import('@/components/studio/SampleSlicerPanel'));
 const FreezeBounceControls = React.lazy(() => import('@/components/studio/FreezeBounceControls'));
 const SampleLibrary = React.lazy(() => import('@/components/studio/SampleLibrary'));
@@ -16,39 +16,14 @@ interface StudioWindowRendererProps {
   onProjectLoaded?: (projectData: unknown) => void;
   getProjectData?: () => unknown;
 
-  // Recording
-  recordingTrackId?: string;
-  recordingTrackName?: string;
-  currentBeat?: number;
-  onTakeReady?: (take: any) => void;
-  onRecordingLatencyMeasured?: (latencyMs: number) => void;
-
   // Sample Slicer
-  slicerAudioUrl?: string;
-  slicerAudioName?: string;
   slicerBpm?: number;
-  onSlicesReady?: (slices: any[]) => void;
 
   // Freeze/Bounce
-  freezeTracks?: Array<{
-    id: string;
-    name: string;
-    audioUrl?: string;
-    volume: number;
-    pan: number;
-    startTimeSeconds?: number;
-    trimStartSeconds?: number;
-    trimEndSeconds?: number;
-    latencyCompensationMs?: number;
-    effects?: any[];
-    notes?: any[];
-    clips?: any[];
-  }>;
-  freezeBpm?: number;
-  freezeTotalBeats?: number;
-  onTrackFrozen?: (trackId: string, url: string) => void;
-  onTrackUnfrozen?: (trackId: string) => void;
-  onBounceComplete?: (url: string, blob: Blob) => void;
+  freezeTracks: StudioTrack[];
+  freezeBusy: boolean;
+  onFreezeTrack: (trackId: string) => void;
+  onBounceTrack: (trackId: string) => void;
 }
 
 export default function StudioWindowRenderer(props: StudioWindowRendererProps) {
@@ -77,36 +52,16 @@ export default function StudioWindowRenderer(props: StudioWindowRendererProps) {
           <ProfessionalMixer />
         );
 
-      case 'recording':
-        return renderDeferred(
-          <RecordingPanel
-            trackId={props.recordingTrackId || ''}
-            trackName={props.recordingTrackName || 'Track'}
-            currentBeat={props.currentBeat || 0}
-            onTakeReady={props.onTakeReady}
-            onLatencyCompensationChange={props.onRecordingLatencyMeasured}
-          />
-        );
-
       case 'sample-slicer':
-        return renderDeferred(
-          <SampleSlicerPanel
-            audioUrl={props.slicerAudioUrl}
-            audioName={props.slicerAudioName}
-            bpm={props.slicerBpm}
-            onSlicesReady={props.onSlicesReady}
-          />
-        );
+        return renderDeferred(<SampleSlicerPanel bpm={props.slicerBpm} />);
 
       case 'freeze-bounce':
         return renderDeferred(
           <FreezeBounceControls
-            tracks={props.freezeTracks || []}
-            bpm={props.freezeBpm || 120}
-            totalBeats={props.freezeTotalBeats || 64}
-            onTrackFrozen={props.onTrackFrozen}
-            onTrackUnfrozen={props.onTrackUnfrozen}
-            onBounceComplete={props.onBounceComplete}
+            tracks={props.freezeTracks}
+            busy={props.freezeBusy}
+            onFreeze={props.onFreezeTrack}
+            onBounce={props.onBounceTrack}
           />
         );
 
@@ -121,8 +76,9 @@ export default function StudioWindowRenderer(props: StudioWindowRendererProps) {
     }
   };
 
-  return (
-    <>
+  // Above the studio's bars, or a window's own title bar opens underneath them; below dialogs (z-50).
+  return createPortal(
+    <div className="relative z-[45]">
       {windows.filter(w => w.open).map(w => {
         const config = getConfig(w.id);
         if (!config) return null;
@@ -151,6 +107,7 @@ export default function StudioWindowRenderer(props: StudioWindowRendererProps) {
           </FloatingWindow>
         );
       })}
-    </>
+    </div>,
+    document.body,
   );
 }

@@ -321,7 +321,66 @@ export function addEmptyClip(track: ClipTrack, startBeat: number, beats: number)
   return commit(track, [...pieces, { clip, notes: [] }]);
 }
 
+const shifted = (piece: Piece, beats: number): Piece => ({
+  ...piece, clip: { ...piece.clip, startBeat: piece.clip.startBeat + beats, endBeat: piece.clip.endBeat + beats },
+});
+
+const hasContent = (track: ClipTrack) => !!(trackAudioUrl(track) || track.notes?.length || track.clips?.length);
+
+/** Opens a gap in the track: what was after `beat` plays `beats` later. */
+export function insertTime(track: ClipTrack, beat: number, beats: number, time?: ClipTime): TrackEdit | null {
+  if (!hasContent(track) || beats <= 0) return null;
+  const pieces = clear(piecesOf(track, time), beat, beat);
+  return commit(track, pieces.map((p) => (p.clip.startBeat >= beat - SAME ? shifted(p, beats) : p)), time?.bpm);
+}
+
+/** Cuts a stretch out of the track and closes the gap. */
+export function deleteTime(track: ClipTrack, beat: number, beats: number, time?: ClipTime): TrackEdit | null {
+  if (!hasContent(track) || beats <= 0) return null;
+  const pieces = clear(piecesOf(track, time), beat, beat + beats);
+  return commit(track, pieces.map((p) => (p.clip.startBeat >= beat + beats - SAME ? shifted(p, -beats) : p)), time?.bpm);
+}
+
+/** Plays a stretch of the track twice in a row; what followed it moves along. */
+export function duplicateTime(track: ClipTrack, beat: number, beats: number, time?: ClipTime): TrackEdit | null {
+  if (!hasContent(track) || beats <= 0) return null;
+  const end = beat + beats;
+  const pieces = piecesOf(track, time);
+  const copies = clear(clear(pieces, 0, beat), end, Infinity).map((p) => copyOf(p, p.clip.startBeat + beats));
+  const moved = clear(pieces, end, end).map((p) => (p.clip.startBeat >= end - SAME ? shifted(p, beats) : p));
+  return commit(track, [...moved, ...copies], time?.bpm);
+}
+
 /** The finest grid you can still aim at: bars far out, 64ths of a beat close in. */
 export function snapBeatsFor(pxPerBeat: number): number {
-  return [1 / 64, 1 / 16, 1 / 4, 1].find((beats) => beats * pxPerBeat >= 10) ?? BEATS_PER_BAR;
+  return [1 / 64, 1 / 16, 1 / 4, 1].find((beats) => beats * pxPerBeat >= MIN_LINE_PX) ?? BEATS_PER_BAR;
 }
+const MIN_LINE_PX = 10;
+
+/** Grid sizes someone can hold on to, in beats. Auto follows the zoom. */
+export const GRID_SIZES = { auto: 0, '1 bar': 4, '1/2': 2, '1/4': 1, '1/8': 1 / 2, '1/16': 1 / 4, '1/32': 1 / 8 } as const;
+export interface Grid { size: keyof typeof GRID_SIZES; triplet: boolean }
+export const DEFAULT_GRID: Grid = { size: 'auto', triplet: false };
+
+export function readGrid(saved: unknown): Grid {
+  const g = (saved ?? {}) as Partial<Grid>;
+  return { size: Object.keys(GRID_SIZES).includes(g.size as string) ? g.size! : 'auto', triplet: g.triplet === true };
+}
+
+/** What things snap to. A triplet fits three in the time of two; a bar has none. */
+export function gridBeatsFor(grid: Grid, pxPerBeat: number): number {
+  const beats = GRID_SIZES[grid.size] || snapBeatsFor(pxPerBeat);
+  return grid.triplet && beats < BEATS_PER_BAR ? (beats * 2) / 3 : beats;
+}
+
+/** The lines to draw for it: thinned until they can be told apart, and always landing on the bar. */
+export function gridLineBeats(gridBeats: number, pxPerBeat: number): number {
+  let beats = gridBeats;
+  while (beats * pxPerBeat < MIN_LINE_PX && beats < BEATS_PER_BAR) {
+    beats = onGrid(BEATS_PER_BAR, beats * 2) ? beats * 2 : BEATS_PER_BAR;
+  }
+  return beats;
+}
+
+/** Is this beat on a line of that grid? Triplets never divide evenly in binary. */
+export const onGrid = (beat: number, every: number): boolean => Math.abs(beat / every - Math.round(beat / every)) < 1e-6;

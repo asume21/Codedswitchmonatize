@@ -3,6 +3,7 @@ import { Save, FilePlus, Clock, Trash2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
+import { needAccountTo, useAccountGate } from '@/lib/accountGate';
 import { useStudioStore } from '@/stores/useStudioStore';
 import {
   listProjects,
@@ -34,8 +35,10 @@ export default function ProjectManagerPanel({ getProjectData, onProjectLoaded, o
   const [saveAsName, setSaveAsName] = useState('');
   const [showSaveAs, setShowSaveAs] = useState(false);
   const canSave = Boolean(getProjectData);
+  const hasAccount = useAccountGate((s) => s.hasAccount);
 
   const fetchProjects = useCallback(async () => {
+    if (!hasAccount) { setProjects([]); return; }
     setLoading(true);
     try {
       setProjects(await listProjects());
@@ -44,14 +47,14 @@ export default function ProjectManagerPanel({ getProjectData, onProjectLoaded, o
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, hasAccount]);
 
   useEffect(() => {
     fetchProjects();
   }, [fetchProjects]);
 
   const save = useCallback(async (asNew: boolean) => {
-    if (!getProjectData) return;
+    if (!getProjectData || !needAccountTo('save this project', () => save(asNew))) return;
     const name = (asNew ? saveAsName : cloudProject?.name)?.trim() || `Untitled ${new Date().toLocaleDateString()}`;
     setSaving(true);
     try {
@@ -140,7 +143,9 @@ export default function ProjectManagerPanel({ getProjectData, onProjectLoaded, o
       <div className="flex flex-col gap-1 max-h-72 overflow-y-auto">
         {loading && <span className="text-sm text-zinc-400">Loading...</span>}
         {!loading && projects.length === 0 && (
-          <span className="text-sm text-zinc-500">No saved projects yet.</span>
+          <span className="text-sm text-zinc-500">
+            {hasAccount ? 'No saved projects yet.' : 'Projects you save to your free account show up here.'}
+          </span>
         )}
         {projects.map((p) => (
           <div

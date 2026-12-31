@@ -19,6 +19,7 @@ import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 import { changeMixMaster, useMixMaster } from '@/lib/mixMaster';
 import { DEFAULT_DUCK, sendDb, SENDS, stripSettings, type Duck } from '@/lib/mixStrip';
 import { professionalAudio } from '@/lib/professionalAudio';
+import { groupOf } from '@/lib/trackGroups';
 import { apiRequest } from '@/lib/queryClient';
 import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 import type { PerfRole } from '@/organism/performance/performanceStream';
@@ -192,6 +193,7 @@ export default function ProfessionalMixer() {
                 <MixerStrip
                   key={track.id}
                   name={track.name}
+                  group={groupOf(track)}
                   values={trackValues(track)}
                   muted={Boolean(track.muted)}
                   solo={Boolean(track.solo)}

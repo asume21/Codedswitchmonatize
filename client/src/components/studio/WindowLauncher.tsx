@@ -1,9 +1,13 @@
 import { useWindowManager, STUDIO_WINDOWS } from '@/contexts/WindowManagerContext';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { Mic } from 'lucide-react';
+import { useLocation } from 'wouter';
 
 export default function WindowLauncher() {
   const { toggleWindow, isOpen, isMinimized, restoreWindow } = useWindowManager();
+
+  const [, navigate] = useLocation();
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -51,6 +55,18 @@ export default function WindowLauncher() {
             </Tooltip>
           );
         })}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              aria-label="Recording booth"
+              onClick={() => navigate('/studio/make#vocal-booth')}
+              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-zinc-700/50 transition-all"
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-xs bg-zinc-800 border-zinc-600">Recording booth</TooltipContent>
+        </Tooltip>
       </div>
     </TooltipProvider>
   );

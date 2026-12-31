@@ -15,82 +15,82 @@ const workflows: WorkflowPreset[] = [
   {
     id: 'song-analyzer',
     name: '🎵 Song Uploader & Analyzer',
-    description: 'Upload existing songs for AI analysis, insights, and enhancement',
+    description: 'Upload a song you already have and see how it is built',
     icon: Upload,
     color: 'text-cyan-500',
-    preview: 'AI analysis for musical structure and patterns'
+    preview: 'BPM, key and structure'
   },
   {
     id: 'beginner',
-    name: 'Beginner Guided',
-    description: 'Step-by-step guidance for creating your first song',
+    name: 'New Here',
+    description: 'The timeline, with Astutely open to answer questions',
     icon: GraduationCap,
     color: 'text-green-500',
-    preview: 'Perfect for newcomers - learn as you create'
+    preview: 'Timeline + Astutely chat'
   },
   {
     id: 'mixing',
     name: 'Mixing Console',
-    description: 'Focus on mixing and mastering your tracks',
+    description: 'Levels, effects and master for every track',
     icon: Sliders,
     color: 'text-blue-500',
-    preview: 'Timeline + Effects + Large Mixer'
+    preview: 'Mixer'
   },
   {
     id: 'ai',
     name: 'AI-Assisted',
-    description: 'Get creative help from AI throughout your workflow',
+    description: 'The AI tools, all in one place',
     icon: Brain,
     color: 'text-purple-500',
-    preview: 'Instruments + Timeline + Large AI Panel'
+    preview: 'Some of these use credits'
   },
   {
     id: 'composition',
     name: 'Composition',
-    description: 'Create melodies with piano roll and instruments',
+    description: 'Write melodies in the piano roll',
     icon: Piano,
     color: 'text-orange-500',
-    preview: 'Instruments + Samples + Large Piano Roll'
+    preview: 'Piano roll + instruments'
   },
   {
     id: 'pro-beatmaker',
     name: '🥁 Pro Beatmaker',
-    description: 'Design drum patterns, basslines, and loops with AI-assisted controls.',
+    description: 'Program drums, basslines and loops',
     icon: Drum,
     color: 'text-yellow-500',
-    preview: 'AI drums + bass + loop layering with quick export.'
+    preview: 'Beat Lab'
   },
   {
     id: 'ai-song-production',
-    name: '🎛️ AI Song Production (Idea → Master)',
-    description: 'Follow a guided flow: lyrics → plan → patterns → real audio → vocals → mix/master.',
+    name: '🎛️ Start From an AI Beat',
+    description: 'Describe a beat, then build your song on it',
     icon: Wand2,
     color: 'text-indigo-500',
-    preview: '1) Set genre/BPM/key\n2) AI lyrics + analysis\n3) AI song plan\n4) Astutely patterns to Piano Roll\n5) ACE-Step/MusicGen real audio\n6) Optional vocals (ElevenLabs)\n7) Mix levels/pan/EQ\n8) Export master'
+    preview: 'The AI beat uses credits'
   },
   {
     id: 'hybrid-workflow',
     name: '🧠 Hybrid Workflow',
-    description: 'Blend AI suggestions with manual edits across all studio tools.',
+    description: 'Build by hand, with Astutely beside you',
     icon: Brain,
     color: 'text-teal-500',
-    preview: 'AI helps, you drive. Combine human tweaks with AI drafts.'
+    preview: 'Timeline + instruments + Astutely chat'
   },
   {
     id: 'immersive',
     name: 'Immersive Mode',
-    description: 'Full-screen DAW experience with minimal distractions',
+    description: 'The timeline, full screen',
     icon: Maximize2,
     color: 'text-red-500',
-    preview: 'Timeline + Piano Roll (fullscreen)'
+    preview: 'Press F11 to leave'
   },
   {
     id: 'lyrics-focus',
     name: 'Lyrics Focus',
-    description: 'Lyrics-first view with Lyric Lab front and center',
+    description: 'Just the words, on a page of their own',
     icon: BookOpen,
     color: 'text-pink-500',
-    preview: 'Work the words first; music tools stay close by'
+    preview: 'Lyrics'
   }
 ];
 

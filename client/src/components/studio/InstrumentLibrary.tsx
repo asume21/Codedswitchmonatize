@@ -8,79 +8,27 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { 
-  Search, Piano, Guitar, Drum, Music2, 
-  X, Volume2, Waves, Mic2
-} from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { Search, Piano, X } from 'lucide-react';
+import { AVAILABLE_INSTRUMENTS } from './types/pianoRollTypes';
 
-interface Instrument {
-  id: string;
-  name: string;
-  category: 'keys' | 'strings' | 'drums' | 'synth' | 'bass' | 'vocals' | 'fx';
-  description: string;
-  icon: string;
-}
-
-const INSTRUMENTS: Instrument[] = [
-  { id: 'piano', name: 'Grand Piano', category: 'keys', description: 'Classic grand piano sound', icon: '🎹' },
-  { id: 'electric-piano', name: 'Electric Piano', category: 'keys', description: 'Rhodes-style electric piano', icon: '🎹' },
-  { id: 'organ', name: 'Hammond Organ', category: 'keys', description: 'Classic B3 organ', icon: '🎹' },
-  { id: 'synth-lead', name: 'Synth Lead', category: 'synth', description: 'Modern synth lead', icon: '🎛️' },
-  { id: 'synth-pad', name: 'Synth Pad', category: 'synth', description: 'Atmospheric pad sound', icon: '🎛️' },
-  { id: 'synth-bass', name: 'Synth Bass', category: 'bass', description: 'Punchy synth bass', icon: '🎛️' },
-  { id: 'acoustic-guitar', name: 'Acoustic Guitar', category: 'strings', description: 'Steel string acoustic', icon: '🎸' },
-  { id: 'electric-guitar', name: 'Electric Guitar', category: 'strings', description: 'Clean electric guitar', icon: '🎸' },
-  { id: 'bass-guitar', name: 'Bass Guitar', category: 'bass', description: 'Electric bass guitar', icon: '🎸' },
-  { id: 'strings', name: 'String Ensemble', category: 'strings', description: 'Orchestral strings', icon: '🎻' },
-  { id: 'drums-acoustic', name: 'Acoustic Drums', category: 'drums', description: 'Live drum kit', icon: '🥁' },
-  { id: 'drums-electronic', name: 'Electronic Drums', category: 'drums', description: '808/909 style drums', icon: '🥁' },
-  { id: 'percussion', name: 'Percussion', category: 'drums', description: 'World percussion', icon: '🥁' },
-  { id: 'vocals', name: 'Vocal Synth', category: 'vocals', description: 'Synthesized vocals', icon: '🎤' },
-  { id: 'choir', name: 'Choir', category: 'vocals', description: 'Vocal choir', icon: '🎤' },
-  { id: 'fx-riser', name: 'Riser FX', category: 'fx', description: 'Build-up effects', icon: '✨' },
-  { id: 'fx-impact', name: 'Impact FX', category: 'fx', description: 'Drop impacts', icon: '💥' },
-];
+/** The sounds the piano roll plays, so everything listed here is one you can hear. */
+type Instrument = (typeof AVAILABLE_INSTRUMENTS)[number];
 
 interface InstrumentLibraryProps {
   onClose: () => void;
-  onInstrumentSelect?: (instrument: Instrument) => void;
+  /** What the selected track plays now. */
+  current?: string;
+  onInstrumentSelect: (instrument: Instrument) => void;
 }
 
-export default function InstrumentLibrary({ onClose, onInstrumentSelect }: InstrumentLibraryProps) {
-  const { toast } = useToast();
+export default function InstrumentLibrary({ onClose, current, onInstrumentSelect }: InstrumentLibraryProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<string>('all');
 
-  const handleSelectInstrument = (instrument: Instrument) => {
-    if (onInstrumentSelect) {
-      onInstrumentSelect(instrument);
-    }
-    toast({ 
-      title: 'Instrument Selected', 
-      description: `${instrument.name} loaded` 
-    });
-  };
-
-  const filteredInstruments = INSTRUMENTS.filter(inst => {
-    const matchesSearch = inst.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          inst.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesTab = activeTab === 'all' || inst.category === activeTab;
-    return matchesSearch && matchesTab;
-  });
-
-  const categories = ['all', 'keys', 'synth', 'strings', 'bass', 'drums', 'vocals', 'fx'];
-
-  const getCategoryIcon = (category: string) => {
-    switch (category) {
-      case 'keys': return <Piano className="w-4 h-4" />;
-      case 'strings': return <Guitar className="w-4 h-4" />;
-      case 'drums': return <Drum className="w-4 h-4" />;
-      case 'synth': return <Waves className="w-4 h-4" />;
-      case 'vocals': return <Mic2 className="w-4 h-4" />;
-      default: return <Music2 className="w-4 h-4" />;
-    }
-  };
+  const query = searchQuery.trim().toLowerCase();
+  const filteredInstruments = AVAILABLE_INSTRUMENTS.filter((inst) =>
+    (activeTab === 'all' || inst.category === activeTab) && `${inst.label} ${inst.category}`.toLowerCase().includes(query));
+  const categories = ['all', ...new Set(AVAILABLE_INSTRUMENTS.map((inst) => inst.category))];
 
   return (
     <div className="w-72 h-full bg-black/95 border-l border-cyan-500/40 flex flex-col">
@@ -109,7 +57,7 @@ export default function InstrumentLibrary({ onClose, onInstrumentSelect }: Instr
       </div>
 
       {/* Category Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 min-h-0 flex flex-col">
         <TabsList className="mx-3 mt-2 bg-black/60 border border-cyan-500/40 h-auto flex-wrap">
           {categories.map(cat => (
             <TabsTrigger
@@ -122,7 +70,7 @@ export default function InstrumentLibrary({ onClose, onInstrumentSelect }: Instr
           ))}
         </TabsList>
 
-        <TabsContent value={activeTab} className="flex-1 mt-0 p-0">
+        <TabsContent value={activeTab} className="flex-1 min-h-0 mt-0 p-0">
           <ScrollArea className="h-full">
             <div className="p-3 space-y-1">
               {filteredInstruments.length === 0 ? (
@@ -132,20 +80,17 @@ export default function InstrumentLibrary({ onClose, onInstrumentSelect }: Instr
                 </div>
               ) : (
                 filteredInstruments.map(instrument => (
-                  <div
-                    key={instrument.id}
-                    onClick={() => handleSelectInstrument(instrument)}
-                    className="flex items-center gap-3 p-2 rounded-lg border bg-black/40 border-cyan-500/20 hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-all cursor-pointer"
+                  <button
+                    key={instrument.value}
+                    type="button"
+                    aria-pressed={instrument.value === current}
+                    onClick={() => onInstrumentSelect(instrument)}
+                    className={`w-full text-left p-2 rounded-lg border text-sm text-cyan-100 hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-all ${
+                      instrument.value === current ? 'bg-cyan-500/20 border-cyan-400/60' : 'bg-black/40 border-cyan-500/20'
+                    }`}
                   >
-                    <div className="text-2xl">{instrument.icon}</div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm text-cyan-100 font-medium">{instrument.name}</p>
-                      <p className="text-xs text-cyan-400/70 truncate">{instrument.description}</p>
-                    </div>
-                    <div className="text-cyan-400">
-                      {getCategoryIcon(instrument.category)}
-                    </div>
-                  </div>
+                    {instrument.label}
+                  </button>
                 ))
               )}
             </div>
@@ -156,7 +101,7 @@ export default function InstrumentLibrary({ onClose, onInstrumentSelect }: Instr
       {/* Footer */}
       <div className="p-3 border-t border-cyan-500/40 text-center">
         <p className="text-xs text-cyan-400/70">
-          {INSTRUMENTS.length} instruments available
+          Click one to put it on the selected track
         </p>
       </div>
     </div>

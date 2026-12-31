@@ -1370,7 +1370,7 @@ export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
       toast({ title: '✅ Signal Export Complete', description: 'WAV file ready for production' });
     } catch (error) {
       console.error('Export failed:', error);
-      toast({ title: '❌ Export Failed', description: 'Neural rendering pipeline error', variant: 'destructive' });
+      toast({ title: '❌ Export Failed', description: 'The beat could not be made into a file. Try again.', variant: 'destructive' });
     }
   };
   
@@ -1856,7 +1856,6 @@ export default function ProBeatMaker({ onSendToMix, isActive = false }: Props) {
       </div>
 
       <div className="mt-8 pt-6 border-t border-white/5 flex items-center justify-between relative z-10">
-        <p className="text-[9px] font-black text-white/20 uppercase tracking-[0.4em]">Multi-Core Drum Synthesis Engine // Phase 3 Matrix Ready</p>
         <div className="flex gap-6 opacity-30">
           <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" /><span className="text-[8px] font-black text-white uppercase tracking-widest text-xs">MIDI SIGNAL</span></div>
           <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" /><span className="text-[8px] font-black text-white uppercase tracking-widest text-xs">AI CORE</span></div>

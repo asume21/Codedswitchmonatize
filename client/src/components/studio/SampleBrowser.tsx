@@ -148,7 +148,7 @@ export default function SampleBrowser({ onClose, onSampleSelect }: SampleBrowser
       </div>
 
       {/* Type Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 min-h-0 flex flex-col">
         <TabsList className="mx-3 mt-2 bg-black/60 border border-cyan-500/40 h-auto flex-wrap">
           {sampleTypes.map(type => (
             <TabsTrigger
@@ -161,7 +161,7 @@ export default function SampleBrowser({ onClose, onSampleSelect }: SampleBrowser
           ))}
         </TabsList>
 
-        <TabsContent value={activeTab} className="flex-1 mt-0 p-0">
+        <TabsContent value={activeTab} className="flex-1 min-h-0 mt-0 p-0">
           <ScrollArea className="h-full">
             <div className="p-3 space-y-1">
               {loading ? (
@@ -172,10 +172,6 @@ export default function SampleBrowser({ onClose, onSampleSelect }: SampleBrowser
                 <div className="text-center py-8">
                   <Music className="w-12 h-12 text-cyan-400/30 mx-auto mb-2" />
                   <p className="text-sm text-cyan-400/70">{error}</p>
-                  <p className="text-xs text-cyan-400/50 mt-2">
-                    Add .wav or .mp3 files to:<br />
-                    <code className="text-cyan-300">/audio/samples/</code>
-                  </p>
                 </div>
               ) : filteredSamples.length === 0 ? (
                 <div className="text-center py-8">

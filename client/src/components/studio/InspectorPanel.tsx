@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { 
   X, Settings, Volume2, Music, Sliders, 
-  Palette, Wand2, Info
+  Palette, Info
 } from 'lucide-react';
 import { useTracks, type StudioTrack } from '@/hooks/useTracks';
 
@@ -68,7 +68,7 @@ export default function InspectorPanel({ onClose, selectedTrackId }: InspectorPa
         </Button>
       </div>
 
-      <ScrollArea className="flex-1">
+      <ScrollArea className="flex-1 min-h-0">
         {selectedTrack ? (
           <div className="p-4 space-y-6">
             {/* Track Info */}
@@ -175,9 +175,12 @@ export default function InspectorPanel({ onClose, selectedTrackId }: InspectorPa
               </h4>
               <div className="flex items-center justify-between">
                 <Label className="text-xs text-cyan-300">Color</Label>
-                <div 
-                  className="w-6 h-6 rounded border border-cyan-500/40"
-                  style={{ backgroundColor: selectedTrack.color || '#06B6D4' }}
+                <input
+                  type="color"
+                  aria-label="Track color"
+                  className="w-8 h-6 rounded border border-cyan-500/40 bg-transparent cursor-pointer"
+                  value={/^#[0-9a-f]{6}$/i.test(selectedTrack.color ?? '') ? selectedTrack.color : '#06b6d4'}
+                  onChange={(e) => updateTrack(selectedTrack.id, { color: e.target.value })}
                 />
               </div>
             </div>
@@ -194,19 +197,6 @@ export default function InspectorPanel({ onClose, selectedTrackId }: InspectorPa
         )}
       </ScrollArea>
 
-      {/* Footer */}
-      {selectedTrack && (
-        <div className="p-3 border-t border-cyan-500/40">
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full text-xs border-cyan-500/40 text-cyan-100 hover:bg-cyan-500/20"
-          >
-            <Wand2 className="w-3 h-3 mr-2" />
-            AI Enhance Track
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

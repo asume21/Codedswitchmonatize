@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -168,8 +169,8 @@ export default function LyricsFocusMode({ onClose, initialLyrics = '', onSave }:
 
   const currentSection = sections.find(s => s.id === selectedSection);
 
-  return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
+  return createPortal(
+    <div className="fixed inset-0 bg-black/90 z-[48] flex items-center justify-center p-4">
       <Card className="w-full max-w-6xl h-[90vh] flex flex-col bg-gray-900 border-gray-700">
         <CardHeader className="border-b border-gray-700 flex-shrink-0">
           <div className="flex items-center justify-between">
@@ -358,6 +359,7 @@ Feeling rhythm in my feet
           </div>
         </CardContent>
       </Card>
-    </div>
+    </div>,
+    document.body,
   );
 }

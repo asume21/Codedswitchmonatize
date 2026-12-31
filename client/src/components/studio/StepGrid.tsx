@@ -263,7 +263,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
     return [
       line(stepsPerBarTotal, 0.6), line(stepsPerBeat, 0.3),
       ...(cellWidth >= 5 ? [line(1, 0.1)] : []),
-      ...(snap && snap < 1 && snap * cellWidth >= 5 ? [line(snap, 0.06)] : []),
+      ...(snap && snap % 1 !== 0 && snap * cellWidth >= 5 ? [line(snap, 0.06)] : []),
     ].join(', ');
   }, [cellWidth, stepsPerBarTotal, stepsPerBeat, snap]);
 

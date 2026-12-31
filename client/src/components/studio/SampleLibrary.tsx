@@ -61,7 +61,7 @@ export default function SampleLibrary() {
       console.error('Failed to load sample library:', error);
       toast({
         title: 'Load Failed',
-        description: 'Could not load sample library. Check server logs.',
+        description: 'Could not load the samples. Try again in a moment.',
         variant: 'destructive',
       });
     } finally {
@@ -186,7 +186,7 @@ export default function SampleLibrary() {
           <FolderOpen className="w-16 h-16 mx-auto mb-4 text-gray-600" />
           <h3 className="text-lg font-semibold mb-2">No Samples Found</h3>
           <p className="text-sm text-gray-400 mb-4">
-            Sample library path is empty or not accessible.
+            The samples did not load. Try again in a moment.
           </p>
           <button
             onClick={loadSampleLibrary}

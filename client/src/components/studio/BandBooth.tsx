@@ -27,6 +27,8 @@ export function BandBooth({ bpm }: { bpm: number }) {
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
+    // From another page: the browser looked for the booth before it was here.
+    if (window.location.hash === '#vocal-booth') document.getElementById('vocal-booth')?.scrollIntoView?.();
     // Leaving the page keeps what was recorded; someone else signing in must not hear it.
     const off = onTakeOwner(() => fixRef.current?.cancel());
     return () => { here.current = false; off(); fixRef.current?.finish(); };

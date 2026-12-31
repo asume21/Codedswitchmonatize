@@ -16,69 +16,62 @@ interface ShortcutGroup {
   shortcuts: Shortcut[];
 }
 
+/** Only what is really handled somewhere: check the handler before adding a line. */
 const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
-    title: "Transport",
+    title: "Anywhere in the studio",
     shortcuts: [
       { keys: "Space", desc: "Play / pause" },
-      { keys: "Home", desc: "Jump to start" },
-      { keys: "End", desc: "Jump to end" },
-      { keys: "← / →", desc: "Seek by beat" },
-      { keys: "[ / ]", desc: "Zoom out / in" },
-      { keys: "= / -", desc: "Zoom in / out" },
-      { keys: "L", desc: "Toggle loop" },
+      { keys: "Home", desc: "Back to the start" },
+      { keys: "Ctrl / ⌘ + K", desc: "Find anything" },
+      { keys: "Ctrl + Shift + K", desc: "Stop all sound at once" },
+      { keys: "?", desc: "Show this list" },
     ],
   },
   {
-    title: "Studio Tabs",
+    title: "MIX",
     shortcuts: [
-      { keys: "1", desc: "Beat Lab" },
-      { keys: "2", desc: "Piano Roll" },
+      { keys: "1", desc: "Beats" },
+      { keys: "2", desc: "Piano" },
       { keys: "3", desc: "Mixer" },
-      { keys: "4", desc: "Arrangement" },
-    ],
-  },
-  {
-    title: "Editing",
-    shortcuts: [
-      { keys: "Ctrl / ⌘ + Z", desc: "Undo" },
-      { keys: "Ctrl / ⌘ + Shift + Z", desc: "Redo" },
-      { keys: "Ctrl / ⌘ + Y", desc: "Redo" },
-      { keys: "Ctrl / ⌘ + C", desc: "Copy" },
-      { keys: "Ctrl / ⌘ + X", desc: "Cut" },
-      { keys: "Ctrl / ⌘ + V", desc: "Paste" },
-      { keys: "Ctrl / ⌘ + D", desc: "Duplicate clip" },
-      { keys: "Ctrl / ⌘ + A", desc: "Select all" },
+      { keys: "4", desc: "Timeline" },
       { keys: "Ctrl / ⌘ + S", desc: "Save project" },
-      { keys: "Delete / ⌫", desc: "Delete selection" },
-      { keys: "S", desc: "Split clip at playhead" },
-      { keys: "G", desc: "Toggle grid" },
-      { keys: "N", desc: "Toggle snap to grid" },
+      { keys: "Ctrl / ⌘ + O", desc: "Open project" },
+      { keys: "Ctrl / ⌘ + Z", desc: "Undo" },
+      { keys: "Ctrl / ⌘ + Y", desc: "Redo" },
     ],
   },
   {
-    title: "Mixer",
+    title: "Timeline, on the selected clip",
     shortcuts: [
-      { keys: "S", desc: "Solo selected track" },
-      { keys: "M", desc: "Mute selected track" },
+      { keys: "S", desc: "Cut at the playhead" },
+      { keys: "Ctrl / ⌘ + C", desc: "Copy" },
+      { keys: "Ctrl / ⌘ + V", desc: "Paste at the playhead" },
+      { keys: "Ctrl / ⌘ + D", desc: "Duplicate" },
+      { keys: "Delete", desc: "Delete" },
+      { keys: "Alt + drag", desc: "Move without snapping" },
+      { keys: "Ctrl + wheel", desc: "Zoom where you point" },
+    ],
+  },
+  {
+    title: "Piano",
+    shortcuts: [
+      { keys: "Letter keys", desc: "Play notes" },
+      { keys: "1 to 7", desc: "Play the progression's chords" },
+      { keys: "Arrows", desc: "Move the selected notes" },
+      { keys: "Shift + ↑ / ↓", desc: "Move them an octave" },
+      { keys: "Ctrl / ⌘ + A, C, X, V, D", desc: "Select all, copy, cut, paste, duplicate" },
+      { keys: "Shift + U / J", desc: "Key up / down" },
     ],
   },
   {
     title: "Organism",
-    shortcuts: [
-      { keys: "O", desc: "Start / stop Organism" },
-      { keys: "C", desc: "Capture session" },
-      { keys: "M", desc: "Download MIDI" },
-    ],
-  },
-  {
-    title: "Global",
-    shortcuts: [
-      { keys: "?", desc: "Show this cheatsheet" },
-      { keys: "Ctrl + Shift + K", desc: "Panic: kill all audio" },
-    ],
+    shortcuts: [{ keys: "O", desc: "Wake / sleep" }],
   },
 ];
+
+const OPEN_EVENT = "studio:keyboard-shortcuts";
+export const showKeyboardShortcuts = () => window.dispatchEvent(new Event(OPEN_EVENT));
 
 export function KeyboardShortcutsHelp() {
   const [open, setOpen] = useState(false);
@@ -98,8 +91,13 @@ export function KeyboardShortcutsHelp() {
       }
     };
 
+    const show = () => setOpen(true);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener(OPEN_EVENT, show);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener(OPEN_EVENT, show);
+    };
   }, [open]);
 
   return (

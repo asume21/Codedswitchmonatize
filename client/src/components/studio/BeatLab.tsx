@@ -99,14 +99,11 @@ export default function BeatLab({ initialTab = "pro", isActive = false, projectT
               Beat Lab
             </CardTitle>
             <p className="text-blue-200/60 font-medium tracking-wide mt-2 max-w-xl">
-              Orchestrate advanced neural generators, pattern editors, and premium sample packs directly into your production timeline.
+              Program drums, bass and loops, make sample packs, and send them to your timeline.
             </p>
             <div className="flex items-center gap-3 mt-4">
               <div className="px-3 py-1 bg-blue-500/20 rounded-full border border-blue-500/30 shadow-[0_0_10px_rgba(59,130,246,0.2)]">
                 <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">Tempo: {Math.round(tempo)} BPM</span>
-              </div>
-              <div className="px-3 py-1 bg-green-500/20 rounded-full border border-green-500/30 shadow-[0_0_10px_rgba(34,197,94,0.2)]">
-                <span className="text-[10px] font-black text-green-400 uppercase tracking-widest">Engine Sync Ready</span>
               </div>
             </div>
           </div>

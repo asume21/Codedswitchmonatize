@@ -1565,6 +1565,9 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
               <option value={2}>1/8</option>
               <option value={1}>1/16</option>
               <option value={0.5}>1/32</option>
+              <option value={8 / 3}>1/4 triplet</option>
+              <option value={4 / 3}>1/8 triplet</option>
+              <option value={2 / 3}>1/16 triplet</option>
             </select>
           </label>
           <label className="flex items-center gap-1 flex-shrink-0 text-[10px] font-black text-cyan-500/70"

@@ -23,9 +23,10 @@ import { canvasWidthFor } from '@/lib/canvasWidth';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
 import { getCopiedClip, setCopiedClip } from '@/lib/copiedClip';
 import {
-  addEmptyClip, clampFades, clipsOf, crossfadeClip, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, snapBeatsFor, splitClip, trackAudioUrl, trimClipStart,
-  MIN_CLIP_BEATS, type ClipTime, type Piece, type TrackEdit,
+  addEmptyClip, clampFades, clipsOf, crossfadeClip, deleteClip, fadeClip, moveClip, pasteClip, piecesOf, resizeClip, gridBeatsFor, gridLineBeats, onGrid, splitClip, trackAudioUrl, trimClipStart,
+  MIN_CLIP_BEATS, type ClipTime, type Piece, type TrackEdit, type Grid,
 } from '@/lib/trackClips';
+import { groupOf } from '@/lib/trackGroups';
 import {
   Plus, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Mic2, Piano,
   Layers, Music2, Drum, Trash2, Settings2, GripVertical, Sliders, Repeat, Download,
@@ -185,7 +186,14 @@ interface DragState {
 }
 
 // ── Props ─────────────────────────────────────────────────────────────────────
+export type TimelineZoom = (how: 'in' | 'out' | 'fit') => void;
 export interface DawArrangementViewProps {
+  /** MIX's selected track: its menus act on the one highlighted here. */
+  selectedTrackId: string | null;
+  onSelectTrack: (trackId: string) => void;
+  /** Filled while the timeline is on screen, for the View menu. */
+  zoomRef: React.MutableRefObject<TimelineZoom | null>;
+  grid: Grid;
   onOpenEditor?: (trackId: string, view: 'piano-roll' | 'beat-lab' | 'lyrics') => void;
   onAddTrack?: (name: string, type: string) => void;
   /** Goes through MIX's one undo history. */
@@ -205,6 +213,7 @@ export interface DawArrangementViewProps {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 export function DawArrangementView({
+  selectedTrackId: selectedId, onSelectTrack: setSelectedId, zoomRef: menuZoomRef, grid,
   onOpenEditor, onAddTrack, onEditTrack, onMoveTrack, onImportFiles, importing, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
 }: DawArrangementViewProps) {
   useRenderCounter('DawArrangementView');
@@ -221,7 +230,6 @@ export function DawArrangementView({
   const loopEndBar   = loop.enabled ? loop.end   / 4 : null;
 
   const [zoom,       setZoom]       = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [playheadBar, setPlayheadBar] = useState(0);
   const [expandedFx,  setExpandedFx]  = useState<Set<string>>(new Set());
   const [showAutoIds, setShowAutoIds] = useState<Set<string>>(new Set());
@@ -270,7 +278,8 @@ export function DawArrangementView({
   const outerRef = useRef<HTMLDivElement>(null);
   const pxPerBar = BASE_PX_BAR * zoom;
   const pxPerBeat = pxPerBar / BEATS_PER_BAR;
-  const gridBeats = snapBeatsFor(pxPerBeat);
+  const gridBeats = gridBeatsFor(grid, pxPerBeat);
+  const lineBeats = gridLineBeats(gridBeats, pxPerBeat);
   /** Alt goes anywhere, as does turning Snap off. */
   const snapBeat = useCallback((beat: number, free = false) =>
     Math.max(0, snap && !free ? Math.round(beat / gridBeats) * gridBeats : beat), [snap, gridBeats]);
@@ -383,11 +392,22 @@ export function DawArrangementView({
     return { bpm: tempo, audioBeats: seconds === undefined ? undefined : (seconds * tempo) / 60 };
   }, [audioSeconds, tempo]);
 
-  const totalBars = useMemo(() => {
+  const songBars = useMemo(() => {
     let end = 0;
     for (const t of tracks) for (const c of clipsOf(t, timeOf(t))) end = Math.max(end, c.endBeat);
-    return Math.max(32, Math.ceil(end / BEATS_PER_BAR) + 16);
+    return Math.ceil(end / BEATS_PER_BAR);
   }, [tracks, timeOf]);
+  const totalBars = Math.max(32, songBars + 16);
+
+  useEffect(() => {
+    menuZoomRef.current = (how) => {
+      if (how !== 'fit') return zoomTo(how === 'in' ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+      const width = (outerRef.current?.clientWidth ?? 0) - HEADER_W - 24;
+      zoomTo(width / (Math.max(4, songBars) * BASE_PX_BAR), 0);
+      requestAnimationFrame(() => { if (outerRef.current) outerRef.current.scrollLeft = 0; });
+    };
+    return () => { menuZoomRef.current = null; };
+  }, [menuZoomRef, zoomTo, zoom, songBars]);
 
   const totalW = totalBars * pxPerBar;
 
@@ -583,40 +603,41 @@ export function DawArrangementView({
     // MIDI/piano tracks open inline in the Ableton-style bottom pane
     setEditorTrackId(track.id);
     setSelectedId(track.id);
-  }, [onOpenEditor]);
+  }, [onOpenEditor, setSelectedId]);
 
   // ── Ruler: only what is on screen, with finer lines the closer you are ───────
   const rulerMarks = useMemo(() => {
     const marks: React.ReactNode[] = [];
     const every = Math.max(1, 2 ** Math.ceil(Math.log2(36 / pxPerBar))); // room for the numbers
-    const lines = gridBeats < BEATS_PER_BAR ? gridBeats : BEATS_PER_BAR * every;
+    const lines = lineBeats < BEATS_PER_BAR ? lineBeats : BEATS_PER_BAR * every;
     const last = Math.min(totalBars * BEATS_PER_BAR, view.to / pxPerBeat);
     for (let i = Math.floor(view.from / pxPerBeat / lines); i * lines < last; i++) {
       const beat = i * lines;
-      const bar = beat % BEATS_PER_BAR === 0;
-      const wholeBeat = beat % 1 === 0;
+      const bar = onGrid(beat, BEATS_PER_BAR);
+      const wholeBeat = onGrid(beat, 1);
+      const sixteenth = onGrid(beat, 0.25);
       marks.push(
         <div key={i} className="absolute bottom-0 w-px pointer-events-none"
-          style={{ left: beat * pxPerBeat, height: bar ? '100%' : wholeBeat ? 10 : beat % 0.25 === 0 ? 6 : 3, backgroundColor: bar ? 'rgba(6,182,212,0.3)' : 'rgba(255,255,255,0.22)' }}
+          style={{ left: beat * pxPerBeat, height: bar ? '100%' : wholeBeat ? 10 : sixteenth ? 6 : 3, backgroundColor: bar ? 'rgba(6,182,212,0.3)' : 'rgba(255,255,255,0.22)' }}
         />,
       );
-      if (bar || (wholeBeat && pxPerBeat > 60) || (beat % 0.25 === 0 && pxPerBeat > 300)) {
+      if (bar || (wholeBeat && pxPerBeat > 60) || (sixteenth && pxPerBeat > 300)) {
         const inBar = beat % BEATS_PER_BAR;
         marks.push(
           <span key={`n${i}`} className={cn('absolute bottom-1 ml-1 text-[10px] font-mono select-none pointer-events-none', bar ? 'text-cyan-400/80 font-semibold' : 'text-gray-500')}
             style={{ left: beat * pxPerBeat }}
           >
-            {Math.floor(beat / BEATS_PER_BAR) + 1}{!bar && `.${Math.floor(inBar) + 1}`}{!wholeBeat && `.${(inBar % 1) * 4 + 1}`}
+            {Math.floor(beat / BEATS_PER_BAR + 1e-6) + 1}{!bar && `.${Math.floor(inBar) + 1}`}{!wholeBeat && `.${(inBar % 1) * 4 + 1}`}
           </span>,
         );
       }
     }
     return marks;
-  }, [totalBars, pxPerBar, pxPerBeat, gridBeats, view]);
+  }, [totalBars, pxPerBar, pxPerBeat, lineBeats, view]);
   const laneGrid = useMemo(() => {
     const line = (every: number, alpha: number) => `repeating-linear-gradient(90deg, rgba(6,182,212,${alpha}) 0 1px, transparent 1px ${every}px)`;
-    return [line(pxPerBar * 4, 0.12), ...(pxPerBar >= 20 ? [line(pxPerBar, 0.06)] : []), ...(gridBeats < BEATS_PER_BAR ? [line(gridBeats * pxPerBeat, 0.04)] : [])].join(', ');
-  }, [pxPerBar, pxPerBeat, gridBeats]);
+    return [line(pxPerBar * 4, 0.12), ...(pxPerBar >= 20 ? [line(pxPerBar, 0.06)] : []), ...(lineBeats < BEATS_PER_BAR ? [line(lineBeats * pxPerBeat, 0.04)] : [])].join(', ');
+  }, [pxPerBar, pxPerBeat, lineBeats]);
 
   const playheadLeft = HEADER_W + playheadBar * pxPerBar;
 
@@ -857,6 +878,11 @@ export function DawArrangementView({
                       )}
                       {(track as any).instrument && (
                         <div className="text-[10px] text-gray-500 truncate">{(track as any).instrument}</div>
+                      )}
+                      {groupOf(track) && (
+                        <div className="text-[10px] font-semibold truncate" style={{ color: groupOf(track)!.color }} title="Mute, solo and volume move this whole group">
+                          ● {groupOf(track)!.name}
+                        </div>
                       )}
                     </div>
 

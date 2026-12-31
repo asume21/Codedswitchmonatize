@@ -21,6 +21,7 @@ vi.mock('@/lib/micMonitor', () => ({ startMicMonitor: vi.fn(), stopMicMonitor: v
 import { BandBooth } from '../BandBooth';
 import { keepBandTake } from '../boothTake';
 import { clearBoothTakes } from '../boothTakesStore';
+import { setHasAccount, useAccountGate } from '@/lib/accountGate';
 import { handOverTakes, setTakeOwner, swapTakeRowsForTest, takeTicket } from '@/lib/takeVault';
 
 const voice = new Blob(['voice']);
@@ -35,6 +36,7 @@ beforeEach(() => {
   swapTakeRowsForTest({ all: async () => [], put: async () => {}, remove: async () => {} });
   setTakeOwner('ann');
   clearBoothTakes();
+  setHasAccount(true);
   Object.assign(h.band, { isRunning: true, isRecording: false });
   vi.clearAllMocks();
   URL.createObjectURL = vi.fn((b: Blob) => (b === voice ? 'blob:voice' : 'blob:beat'));
@@ -92,6 +94,15 @@ describe('the booth plays every recording of the band', () => {
     fireEvent.click(oldest(screen.getAllByRole('button', { name: 'Share' })));
     expect(h.band.shareSession).toHaveBeenCalledWith('HEAT', first);
     expect(screen.getAllByRole('link', { name: 'Shared link' })).toHaveLength(1);
+  });
+
+  it('a guest who shares is asked for the free account, and nothing is sent', async () => {
+    setHasAccount(false);
+    await keep({ vocalBlob: voice, beatBlob: beat });
+    render(<BandBooth bpm={90} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(useAccountGate.getState().wanted).toBeTruthy();
+    expect(h.band.shareSession).not.toHaveBeenCalled();
   });
 
   it('Fix from here starts at the playhead, Record ends it, and both takes are kept', async () => {

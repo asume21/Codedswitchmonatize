@@ -654,17 +654,17 @@ export default function PackGenerator() {
                     </Badge>
                   </div>
                   <p className="text-emerald-200/60 font-medium tracking-wide mt-2 max-w-xl">
-                    Synthesize complete production suites from pure descriptive data. Neural engines ready for high-fidelity signal rendering.
+                    Describe the sound you want and get a pack of samples that go together.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <div className="px-4 py-1.5 bg-emerald-500/10 rounded-full border border-emerald-500/30 flex items-center gap-2">
                   <Sparkles className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
-                  <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">AI Engine Online</span>
+                  <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">AI</span>
                 </div>
                 <div className="px-4 py-1.5 bg-blue-500/10 rounded-full border border-blue-500/30">
-                  <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">Hi-Fi Previews</span>
+                  <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">Previews</span>
                 </div>
               </div>
             </div>
@@ -678,7 +678,7 @@ export default function PackGenerator() {
             <div className="lg:col-span-2 space-y-6">
               <Card className="bg-white/5 border-white/10 backdrop-blur-xl rounded-3xl overflow-hidden shadow-2xl border-2 border-emerald-500/20">
                 <CardHeader className="border-b border-white/5 pb-4">
-                  <CardTitle className="text-xs font-black text-emerald-400 uppercase tracking-[0.3em]">Neural Prompt Interface</CardTitle>
+                  <CardTitle className="text-xs font-black text-emerald-400 uppercase tracking-[0.3em]">Describe your pack</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-6 pt-6">
                   <Textarea
@@ -710,7 +710,7 @@ export default function PackGenerator() {
             <div className="space-y-6">
               <Card className="bg-white/5 border-white/10 backdrop-blur-xl rounded-3xl h-full flex flex-col shadow-xl">
                 <CardHeader className="border-b border-white/5 pb-4">
-                  <CardTitle className="text-xs font-black text-blue-400 uppercase tracking-[0.3em]">Synthesis Parameters</CardTitle>
+                  <CardTitle className="text-xs font-black text-blue-400 uppercase tracking-[0.3em]">Settings</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-8 pt-8 flex-1">
                   <div className="space-y-4">

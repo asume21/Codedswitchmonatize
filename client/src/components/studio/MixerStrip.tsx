@@ -45,8 +45,9 @@ export function LevelMeter({ read, className = '' }: { read: () => number; class
 // The `organism-live` class keeps the studio theme's !important button colors off these.
 const LIT = { mute: { background: '#dc2626', color: '#fff' }, solo: { background: '#facc15', color: '#020617' } };
 
-export function MixerStrip({ name, values, muted, solo, onChange, onMute, onSolo, readPeak }: {
+export function MixerStrip({ name, group, values, muted, solo, onChange, onMute, onSolo, readPeak }: {
   name: string;
+  group?: { name: string; color: string } | null;
   values: StripValues;
   muted: boolean;
   solo: boolean;
@@ -58,6 +59,7 @@ export function MixerStrip({ name, values, muted, solo, onChange, onMute, onSolo
   return (
     <div className="w-28 shrink-0 flex flex-col items-center gap-3 p-3 rounded-lg border border-cyan-500/20 bg-black/40" data-strip={name}>
       <div className="w-full truncate text-center text-xs font-semibold text-cyan-100" title={name}>{name}</div>
+      {group && <div className="w-full truncate text-center text-[10px] font-semibold -mt-2" style={{ color: group.color }} title="Mute, solo and volume move this whole group">● {group.name}</div>}
       <div className="w-full space-y-2">
         {KNOBS.map(({ key, label, min, max, step }) => (
           <div key={key}>
