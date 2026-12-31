@@ -32,7 +32,7 @@ import { openLiveMic } from '@/lib/micLeak';
 import { startMicMonitor, stopMicMonitor } from '@/lib/micMonitor';
 import { MicPicker } from './MicPicker';
 import { TakePlayhead } from './TakePlayhead';
-import { linearToDb, makeVocalTake, type VocalTake } from './boothTake';
+import { linearToDb, makeVocalTake, peakLabel, type VocalTake } from './boothTake';
 import { addBoothTake, useBoothTakes } from './boothTakesStore';
 export type { VocalTake };
 import type { SavedSession } from '@/features/organism/OrganismContext';
@@ -446,7 +446,6 @@ export const StudioVocalRecorder: React.FC<Props> = ({
       if (blob.size < 1000) return; // discard empty recordings
       const duration = Date.now() - recStartMsRef.current;
       const take = await makeVocalTake(blob, duration, latencyMs);
-      const { peakDb } = take;
 
       const next = addBoothTake(trackId, take, ticket);
       if (!next) return; // the account changed meanwhile
@@ -455,7 +454,7 @@ export const StudioVocalRecorder: React.FC<Props> = ({
 
       toast({
         title: 'Take captured',
-        description: `${formatTime(duration)} — ${peakDb > -3 ? '⚠ Clipped' : '✓ Levels OK'}`,
+        description: `${formatTime(duration)} — ${take.peakDb > -1 ? '⚠ Clipped' : peakLabel(take)}`,
       });
     };
 
@@ -937,10 +936,10 @@ export const StudioVocalRecorder: React.FC<Props> = ({
                             Take {takes.length - i}
                           </span>
                           {clipped && <AlertTriangle className="w-2.5 h-2.5 text-red-400 flex-shrink-0" />}
-                          {!clipped && <CheckCircle2 className="w-2.5 h-2.5 text-green-400 flex-shrink-0" />}
+                          {!clipped && Number.isFinite(take.peakDb) && <CheckCircle2 className="w-2.5 h-2.5 text-green-400 flex-shrink-0" />}
                         </div>
                         <div className="text-[9px] font-mono text-white/30">
-                          {take.holds && `${HOLDS[take.holds]} · `}{take.session?.fixedAtMs !== undefined && `Fixed from ${formatTime(take.session.fixedAtMs)} · `}{formatTime(take.durationMs)} · {take.peakDb > -Infinity ? `${take.peakDb.toFixed(1)}dB` : '—'}
+                          {take.holds && `${HOLDS[take.holds]} · `}{take.session?.fixedAtMs !== undefined && `Fixed from ${formatTime(take.session.fixedAtMs)} · `}{formatTime(take.durationMs)} · {peakLabel(take)}
                         </div>
                       </div>
 

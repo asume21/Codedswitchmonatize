@@ -32,36 +32,54 @@ async function blobToWaveform(blob: Blob, points = 400): Promise<{ waveform: num
   const ctx = getAudioContext();
   const buf = await blob.arrayBuffer();
   const audio = await ctx.decodeAudioData(buf);
-  const data = audio.getChannelData(0);
-  const blockSize = Math.floor(data.length / points);
+  // Every side counts: an interface can put the mic on the right only.
+  const sides = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c));
+  const blockSize = Math.floor(sides[0].length / points);
   const waveform: number[] = [];
   let peak = 0;
   for (let i = 0; i < points; i++) {
-    let rms = 0;
-    for (let j = 0; j < blockSize; j++) {
-      const s = data[i * blockSize + j];
-      rms += s * s;
-      if (Math.abs(s) > peak) peak = Math.abs(s);
+    let loudest = 0;
+    for (const data of sides) {
+      let rms = 0;
+      for (let j = 0; j < blockSize; j++) {
+        const s = data[i * blockSize + j];
+        rms += s * s;
+        if (Math.abs(s) > peak) peak = Math.abs(s);
+      }
+      loudest = Math.max(loudest, rms);
     }
-    waveform.push(Math.sqrt(rms / blockSize));
+    waveform.push(Math.sqrt(loudest / blockSize));
   }
   return { waveform, peakDb: linearToDb(peak), seconds: audio.duration };
 }
 
+/** What a recording measures. No waveform points means it could not be read, not that it is silent. */
+export async function measureTake(blob: Blob, durationMs: number): Promise<Pick<VocalTake, 'durationMs' | 'waveformPoints' | 'peakDb'>> {
+  const { waveform, peakDb, seconds } = await blobToWaveform(blob)
+    .catch(() => ({ waveform: [], peakDb: -Infinity, seconds: 0 }));
+  return {
+    durationMs: seconds > 0 ? seconds * 1000 : durationMs, // what was really recorded, or the playhead drifts
+    waveformPoints: waveform,
+    peakDb,
+  };
+}
+
+/** A take's loudest moment, in words when there is no number for it. */
+export function peakLabel({ waveformPoints, peakDb }: Pick<VocalTake, 'waveformPoints' | 'peakDb'>): string {
+  if (!waveformPoints.length) return '--';
+  return Number.isFinite(peakDb) ? `${Math.round(peakDb)} dB` : 'No sound';
+}
+
 /** A recording as a booth take, whichever button recorded it. */
 export async function makeVocalTake(blob: Blob, durationMs: number, latencyOffsetMs = 0): Promise<VocalTake> {
-  const { waveform, peakDb, seconds } = await blobToWaveform(blob)
-    .catch(() => ({ waveform: new Array<number>(400).fill(0), peakDb: -Infinity, seconds: 0 }));
   return {
     id: crypto.randomUUID(),
     name: `Take ${Date.now()}`,
     blob,
     url: URL.createObjectURL(blob),
-    durationMs: seconds > 0 ? seconds * 1000 : durationMs, // what was really recorded, or the playhead drifts
     createdAt: Date.now(),
-    waveformPoints: waveform,
     latencyOffsetMs,
-    peakDb,
+    ...(await measureTake(blob, durationMs)),
   };
 }
 

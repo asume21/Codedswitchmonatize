@@ -12,7 +12,7 @@ import { create } from 'zustand';
 import { toast } from '@/hooks/use-toast';
 import { dropTakes, keepTake, onTakeOwner, readTakes, takeOwner, takeTicket, ticketIsMine, type TakeTicket } from '@/lib/takeVault';
 import type { SavedSession } from '@/features/organism/OrganismContext';
-import { BAND_BOOTH, whatItHolds, type VocalTake } from './boothTake';
+import { BAND_BOOTH, measureTake, whatItHolds, type VocalTake } from './boothTake';
 
 interface BoothTakesState {
   byTrack: Record<string, VocalTake[]>;
@@ -134,7 +134,15 @@ async function fill(trackId: string, owner: string): Promise<void> {
     .filter((v) => !now.some((n) => n.id === (v as VocalTake)?.id))
     .map(readVocalTake)
     .filter((t): t is VocalTake => t !== null);
-  if (kept.length) useBoothTakesStore.getState().set(trackId, [...kept, ...now]);
+  if (!kept.length) return;
+  useBoothTakesStore.getState().set(trackId, [...kept, ...now]);
+  // Takes from the old shelf were never measured. Not saved back: that would make them the newest.
+  for (const take of kept.filter((t) => !t.waveformPoints.length)) {
+    const measured = await measureTake(take.blob, take.durationMs);
+    const { byTrack, set } = useBoothTakesStore.getState();
+    const current = byTrack[trackId];
+    if (current?.some((t) => t.id === take.id)) set(trackId, current.map((t) => (t.id === take.id ? { ...t, ...measured } : t)));
+  }
 }
 
 /** Drop-in for `useState<VocalTake[]>` that survives unmounting and a refresh. */

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 import { BandBooth } from '@/components/studio/BandBooth';
-import { BAND_BOOTH, type VocalTake } from '@/components/studio/boothTake';
+import { BAND_BOOTH, peakLabel, type VocalTake } from '@/components/studio/boothTake';
 import { useBoothTakes } from '@/components/studio/boothTakesStore';
 import { OrganismLive } from '@/features/organism/live/OrganismLive';
 import {
@@ -155,7 +155,7 @@ export default function MakeSurface() {
               <Metric label="Time" value={formatDuration(takeStats.totalDurationMs)} icon={Timer} />
               <Metric
                 label="Peak"
-                value={takeStats.latest ? `${Math.round(takeStats.latest.peakDb)} dB` : '--'}
+                value={takeStats.latest ? peakLabel(takeStats.latest) : '--'}
                 icon={Waves}
               />
             </div>
