@@ -47,12 +47,13 @@ export default function AboutPage() {
               <h3 className="text-xl font-bold">{FOUNDER.name}</h3>
               <p className="mt-1 font-semibold text-cyan-300">{FOUNDER.role}</p>
               <p className="mt-4 max-w-2xl text-lg text-slate-300">
-                I'm Rusty. I've been freestyling since I was 16, and I always wanted a beat that would listen to me and
-                move when I moved. I couldn't get that out of a regular beat, so I built it myself.
+                I'm Rusty. I've been freestyling since I was 16, but I'm not a beat producer. I wanted a way to make
+                awesome beats anyway, so I built CodedSwitch.
               </p>
               <p className="mt-4 max-w-2xl text-lg text-slate-300">
-                Before this I spent about ten years in live AV, touring the US and building the big LED screens you see at
-                shows. Now I run CodedSwitch LLC out of Utah, and we're a member of the NVIDIA Inception program.
+                I also work in live AV. I've been doing it for about ten years, including touring the US building the big
+                LED screens you see at shows. I run CodedSwitch LLC out of Utah, and we're a member of the NVIDIA
+                Inception program.
               </p>
               <div className="mt-6 flex flex-wrap gap-x-8 gap-y-3 font-bold">
                 {FOUNDER.linkedin && (
