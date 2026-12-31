@@ -8,6 +8,7 @@ export default function SitemapPage() {
       description: 'Main application pages and entry points',
       links: [
         { href: '/', label: 'Home / Landing' },
+        { href: '/about', label: 'About' },
         { href: '/login', label: 'Login' },
         { href: '/signup', label: 'Sign Up' },
         { href: '/activate', label: 'Activate Account' },

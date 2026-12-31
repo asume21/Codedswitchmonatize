@@ -53,6 +53,11 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     description:
       "Play the CodedSwitch Organism free, with no account. A live band that plays you a full beat, or follows your voice while you rap.",
   },
+  "/about": {
+    title: "About CodedSwitch and its founder",
+    description:
+      "CodedSwitch is a band that follows your voice, built in Utah by its founder and developer, Rusty Alsup. Read who is behind it and why it was made.",
+  },
   "/pricing": {
     title: "Pricing: Free Studio, Prepaid AI | CodedSwitch",
     description:

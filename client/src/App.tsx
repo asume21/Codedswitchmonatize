@@ -98,6 +98,7 @@ const MixStudioLanding = React.lazy(() => import("@/pages/mix-studio").catch(() 
 const DawLayoutLanding = React.lazy(() => import("@/pages/daw-layout").catch(() => ({ default: ChunkReloadFallback })));
 const SongStructureLanding = React.lazy(() => import("@/pages/song-structure").catch(() => ({ default: ChunkReloadFallback })));
 const DemoPage = React.lazy(() => import("@/pages/DemoPage").catch(() => ({ default: ChunkReloadFallback })));
+const AboutPage = React.lazy(() => import("@/pages/about").catch(() => ({ default: ChunkReloadFallback })));
 const PrivacyPage = React.lazy(() => import("@/pages/privacy").catch(() => ({ default: ChunkReloadFallback })));
 const ConfirmEmailPage = React.lazy(() => import("@/pages/confirm-email").catch(() => ({ default: ChunkReloadFallback })));
 const UnsubscribePage = React.lazy(() => import("@/pages/unsubscribe").catch(() => ({ default: ChunkReloadFallback })));
@@ -196,9 +197,10 @@ function StudioProviders({ children }: { children: React.ReactNode }) {
  * floating cluster on top of these produces two overlapping navs, not two
  * useful ones:
  *   /         — landing.tsx has a full marketing nav fixed across the top
+ *   /about    — about.tsx has the same header as the landing page
  *   /studio*  — StudioShell's surface rail + the CODEDSWITCH menu bar
  */
-const ROUTES_WITH_OWN_NAV = ['/studio', '/'];
+const ROUTES_WITH_OWN_NAV = ['/studio', '/', '/about'];
 
 function hasOwnNav(pathname: string): boolean {
   return ROUTES_WITH_OWN_NAV.some(
@@ -311,6 +313,7 @@ function App() {
                   ============================================ */}
               <Route path="/" component={Landing} />
               <Route path="/demo" component={DemoPage} />
+              <Route path="/about" component={AboutPage} />
               <Route path="/privacy" component={PrivacyPage} />
               <Route path="/confirm-email" component={ConfirmEmailPage} />
               <Route path="/unsubscribe" component={UnsubscribePage} />
