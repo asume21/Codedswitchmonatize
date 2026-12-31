@@ -9,7 +9,6 @@ import { apiRequest } from "@/lib/queryClient";
 import { copyText } from "@/lib/copyText";
 import { useToast } from "@/hooks/use-toast";
 import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
-import { AIProviderSelector } from "@/components/ui/ai-provider-selector";
 
 interface TranslatorOverlayProps {
   open: boolean;
@@ -45,7 +44,6 @@ for (let i = 0; i < 10; i++) {
 export default function TranslatorOverlay({ open, onClose }: TranslatorOverlayProps) {
   const [sourceLanguage, setSourceLanguage] = useState<string>("javascript");
   const [targetLanguage, setTargetLanguage] = useState<string>("python");
-  const [aiProvider, setAiProvider] = useState<string>("grok");
   const [source, setSource] = useState<string>(PLACEHOLDER_CODE);
   const [output, setOutput] = useState<string>("");
 
@@ -57,7 +55,7 @@ export default function TranslatorOverlay({ open, onClose }: TranslatorOverlayPr
       const response = await apiRequest(
         "POST",
         "/api/ai/translate-code",
-        { sourceCode: source, sourceLanguage, targetLanguage, aiProvider },
+        { sourceCode: source, sourceLanguage, targetLanguage },
         { signal: getAbortSignal() },
       );
       return response.json();
@@ -110,10 +108,8 @@ export default function TranslatorOverlay({ open, onClose }: TranslatorOverlayPr
         <TranslatorHeader
           sourceLanguage={sourceLanguage}
           targetLanguage={targetLanguage}
-          aiProvider={aiProvider}
           onSourceLanguageChange={setSourceLanguage}
           onTargetLanguageChange={setTargetLanguage}
-          onAiProviderChange={setAiProvider}
           onClose={onClose}
         />
 
@@ -180,18 +176,14 @@ function LanguageSelect({
 function TranslatorHeader({
   sourceLanguage,
   targetLanguage,
-  aiProvider,
   onSourceLanguageChange,
   onTargetLanguageChange,
-  onAiProviderChange,
   onClose,
 }: {
   sourceLanguage: string;
   targetLanguage: string;
-  aiProvider: string;
   onSourceLanguageChange: (next: string) => void;
   onTargetLanguageChange: (next: string) => void;
-  onAiProviderChange: (next: string) => void;
   onClose: () => void;
 }) {
   return (
@@ -212,9 +204,6 @@ function TranslatorHeader({
         <LanguageSelect value={sourceLanguage} onChange={onSourceLanguageChange} testId="translator-source-language" />
         <span className="text-emerald-400/60 text-xs select-none">→</span>
         <LanguageSelect value={targetLanguage} onChange={onTargetLanguageChange} testId="translator-target-language" />
-        <div className="hidden md:block">
-          <AIProviderSelector value={aiProvider} onValueChange={onAiProviderChange} />
-        </div>
         <Button
           size="icon"
           variant="ghost"

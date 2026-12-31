@@ -15,6 +15,7 @@
  * don't exist, we fall back to a deterministic energy-match so the beat ALWAYS
  * plays. The AI is the brain; the fallback is just a parachute.
  */
+import { anotherGeminiModelMayAnswer } from './geminiModels'
 import { GoogleGenerativeAI } from '@google/generative-ai'
 import type { LoopPack, LoopClip } from '../../shared/loopPack'
 
@@ -168,7 +169,7 @@ export async function arrangeLoops(
         lastErr = err
         const msg = String(err?.message ?? err)
         // 404 = retired model name → try next; anything else won't be fixed by it.
-        if (!/404|not found|no longer available|not supported/i.test(msg)) throw err
+        if (!anotherGeminiModelMayAnswer(err)) throw err
       }
     }
     if (!text) throw lastErr ?? new Error('no model produced output')

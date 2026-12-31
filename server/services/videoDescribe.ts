@@ -5,6 +5,7 @@
  * of what is visible on the screen: layout, colors, animations, contrast, and visual bugs.
  */
 
+import { anotherGeminiModelMayAnswer } from './geminiModels';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
 const VIDEO_DESCRIBE_PROMPT =
@@ -41,7 +42,7 @@ export async function describeVideo(videoBuffer: Buffer, mimeType: string): Prom
     } catch (err: any) {
       const msg = String(err?.message ?? err);
       errors.push(`${modelName}: ${msg}`);
-      if (!/404|not found|no longer available|not supported/i.test(msg)) throw err;
+      if (!anotherGeminiModelMayAnswer(err)) throw err;
     }
   }
   throw new Error(`No Gemini model accepted the video request — ${errors.join(' | ')}`);
@@ -78,7 +79,7 @@ export async function compareVideos(
     } catch (err: any) {
       const msg = String(err?.message ?? err);
       errors.push(`${modelName}: ${msg}`);
-      if (!/404|not found|no longer available|not supported/i.test(msg)) throw err;
+      if (!anotherGeminiModelMayAnswer(err)) throw err;
     }
   }
   throw new Error(`No Gemini model accepted the video comparison request — ${errors.join(' | ')}`);
@@ -125,7 +126,7 @@ Generate only the post content, formatted cleanly in Markdown. Do not include in
     } catch (err: any) {
       const msg = String(err?.message ?? err);
       errors.push(`${modelName}: ${msg}`);
-      if (!/404|not found|no longer available|not supported/i.test(msg)) throw err;
+      if (!anotherGeminiModelMayAnswer(err)) throw err;
     }
   }
   throw new Error(`No Gemini model accepted the video post request — ${errors.join(' | ')}`);

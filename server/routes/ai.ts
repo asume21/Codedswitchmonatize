@@ -1,3 +1,4 @@
+import { callAI } from "../services/aiGateway";
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { getAIProviderStatus, makeAICall } from "../services/grok";
@@ -20,36 +21,16 @@ export function createAIRoutes() {
   router.post("/grok", requireAuth(), async (req: Request, res: Response) => {
     try {
       const { prompt } = req.body;
-      
-      if (!prompt) {
+
+      if (typeof prompt !== 'string' || !prompt.trim()) {
         return res.status(400).json({ error: 'Prompt is required' });
       }
 
-      const XAI_API_KEY = process.env.XAI_API_KEY;
-
-      if (!XAI_API_KEY) {
-        return res.status(503).json({ error: 'Grok (XAI_API_KEY) not configured' });
-      }
-
-      // Use Grok (xAI)
-      const response = await fetch('https://api.x.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${XAI_API_KEY}`
-        },
-        body: JSON.stringify({
-          model: 'grok-3',
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.7,
-        })
-      });
-
-      const data = await response.json();
-      return res.json({ response: data.choices?.[0]?.message?.content || '' });
-      
+      // The address is older than the AI behind it: Gemini answers first now.
+      const { content } = await callAI<string>({ user: prompt.slice(0, 4000), temperature: 0.7, maxTokens: 1500 });
+      return res.json({ response: content });
     } catch (error) {
-      console.error('Grok API error:', error);
+      console.error('AI generation error:', error);
       res.status(500).json({ error: 'AI generation failed' });
     }
   });
@@ -198,22 +179,24 @@ export function createAIRoutes() {
         isServerlessConfigured() ||
         Boolean(process.env.ACE_STEP_WORKER_URL?.trim());
 
-      const anyCloudAI = providerStatus.grok.clientReady || providerStatus.openai.clientReady;
+      const cloudAI = ([['gemini', 'Gemini'], ['claude', 'Claude'], ['openai', 'OpenAI'], ['grok', 'Grok']] as const)
+        .find(([name]) => providerStatus[name].clientReady)?.[1];
+      const anyCloudAI = Boolean(cloudAI);
 
       const services = {
         patternGeneration: {
           status: anyCloudAI ? 'ai' : 'fallback',
-          provider: providerStatus.grok.clientReady ? 'Grok (XAI)' : providerStatus.openai.clientReady ? 'OpenAI' : 'Algorithmic Fallback',
+          provider: cloudAI ?? 'Algorithmic Fallback',
           description: anyCloudAI
             ? 'AI generates unique beats, bass, drums, and melodies per request'
-            : 'Using pre-built genre templates — set XAI_API_KEY or OPENAI_API_KEY for real AI',
+            : 'Using pre-built genre templates — no AI is connected',
         },
         lyricsGeneration: {
           status: anyCloudAI ? 'ai' : 'unavailable',
-          provider: providerStatus.grok.clientReady ? 'Grok (XAI)' : providerStatus.openai.clientReady ? 'OpenAI' : 'None',
+          provider: cloudAI ?? 'None',
           description: anyCloudAI
             ? 'AI writes original lyrics with genre awareness and music theory'
-            : 'Lyrics generation requires XAI_API_KEY or OPENAI_API_KEY',
+            : 'Lyrics generation is not available right now',
         },
         aceStepMusicGeneration: {
           status: aceStepConfigured ? 'ai' : 'unavailable',

@@ -14,14 +14,17 @@ export interface CallAIOptions<TSchema = Record<string, unknown>> {
    */
   jsonSchema?: TSchema;
   maxTokens?: number;
-  preferredProvider?: "grok" | "openai";
+  /** Writing music: Gemini Pro first, Flash as its backup. */
+  forMusic?: boolean;
+  /** Only when someone picked one: without it Gemini answers first. */
+  preferredProvider?: "gemini" | "claude" | "grok" | "openai";
 }
 
 export interface CallAIResult<TContent = unknown> {
   content: TContent;
   raw: any;
   model?: string;
-  provider?: "grok" | "openai" | string;
+  provider?: string;
 }
 
 function buildMessages(options: CallAIOptions): ChatCompletionMessageParam[] {
@@ -72,6 +75,7 @@ export async function callAI<TContent = unknown>(options: CallAIOptions): Promis
       max_tokens: options.maxTokens ?? 3000,
       response_format: responseFormat,
       preferredProvider: options.preferredProvider,
+      forMusic: options.forMusic,
     });
   } catch (error) {
     // If structured schema fails (provider incompatibility), fall back to basic json_object.
@@ -81,6 +85,7 @@ export async function callAI<TContent = unknown>(options: CallAIOptions): Promis
         max_tokens: options.maxTokens ?? 3000,
         response_format: { type: "json_object" },
         preferredProvider: options.preferredProvider,
+        forMusic: options.forMusic,
       });
     } else {
       throw error;
@@ -99,7 +104,7 @@ export async function callAI<TContent = unknown>(options: CallAIOptions): Promis
   }
 
   const model = response?.model;
-  const provider = model?.includes("grok") ? "grok" : model?.includes("gpt") ? "openai" : undefined;
+  const provider = model?.includes("gpt") ? "openai" : ["gemini", "claude", "grok"].find((name) => model?.includes(name));
 
   return {
     content: parsed as TContent,

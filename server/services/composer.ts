@@ -17,6 +17,7 @@
 // COMPOSER_BRAIN=claude|ollama|deterministic pins a single link so each can
 // be tested in isolation; unset runs the full chain.
 
+import { anotherGeminiModelMayAnswer, geminiMusicModels, geminiThinking } from './geminiModels'
 import { randomUUID } from 'node:crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import {
@@ -277,6 +278,11 @@ function validateBrainPlan(
     // Always assign a server-side ID even if the model emitted one — the
     // ID has to be unique across sessions, and we can't trust LLM output.
     parsed.id = scaffold.id
+    // The key is a bare root; the numerals carry major or minor. "Cm" and
+    // "C minor" are the same answer said another way, not a broken plan.
+    if (typeof parsed.key === 'string') {
+      parsed.key = parsed.key.trim().replace(/^([A-G][#b]?)\s*(?:m|min|minor|maj|major)$/, '$1')
+    }
     // Reject any templateId or section styleId not in the allowed pool —
     // models sometimes hallucinate ids that "sound right".
     if (!parsed.templateId || !allowedTemplateIds.includes(parsed.templateId)) {
@@ -428,34 +434,44 @@ async function composeWithClaude(
  * started 404ing while the key stayed perfectly valid. The alias tracks whatever
  * current flash is.
  */
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest'
-
 async function composeWithGemini(
   ctx: ReturnType<typeof buildPromptContext>,
   scaffold: ArrangementPlan,
 ): Promise<ArrangementPlan | null> {
+  for (const model of geminiMusicModels()) {
+    const { plan, tryNext } = await composeWithGeminiModel(model, ctx, scaffold)
+    if (plan || !tryNext) return plan
+  }
+  return null
+}
+
+async function composeWithGeminiModel(
+  model: string,
+  ctx: ReturnType<typeof buildPromptContext>,
+  scaffold: ArrangementPlan,
+): Promise<{ plan: ArrangementPlan | null; tryNext: boolean }> {
   const key = process.env.GEMINI_API_KEY
-  if (!key) return null
+  if (!key) return { plan: null, tryNext: false }
   try {
     // Key goes in a HEADER, never the query string: fetch failures put the full
     // URL in err.message, and the catch below logs that — a `?key=` URL would
     // write the API key straight into the server log.
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: ctx.systemPromptWithScores }] },
           contents: [{ role: 'user', parts: [{ text: ctx.userMessage }] }],
-          generationConfig: { maxOutputTokens: 16000, responseMimeType: 'application/json' },
+          generationConfig: { maxOutputTokens: 16000, responseMimeType: 'application/json', ...geminiThinking(model) },
         }),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(model.includes('pro') ? 45_000 : 30_000), // Pro takes ~28s
       },
     )
     if (!res.ok) {
       console.warn(`[composer] Gemini compose failed: HTTP ${res.status} ${(await res.text()).slice(0, 180)}`)
-      return null
+      return { plan: null, tryNext: anotherGeminiModelMayAnswer({ status: res.status }) }
     }
     const data = await res.json() as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>
@@ -464,12 +480,13 @@ async function composeWithGemini(
     const text = (cand?.content?.parts ?? []).map(p => p.text ?? '').join('')
     if (!text) {
       console.warn(`[composer] Gemini returned no text (finishReason=${cand?.finishReason ?? 'unknown'})`)
-      return null
+      return { plan: null, tryNext: true }
     }
-    return validateBrainPlan(text, 'Gemini', scaffold, ctx.allowedTemplateIds, ctx.allowedStyleIds)
+    const plan = validateBrainPlan(text, 'Gemini', scaffold, ctx.allowedTemplateIds, ctx.allowedStyleIds)
+    return { plan, tryNext: !plan }
   } catch (err) {
     console.warn('[composer] Gemini compose failed:', (err as Error).message)
-    return null
+    return { plan: null, tryNext: anotherGeminiModelMayAnswer(err) }
   }
 }
 
@@ -505,6 +522,26 @@ const PLAN_CACHE_TTL_MS = 6 * 60 * 60 * 1000
 const planCache = new Map<string, { plan: ArrangementPlan; at: number }>()
 const refreshInFlight = new Set<string>()
 
+/** What a stranger may ask for: this address is open to guests and each new plan costs money. */
+export function readComposerInput(body: unknown): ComposerInput {
+  const b = (body ?? {}) as Record<string, unknown>
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
+  const number = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined
+  const ids = (v: unknown) =>
+    Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && id.length <= 60).slice(0, 200) : undefined
+  return {
+    prompt: text(b.prompt, 500),
+    key: text(b.key, 12),
+    bpm: number(b.bpm, 40, 240),
+    subGenre: text(b.subGenre, 40),
+    mood: text(b.mood, 60),
+    sectionCount: number(b.sectionCount, 1, 12),
+    allowedTemplateIds: ids(b.allowedTemplateIds),
+    allowedStyleIds: ids(b.allowedStyleIds),
+  }
+}
+
 function cacheKey(input: ComposerInput): string {
   return [input.subGenre ?? '', input.mood ?? '', input.bpm ?? '', input.prompt ?? '',
     (input.allowedStyleIds ?? []).join(','), (input.allowedTemplateIds ?? []).join(',')].join('|')
@@ -538,11 +575,11 @@ interface Brain {
   ): Promise<ArrangementPlan | null>
 }
 
-// Order = preference. Claude first when it has credits (best musical writer),
-// Gemini as the free everyday brain, Ollama last (local, only if installed).
+// Order = preference. Gemini leads every AI seat; Claude is the backup, Ollama
+// last (local, only if installed).
 const BRAINS: Brain[] = [
-  { name: 'claude', configured: () => !!process.env.ANTHROPIC_API_KEY, compose: composeWithClaude },
   { name: 'gemini', configured: () => !!process.env.GEMINI_API_KEY,    compose: composeWithGemini },
+  { name: 'claude', configured: () => !!process.env.ANTHROPIC_API_KEY, compose: composeWithClaude },
   { name: 'ollama', configured: () => true,                            compose: composeWithOllama },
 ]
 
@@ -612,7 +649,7 @@ class RelayComposer implements Composer {
   }
 }
 
-/** Default composer — Claude → Ollama → deterministic relay. */
+/** Default composer — Gemini → Claude → Ollama → deterministic relay. */
 export const composer: Composer = new RelayComposer()
 
 /** Direct access to the deterministic builder, for tests and routes that

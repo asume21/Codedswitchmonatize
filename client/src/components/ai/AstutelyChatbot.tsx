@@ -2195,7 +2195,6 @@ function AstutelyCreateContent({
   const [lyricTheme, setLyricTheme] = useState('');
   const [lyricGenre, setLyricGenre] = useState('Hip-Hop');
   const [lyricMood, setLyricMood] = useState('Energetic');
-  const [lyricProvider, setLyricProvider] = useState('grok');
 
   // ── Full Audio state ──────────────────────────────────────
   const [audioPrompt, setAudioPrompt] = useState('');
@@ -2290,7 +2289,6 @@ function AstutelyCreateContent({
       theme: lyricTheme,
       genre: lyricGenre,
       mood: lyricMood,
-      aiProvider: lyricProvider,
     }, { signal: getLyricsAbortSignal() });
     const data = await response.json();
     // Push lyrics into studio context
@@ -2468,10 +2466,6 @@ function AstutelyCreateContent({
 
       {/* ═══ 3. LYRICS GENERATION ═══════════════════════════ */}
       <CreateCard title="Lyrics Generation" icon={FileText} color="yellow" isOpen={!!openCards.lyrics} onToggle={() => toggleCard('lyrics')}>
-        <div className="space-y-2">
-          <label className="text-[10px] font-bold text-white/50 uppercase tracking-widest">AI Provider</label>
-          <AIProviderSelector value={lyricProvider} onValueChange={setLyricProvider} feature="lyrics" />
-        </div>
         <input
           type="text"
           value={lyricTheme}

@@ -1,4 +1,5 @@
 import { OLLAMA_DEFAULT_MODEL } from './localAI';
+import { anotherGeminiModelMayAnswer, geminiMusicModels, geminiTextModels } from './geminiModels';
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatCompletion, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
@@ -16,9 +17,8 @@ const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.trim(); // e.g. http://localh
 // different models. One source of truth now.
 const ollamaModel = OLLAMA_DEFAULT_MODEL;
 
-// 'gemini-flash-latest' tracks the current Flash on purpose — a pinned version
-// starts 404ing when Google retires it (see composer.ts).
-const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-latest';
+const geminiModels = geminiTextModels();
+const geminiModel = geminiModels[0];
 const claudeModel = process.env.CLAUDE_CHAT_MODEL?.trim() || 'claude-opus-5-5';
 const openaiModel = process.env.OPENAI_CHAT_MODEL?.trim() || 'gpt-4.1';
 
@@ -41,7 +41,8 @@ if (geminiApiKey) {
   geminiClient = new OpenAI({
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     apiKey: geminiApiKey,
-    timeout: AI_TIMEOUT_MS
+    timeout: AI_TIMEOUT_MS,
+    maxRetries: 0 // a busy model is answered by the next one, not by asking it again
   });
   console.log(`✅ Gemini client initialized (model: ${geminiModel})`);
 }
@@ -157,9 +158,11 @@ function openAICompatEntry(client: OpenAI, model: string, provider: AIProvider):
 // Provider order: Gemini (cheapest) → Claude → ChatGPT, then Grok and Ollama
 // only if their keys/URLs are still set. Rebuilt on every call because
 // handleAuthFailure() can switch a provider off at runtime.
-function getProviderChain(): ProviderEntry[] {
+function getProviderChain(forMusic = false): ProviderEntry[] {
   const chain: ProviderEntry[] = [];
-  if (geminiClient) chain.push(openAICompatEntry(geminiClient, geminiModel, 'gemini'));
+  if (geminiClient) {
+    for (const model of forMusic ? geminiMusicModels() : geminiModels) chain.push(openAICompatEntry(geminiClient, model, 'gemini'));
+  }
   if (anthropicClient) chain.push({ provider: 'claude', model: claudeModel, call: callClaude });
   if (openaiClient) chain.push(openAICompatEntry(openaiClient, openaiModel, 'openai'));
   if (grokClient) chain.push(openAICompatEntry(grokClient, 'grok-3', 'grok'));
@@ -289,6 +292,10 @@ function buildRequestPayload(
     max_tokens: options.max_tokens ?? 3000,
   };
 
+  // Left alone, Gemini spends more of max_tokens thinking than answering, and
+  // takes twice as long. These are short creative answers, not proofs.
+  if (provider === 'gemini') payload.reasoning_effort = 'low';
+
   if (options.top_p !== undefined) {
     payload.top_p = options.top_p;
   }
@@ -339,9 +346,10 @@ function handleAuthFailure(provider: AIProvider, error: any) {
 }
 
 // Helper function to make AI calls with fallback down the provider chain
-// (see getProviderChain). options.preferredProvider moves that provider first.
+// (see getProviderChain). options.preferredProvider moves that provider first;
+// options.forMusic asks Gemini Pro before Flash.
 export async function makeAICall(messages: any[], options: any = {}): Promise<ChatCompletion> {
-  const chain = getProviderChain();
+  const chain = getProviderChain(options?.forMusic === true);
   if (!chain.length) {
     throw new Error("No AI providers configured (set GEMINI_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY)");
   }
@@ -356,17 +364,23 @@ export async function makeAICall(messages: any[], options: any = {}): Promise<Ch
     : chain;
 
   let lastError: unknown;
+  let geminiIsOut = false;
   for (let i = 0; i < ordered.length; i++) {
     const { provider, model, call } = ordered[i];
+    if (provider === 'gemini' && geminiIsOut) continue;
     try {
       console.log(`🤖 Making ${provider} API call with model ${model}`);
       const response = await call(messages, options);
+      if (provider === 'gemini' && !options.stream && !response.choices?.[0]?.message?.content) {
+        throw new Error('Gemini sent back an empty answer');
+      }
       console.log(`✅ ${provider} API call successful`);
       return response;
     } catch (error) {
       console.error(`❌ ${provider} API call failed:`, error);
       handleAuthFailure(provider, error);
       lastError = error;
+      if (provider === 'gemini' && !anotherGeminiModelMayAnswer(error)) geminiIsOut = true;
       if ((error as { final?: boolean })?.final) break;
       if (ordered[i + 1]) {
         console.log(`🔄 Falling back to ${ordered[i + 1].provider}...`);
@@ -377,7 +391,7 @@ export async function makeAICall(messages: any[], options: any = {}): Promise<Ch
   throw lastError || new Error("All AI providers failed");
 }
 
-export async function translateCode(sourceCode: string, sourceLanguage: string, targetLanguage: string, aiProvider?: string): Promise<string> {
+export async function translateCode(sourceCode: string, sourceLanguage: string, targetLanguage: string): Promise<string> {
   try {
     const response = await makeAICall([
       {

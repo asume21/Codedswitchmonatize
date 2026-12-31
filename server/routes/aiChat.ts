@@ -1,4 +1,5 @@
 // Extracted from server/routes.ts — order and behavior preserved.
+import { callAI } from "../services/aiGateway";
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { requireCredits } from "../middleware/requireCredits";
@@ -15,36 +16,16 @@ export function createAiChatRoutes(storage: IStorage) {
   router.post("/api/grok", aiLimiter, requireAuth(), async (req: Request, res: Response) => {
     try {
       const { prompt } = req.body;
-      
-      if (!prompt) {
+
+      if (typeof prompt !== 'string' || !prompt.trim()) {
         return res.status(400).json({ error: 'Prompt is required' });
       }
 
-      const XAI_API_KEY = process.env.XAI_API_KEY;
-
-      if (!XAI_API_KEY) {
-        return res.status(503).json({ error: 'Grok (XAI_API_KEY) not configured' });
-      }
-
-      // Use Grok (xAI)
-      const response = await fetch('https://api.x.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${XAI_API_KEY}`
-        },
-        body: JSON.stringify({
-          model: 'grok-3',
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.7,
-        })
-      });
-
-      const data = await response.json();
-      return res.json({ response: data.choices?.[0]?.message?.content || '' });
-      
+      // The address is older than the AI behind it: Gemini answers first now.
+      const { content } = await callAI<string>({ user: prompt.slice(0, 4000), temperature: 0.7, maxTokens: 1500 });
+      return res.json({ response: content });
     } catch (error) {
-      console.error('Grok API error:', error);
+      console.error('AI generation error:', error);
       res.status(500).json({ error: 'AI generation failed' });
     }
   });
@@ -245,13 +226,13 @@ Return ONLY valid JSON:
 
     router.post("/api/ai/translate-code", requireAuth(), async (req: Request, res: Response) => {
     try {
-      const { sourceCode, sourceLanguage, targetLanguage, aiProvider } = req.body;
+      const { sourceCode, sourceLanguage, targetLanguage } = req.body;
 
       if (!sourceCode || !sourceLanguage || !targetLanguage) {
         return sendError(res, 400, "Missing required parameters");
       }
 
-            const translatedCode = await translateCode(sourceCode, sourceLanguage, targetLanguage, aiProvider);
+            const translatedCode = await translateCode(sourceCode, sourceLanguage, targetLanguage);
 
       res.json({
         translatedCode,

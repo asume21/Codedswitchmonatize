@@ -1,28 +1,11 @@
 /**
  * AI-Enhanced Code-to-Music Generator
- * Uses OpenAI/Grok to generate better chord progressions, melodies, and musical elements
+ * Asks the shared AI (Gemini first, see grok.ts) for better chord progressions, melodies, and musical elements
  */
 
-import OpenAI from 'openai';
+import { callAI } from '../aiGateway';
+import { getAIClient } from '../grok';
 import type { ParsedCode } from '../../../shared/types/codeToMusic';
-
-const openaiApiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
-const xaiApiKey = process.env.XAI_API_KEY;
-
-let openaiClient: OpenAI | null = null;
-let grokClient: OpenAI | null = null;
-
-if (openaiApiKey && openaiApiKey.startsWith('sk-')) {
-  openaiClient = new OpenAI({ apiKey: openaiApiKey, timeout: 30000 });
-}
-
-if (xaiApiKey) {
-  grokClient = new OpenAI({
-    apiKey: xaiApiKey,
-    baseURL: "https://api.x.ai/v1",
-    timeout: 30000
-  });
-}
 
 export interface AIEnhancedMusic {
   chords: Array<{
@@ -50,14 +33,8 @@ export interface AIEnhancedMusic {
   };
 }
 
-function getClient() {
-  if (grokClient) return { client: grokClient, model: "grok-beta" };
-  if (openaiClient) return { client: openaiClient, model: "gpt-4" };
-  return null;
-}
-
 export function isAIAvailable(): boolean {
-  return getClient() !== null;
+  return getAIClient() !== null;
 }
 
 export async function enhanceCodeToMusic(
@@ -67,14 +44,11 @@ export async function enhanceCodeToMusic(
   variation: number = 1,
   qualityMode: 'creative' | 'stable' = 'stable'
 ): Promise<AIEnhancedMusic | null> {
-  const clientInfo = getClient();
-  if (!clientInfo) {
-    console.log('⚠️ No AI client available for code-to-music enhancement');
+  if (!isAIAvailable()) {
+    console.log('⚠️ No AI available for code-to-music enhancement');
     return null;
   }
 
-  const { client, model } = clientInfo;
-  
   const elementTypes = parsedCode.elements.map(e => e.type);
   const typeDistribution = {
     classes: elementTypes.filter(t => t === 'class').length,
@@ -142,26 +116,16 @@ Return ONLY valid JSON.`;
   try {
     console.log(`🎵 AI enhancing code-to-music: ${genre} at ${bpm} BPM (${qualityMode} mode)`);
     
-    const response = await client.chat.completions.create({
-      model,
-      messages: [
-        { role: "system", content: "You are a music theory expert and professional composer. Return only valid JSON. All timing values must be in seconds. Ensure chord tones align with melody on strong beats." },
-        { role: "user", content: prompt }
-      ],
+    const { content: result } = await callAI<AIEnhancedMusic>({
+      system: "You are a music theory expert and professional composer. Return only valid JSON. All timing values must be in seconds. Ensure chord tones align with melody on strong beats.",
+      user: prompt,
       temperature,
-      max_tokens: 3000,
-      response_format: { type: "json_object" }
+      maxTokens: 3000,
+      responseFormat: 'json',
+      forMusic: true,
     });
 
-    const content = response.choices[0]?.message?.content;
-    if (!content) {
-      console.error('❌ Empty AI response');
-      return null;
-    }
-
-    const result = JSON.parse(content) as AIEnhancedMusic;
-    
-    if (!result.chords || !result.melody) {
+    if (!Array.isArray(result?.chords) || !Array.isArray(result.melody)) {
       console.error('❌ Invalid AI response structure');
       return null;
     }

@@ -15,6 +15,7 @@
  * NOT here — it cannot accept audio input.
  */
 
+import { anotherGeminiModelMayAnswer } from './geminiModels';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import OpenAI from 'openai';
 import { MAX_AUDIO_SECONDS, runFfmpeg, withAudioFile } from './audioDecode';
@@ -65,7 +66,7 @@ async function describeWithGemini(mp3Base64: string, prompt: string): Promise<st
       // else (auth, quota) won't be fixed by another name, so stop.
       const msg = String(err?.message ?? err);
       errors.push(`${modelName}: ${msg}`);
-      if (!/404|not found|no longer available|not supported/i.test(msg)) throw err;
+      if (!anotherGeminiModelMayAnswer(err)) throw err;
     }
   }
   throw new Error(`No Gemini model accepted the request — ${errors.join(' | ')}`);

@@ -444,7 +444,7 @@ app.use((req, res, next) => {
     "/api/webshield/",        // WebShield security scan relay
     "/api/weblog/",           // WebLog console & state snapshot relay
     "/api/mcp",               // legacy REST gateway (validate-key/analyze/describe) — self-authed
-    "/api/ai-music/compose",  // deterministic song-arc plan — no user data; guests need this for the demo build
+    "/api/ai-music/compose",  // song plan — calls Gemini, so the route limits it; no user data; guests make beats too
     "/api/ai/next-section",   // conductor consult (Ollama → aceEngine) — no user data; the /organism guest demo's AIDirector calls it every section
     "/api/demo",              // public AI Perception demo endpoint (audio analyze, no credits)
     "/api/code-to-music",     // Codebeat public hook — deterministic, no AI, no user data; guests try it before signup

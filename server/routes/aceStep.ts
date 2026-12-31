@@ -20,8 +20,9 @@ import { ensureWorkerReady, jobCompleted } from '../services/runpodService'
 import { isServerlessConfigured, getServerlessEndpointId } from '../services/runpodServerlessService'
 import { GENERATED_AUDIO_DIR } from '../services/generatedAudioStore'
 import { localAI } from '../services/localAI'
-import { composer } from '../services/composer'
-import type { ArrangementPlan, ComposerInput } from '../../shared/arrangement'
+import { composer, readComposerInput } from '../services/composer'
+import { aiLimiter } from './common'
+import type { ArrangementPlan } from '../../shared/arrangement'
 
 // One shared constant with every writer (ACE via Replicate, RunPod Serverless,
 // and the sample-pack looper), so this route can never look somewhere the
@@ -206,25 +207,11 @@ export function createAceStepRoutes(): Router {
   // live engine performs from. Single source of truth: when the client
   // both renders this plan AND hands it to the live engine, the audio
   // preview and the live performance share the same key/progressions
-  // /section structure. Falls back to a deterministic plan if Ollama
-  // is unavailable (mirrors /generate's prompt-builder fallback).
-  router.post('/compose', async (req: Request, res: Response) => {
+  // /section structure. Falls back to a deterministic plan if no AI
+  // answers (mirrors /generate's prompt-builder fallback).
+  router.post('/compose', aiLimiter, async (req: Request, res: Response) => {
     try {
-      const input: ComposerInput = {
-        prompt:       typeof req.body?.prompt === 'string'    ? req.body.prompt    : undefined,
-        key:          typeof req.body?.key === 'string'       ? req.body.key       : undefined,
-        bpm:          typeof req.body?.bpm === 'number'       ? req.body.bpm       : undefined,
-        subGenre:     typeof req.body?.subGenre === 'string'  ? req.body.subGenre  : undefined,
-        mood:         typeof req.body?.mood === 'string'      ? req.body.mood      : undefined,
-        sectionCount: typeof req.body?.sectionCount === 'number' ? req.body.sectionCount : undefined,
-        allowedTemplateIds: Array.isArray(req.body?.allowedTemplateIds)
-          ? req.body.allowedTemplateIds.filter((id: unknown): id is string => typeof id === 'string')
-          : undefined,
-        allowedStyleIds: Array.isArray(req.body?.allowedStyleIds)
-          ? req.body.allowedStyleIds.filter((id: unknown): id is string => typeof id === 'string')
-          : undefined,
-      }
-      const plan: ArrangementPlan = await composer.compose(input)
+      const plan: ArrangementPlan = await composer.compose(readComposerInput(req.body))
       res.json({ plan })
     } catch (err: any) {
       // composer.compose never throws (deterministic fallback is always

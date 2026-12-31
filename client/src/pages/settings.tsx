@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { AIProviderSelector } from "@/components/ui/ai-provider-selector";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLocation } from "wouter";
@@ -87,7 +86,6 @@ export default function Settings() {
   const [, setLocation] = useLocation();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [systemInfo, setSystemInfo] = useState<PerformanceEnvironment | null>(null);
-  const [aiProviderSetting, setAiProviderSetting] = useState("replicate-musicgen");
   const isAuthenticated = auth?.isAuthenticated ?? false;
   const subscription = auth?.subscription;
   const gpuSupported =
@@ -262,11 +260,6 @@ export default function Settings() {
                 </div>
               </CardContent>
             </Card>
-
-            {/* AI Provider Settings */}
-            <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-              <AIProviderSelector value={aiProviderSetting} onValueChange={setAiProviderSetting} />
-            </div>
           </TabsContent>
 
           {/* Audio Tab */}

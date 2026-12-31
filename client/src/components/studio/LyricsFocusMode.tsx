@@ -94,7 +94,7 @@ export default function LyricsFocusMode({ onClose, initialLyrics = '', onSave }:
     try {
       toast({
         title: 'Generating Lyrics',
-        description: 'Grok AI is writing your lyrics...',
+        description: 'Writing your lyrics...',
       });
 
       const response = await apiRequest('POST', '/api/lyrics/generate', {
@@ -297,7 +297,7 @@ Feeling rhythm in my feet
             <div className="p-4 border-b border-gray-700">
               <h3 className="text-sm font-medium flex items-center">
                 <Sparkles className="w-4 h-4 mr-2 text-yellow-400" />
-                AI Lyric Assistant (Grok)
+                AI Lyric Assistant
               </h3>
             </div>
 
