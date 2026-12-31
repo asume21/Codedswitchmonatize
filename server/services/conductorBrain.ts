@@ -100,6 +100,28 @@ interface ConsultInput {
   cycleCount?: number
 }
 
+/** What a request may say: this address is open to guests, and its words go into a paid prompt. */
+export function readConsultInput(body: unknown): ConsultInput | null {
+  const b = (body ?? {}) as Record<string, unknown>
+  const context = (b.context && typeof b.context === 'object' ? b.context : {}) as Record<string, unknown>
+  // Names only: letters, numbers and the marks our own styles use.
+  const name = (v: unknown) =>
+    typeof v === 'string' && /^[a-z0-9][a-z0-9 &_-]{0,39}$/i.test(v.trim()) ? v.trim() : undefined
+  const number = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined
+  const currentSection = name(b.section ?? b.nextSection)
+  if (!currentSection) return null
+  return {
+    currentSection,
+    energy: number(b.energy ?? context.energy, 0, 1),
+    subGenre: name(b.subGenre ?? context.subGenre),
+    bpm: number(context.bpm, 40, 240),
+    barInCycle: number(context.barInCycle, 0, 1024),
+    totalBars: number(context.totalBars, 0, 1024),
+    cycleCount: number(context.cycleCount, 0, 10_000),
+  }
+}
+
 function clamp01(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v)
     ? Math.max(0, Math.min(1, v))
@@ -161,8 +183,12 @@ export const conductorBrain = {
           raw = await geminiConsult(system, user, remainingMs())
           brainName = 'Gemini'
         } catch (e) {
-          conductorColdUntil.set('gemini', Date.now() + CONDUCTOR_COOLDOWN_MS)
-          console.warn('[conductorBrain] Gemini unavailable — cooling 10min:', (e as Error).message)
+          // A refused request (400) says nothing about the next one: don't switch
+          // the brain off for everybody over it.
+          if (!/HTTP 400\b/.test((e as Error).message)) {
+            conductorColdUntil.set('gemini', Date.now() + CONDUCTOR_COOLDOWN_MS)
+          }
+          console.warn('[conductorBrain] Gemini unavailable:', (e as Error).message)
         }
       }
       // Only what's LEFT of the shared deadline. Below ~1s there is no point starting

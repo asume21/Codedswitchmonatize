@@ -261,16 +261,19 @@ JSON shape:
  * Defensive validation shared by every brain link. Takes the raw JSON string
  * a model produced, clamps template/style picks to the allowed menus, fills
  * missing orchestration, and validates against the shared schema. Returns
- * null on ANY problem so the relay falls through to the next link — no brain
- * is trusted.
+ * REJECTED on ANY problem — no brain is trusted.
  */
+/** The brain answered, but not with a plan we can play. It is not down, and the next request may go fine. */
+const REJECTED = 'rejected' as const
+type BrainAnswer = ArrangementPlan | typeof REJECTED | null
+
 function validateBrainPlan(
   raw: string,
   brainName: string,
   scaffold: ArrangementPlan,
   allowedTemplateIds: string[],
   allowedStyleIds: string[],
-): ArrangementPlan | null {
+): ArrangementPlan | typeof REJECTED {
   try {
     // Models occasionally wrap JSON in markdown fences despite instructions.
     const stripped = raw.trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
@@ -319,13 +322,13 @@ function validateBrainPlan(
     const problem = validateArrangementPlan(parsed)
     if (problem) {
       console.warn(`[composer] ${brainName} plan rejected: ${problem}.`)
-      return null
+      return REJECTED
     }
     console.log(`[composer] Built ArrangementPlan with ${brainName}`)
     return parsed as ArrangementPlan
   } catch (err) {
     console.warn(`[composer] ${brainName} compose failed:`, (err as Error).message)
-    return null
+    return REJECTED
   }
 }
 
@@ -371,7 +374,7 @@ function getAnthropic(): Anthropic | null {
 async function composeWithClaude(
   ctx: ReturnType<typeof buildPromptContext>,
   scaffold: ArrangementPlan,
-): Promise<ArrangementPlan | null> {
+): Promise<BrainAnswer> {
   const client = getAnthropic()
   if (!client) return null
   try {
@@ -437,19 +440,24 @@ async function composeWithClaude(
 async function composeWithGemini(
   ctx: ReturnType<typeof buildPromptContext>,
   scaffold: ArrangementPlan,
-): Promise<ArrangementPlan | null> {
+): Promise<BrainAnswer> {
+  let rejected = false
   for (const model of geminiMusicModels()) {
     const { plan, tryNext } = await composeWithGeminiModel(model, ctx, scaffold)
-    if (plan || !tryNext) return plan
+    if (plan && plan !== REJECTED) return plan
+    if (plan === REJECTED) {
+      if (rejected) return REJECTED // one second chance, not a paid tour of every model
+      rejected = true
+    } else if (!tryNext) break
   }
-  return null
+  return rejected ? REJECTED : null
 }
 
 async function composeWithGeminiModel(
   model: string,
   ctx: ReturnType<typeof buildPromptContext>,
   scaffold: ArrangementPlan,
-): Promise<{ plan: ArrangementPlan | null; tryNext: boolean }> {
+): Promise<{ plan: BrainAnswer; tryNext: boolean }> {
   const key = process.env.GEMINI_API_KEY
   if (!key) return { plan: null, tryNext: false }
   try {
@@ -471,6 +479,7 @@ async function composeWithGeminiModel(
     )
     if (!res.ok) {
       console.warn(`[composer] Gemini compose failed: HTTP ${res.status} ${(await res.text()).slice(0, 180)}`)
+      if (res.status === 400) return { plan: REJECTED, tryNext: true } // this request, not the service
       return { plan: null, tryNext: anotherGeminiModelMayAnswer({ status: res.status }) }
     }
     const data = await res.json() as {
@@ -483,7 +492,7 @@ async function composeWithGeminiModel(
       return { plan: null, tryNext: true }
     }
     const plan = validateBrainPlan(text, 'Gemini', scaffold, ctx.allowedTemplateIds, ctx.allowedStyleIds)
-    return { plan, tryNext: !plan }
+    return { plan, tryNext: true }
   } catch (err) {
     console.warn('[composer] Gemini compose failed:', (err as Error).message)
     return { plan: null, tryNext: anotherGeminiModelMayAnswer(err) }
@@ -494,7 +503,7 @@ async function composeWithGeminiModel(
 async function composeWithOllama(
   ctx: ReturnType<typeof buildPromptContext>,
   scaffold: ArrangementPlan,
-): Promise<ArrangementPlan | null> {
+): Promise<BrainAnswer> {
   try {
     const raw = await localAI.chat(
       [
@@ -572,7 +581,7 @@ interface Brain {
   compose(
     ctx: ReturnType<typeof buildPromptContext>,
     scaffold: ArrangementPlan,
-  ): Promise<ArrangementPlan | null>
+  ): Promise<BrainAnswer>
 }
 
 // Order = preference. Gemini leads every AI seat; Claude is the backup, Ollama
@@ -614,6 +623,7 @@ class RelayComposer implements Composer {
 
     for (const brain of candidates) {
       const plan = await brain.compose(ctx, scaffold)
+      if (plan === REJECTED) return { plan: scaffold, fromLLM: false }
       if (plan) {
         brainColdUntil.delete(brain.name)
         console.log(`[composer] plan written by ${brain.name}`)

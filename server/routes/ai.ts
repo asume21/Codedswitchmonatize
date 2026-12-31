@@ -2,14 +2,14 @@ import { callAI } from "../services/aiGateway";
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { getAIProviderStatus, makeAICall } from "../services/grok";
-import { conductorBrain } from "../services/conductorBrain";
+import { conductorBrain, readConsultInput } from "../services/conductorBrain";
 import { generateChordProgression } from "../services/chordEngine";
 import { aiProviderManager } from "../services/aiProviderManager";
 import { isReplicateConfigured } from "../services/replicateService";
 import { isServerlessConfigured } from "../services/runpodServerlessService";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
-import { aiLimiter } from "./common";
+import { aiLimiter, sectionLimiter } from "./common";
 import { normalizeChatInput } from "../utils/chatInput";
 
 const router = Router();
@@ -18,7 +18,7 @@ export function createAIRoutes() {
   // ============================================
   // GROK AI ENDPOINT - General purpose AI generation
   // ============================================
-  router.post("/grok", requireAuth(), async (req: Request, res: Response) => {
+  router.post("/grok", aiLimiter, requireAuth(), async (req: Request, res: Response) => {
     try {
       const { prompt } = req.body;
 
@@ -40,41 +40,16 @@ export function createAIRoutes() {
   // Called by the client AIDirector pipeline when a section starts.
   // No auth required — runs for guest users too (organism demo).
   // ============================================
-  router.post("/next-section", async (req: Request, res: Response) => {
+  router.post("/next-section", sectionLimiter, async (req: Request, res: Response) => {
     try {
-      const body = req.body as {
-        section?: string
-        currentSection?: string
-        nextSection?: string
-        energy?: number
-        subGenre?: string
-        context?: {
-          subGenre?: string
-          bpm?: number
-          energy?: number
-          barInCycle?: number
-          totalBars?: number
-          cycleCount?: number
-        }
-      }
-      const section = body.section ?? body.nextSection
-
-      if (!section) {
+      const input = readConsultInput(req.body);
+      if (!input) {
         return res.status(400).json({ error: 'section or nextSection is required' })
       }
 
-      // Ollama sits in the conductor seat: it refines the deterministic
-      // aceEngine directive when reachable; the aceEngine scaffold answers
-      // unchanged when it isn't. Never throws.
-      const aceResult = await conductorBrain.nextSectionDirective({
-        currentSection: section,
-        energy: body.energy ?? body.context?.energy,
-        subGenre: body.subGenre ?? body.context?.subGenre,
-        bpm: body.context?.bpm,
-        barInCycle: body.context?.barInCycle,
-        totalBars: body.context?.totalBars,
-        cycleCount: body.context?.cycleCount,
-      });
+      // The brain refines the rule-based directive when it answers; the rules
+      // answer unchanged when it doesn't. Never throws.
+      const aceResult = await conductorBrain.nextSectionDirective(input);
       return res.json(aceResult);
     } catch (error) {
       console.error("❌ [ACE COMPOSITION FAILURE] Local engine error:", error);

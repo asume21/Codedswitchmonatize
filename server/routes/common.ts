@@ -57,6 +57,17 @@ export const publicApiLimiter = rateLimit({
   handler: jsonHandler('Too many requests, please try again later.'),
 });
 
+/** One request per song section: 4 bars at 140 BPM is about 130 in 15 minutes. Past it the band plays by its rules. */
+export const sectionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getClientKey,
+  validate: { xForwardedForHeader: false },
+  handler: jsonHandler('Too many requests, please try again later.'),
+});
+
 // Rate limiter for AI endpoints (expensive API calls)
 export const aiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
