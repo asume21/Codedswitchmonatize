@@ -10,7 +10,7 @@ import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { LOCAL_OBJECTS_DIR, sendError, upload } from "./common";
+import { aiLimiter, LOCAL_OBJECTS_DIR, sendError, upload } from "./common";
 import type { IStorage } from "../storage";
 
 export function createTranscriptionRoutes(storage: IStorage) {
@@ -18,6 +18,7 @@ export function createTranscriptionRoutes(storage: IStorage) {
   // Transcription endpoint
   router.post(
     "/api/organism/live-transcribe",
+    aiLimiter,
     requireAuth(),
     upload.single("audio"),
     async (req: Request, res: Response) => {

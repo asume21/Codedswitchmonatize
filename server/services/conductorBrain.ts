@@ -154,6 +154,7 @@ Seed directive to refine:
 ${JSON.stringify(scaffold)}`
 }
 
+/** No route calls this today: the live band is rules only. Delete it if nobody misses it. */
 export const conductorBrain = {
   /**
    * Directive for the next section: refined by the brain when it

@@ -20,7 +20,7 @@ import { ensureWorkerReady, jobCompleted } from '../services/runpodService'
 import { isServerlessConfigured, getServerlessEndpointId } from '../services/runpodServerlessService'
 import { GENERATED_AUDIO_DIR } from '../services/generatedAudioStore'
 import { localAI } from '../services/localAI'
-import { composer, readComposerInput } from '../services/composer'
+import { composeDeterministic, readComposerInput } from '../services/composer'
 import { aiLimiter } from './common'
 import type { ArrangementPlan } from '../../shared/arrangement'
 
@@ -207,11 +207,11 @@ export function createAceStepRoutes(): Router {
   // live engine performs from. Single source of truth: when the client
   // both renders this plan AND hands it to the live engine, the audio
   // preview and the live performance share the same key/progressions
-  // /section structure. Falls back to a deterministic plan if no AI
-  // answers (mirrors /generate's prompt-builder fallback).
+  // /section structure. Rules only: starting a beat never calls a
+  // paid AI (user decision, 2026-12-31) (mirrors /generate's prompt-builder fallback).
   router.post('/compose', aiLimiter, async (req: Request, res: Response) => {
     try {
-      const plan: ArrangementPlan = await composer.compose(readComposerInput(req.body))
+      const plan: ArrangementPlan = composeDeterministic(readComposerInput(req.body))
       res.json({ plan })
     } catch (err: any) {
       // composer.compose never throws (deterministic fallback is always

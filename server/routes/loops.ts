@@ -3,7 +3,7 @@ import { createReadStream, readdirSync, readFileSync, existsSync } from 'fs';
 import { join, resolve, sep } from 'path';
 import { melodicLoopLibrary } from '../services/melodicLoopLibrary';
 import { multisampleInstruments } from '../services/multisampleInstruments';
-import { arrangeLoops, type SectionBrief } from '../services/loopMind';
+import { fallbackArrange, type SectionBrief } from '../services/loopMind';
 
 const PACKS_DIR = join(process.cwd(), 'server', 'data', 'loop-packs');
 
@@ -122,7 +122,7 @@ router.get('/packs/:id', (req: Request, res: Response) => {
 
 // AI loop arranger — given a pack id + the song's sections, the loopMind brain
 // reasons out which loop plays each row each section (builds energy intro→drop).
-// Public (loops are public). Always resolves (deterministic fallback on failure).
+// Public (loops are public). Rules only: playing a beat never calls a paid AI.
 router.post('/arrange', async (req: Request, res: Response) => {
   try {
     const { packId, sections } = req.body ?? {};
@@ -144,7 +144,7 @@ router.post('/arrange', async (req: Request, res: Response) => {
       energy: Math.max(0, Math.min(1, Number(s?.energy) || 0)),
       density: Math.max(0, Math.min(1, Number(s?.density) || 0)),
     }));
-    const arrangement = await arrangeLoops(pack, briefs);
+    const arrangement = fallbackArrange(pack, briefs);
     res.json({ success: true, arrangement });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });

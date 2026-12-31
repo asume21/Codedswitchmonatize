@@ -265,9 +265,10 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   // Transcription state
   const transcriberRef = useRef<LiveFreestyleTranscriber | null>(null)
   const [transcription,         setTranscription]         = useState<TranscriptionState | null>(null)
-  // Words are read by a paid, signed-in service; a guest's mic still drives the band.
-  const [transcriptionEnabled,  setTranscriptionEnabled]  = useState(!isGuest)
-  useEffect(() => { setTranscriptionEnabled(!isGuest) }, [isGuest])
+  // Off: this sends the mic to a paid AI every 12 seconds, uncharged, and nothing
+  // shows the words. The words video (LyricVideoMaker) reads a finished song instead,
+  // when someone asks, and charges for it. The mic still drives the band.
+  const [transcriptionEnabled,  setTranscriptionEnabled]  = useState(false)
 
   // Quick Start state
   const [activePresetId, setActivePresetId] = useState<string | null>(null)

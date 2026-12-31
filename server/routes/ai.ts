@@ -2,7 +2,8 @@ import { callAI } from "../services/aiGateway";
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { getAIProviderStatus, makeAICall } from "../services/grok";
-import { conductorBrain, readConsultInput } from "../services/conductorBrain";
+import { readConsultInput } from "../services/conductorBrain";
+import { aceEngine } from "../services/aceEngine";
 import { generateChordProgression } from "../services/chordEngine";
 import { aiProviderManager } from "../services/aiProviderManager";
 import { isReplicateConfigured } from "../services/replicateService";
@@ -47,9 +48,9 @@ export function createAIRoutes() {
         return res.status(400).json({ error: 'section or nextSection is required' })
       }
 
-      // The brain refines the rule-based directive when it answers; the rules
-      // answer unchanged when it doesn't. Never throws.
-      const aceResult = await conductorBrain.nextSectionDirective(input);
+      // Rules only: a beat is free and needs no account, so playing one never
+      // calls a paid AI (user decision, 2026-12-31).
+      const aceResult = await aceEngine.generateNextSection(input);
       return res.json(aceResult);
     } catch (error) {
       console.error("❌ [ACE COMPOSITION FAILURE] Local engine error:", error);

@@ -96,7 +96,8 @@ function extractJson(text: string): any {
 /** Deterministic energy-match arrangement — the parachute. Picks, per row per
  *  section, the clip whose energy is closest to the section's target, and mutes
  *  melody/texture in the lowest-energy sections so intros breathe. */
-function fallbackArrange(pack: LoopPack, sections: SectionBrief[]): LoopArrangement {
+/** The arrangement by rules: each section gets the loops closest to its energy. */
+export function fallbackArrange(pack: LoopPack, sections: SectionBrief[]): LoopArrangement {
   const pickClosest = (pool: LoopClip[], target: number): string | null => {
     if (!pool.length) return null
     // Compute distance to target energy for all clips in the pool

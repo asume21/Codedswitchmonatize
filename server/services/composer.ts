@@ -659,7 +659,10 @@ class RelayComposer implements Composer {
   }
 }
 
-/** Default composer — Gemini → Claude → Ollama → deterministic relay. */
+/**
+ * No route calls this today: playing a beat is rules only. It is kept for a song plan
+ * someone asks for and pays for. Gemini → Claude → Ollama → deterministic relay.
+ */
 export const composer: Composer = new RelayComposer()
 
 /** Direct access to the deterministic builder, for tests and routes that
