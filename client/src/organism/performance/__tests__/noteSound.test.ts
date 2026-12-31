@@ -5,11 +5,13 @@ describe('drum recordings named in a project', () => {
   it('keeps the band\'s own, tuning included', () => {
     const own = { url: '/api/organism/kits/a/samples/Kick%20-%20Tight.wav?v=1', rate: 1.05, clapUrl: '/assets/drums/clap.wav' }
     expect(readDrumSound(own)).toEqual(own)
+    const ringing = { url: '/api/samples/hihat_opentight.wav', rate: 1 }
+    expect(readDrumSound(ringing)).toEqual(ringing)
   })
 
   it.each([
     'https://evil.example/assets/drums/x.wav', '//evil.example/assets/drums/x.wav', '/\\evil.example/assets/drums/x.wav',
-    '/assets/drums/../../api/auth/logout', '/api/organism/kits/%2e%2e/%2e%2e/auth/logout', '/api/projects/1',
+    '/assets/drums/../../api/auth/logout', '/api/organism/kits/%2e%2e/%2e%2e/auth/logout', '/api/projects/1', '/api/samples/../auth/logout',
     'javascript:alert(1)', 'data:audio/wav;base64,AA', '', null, 7, '/assets/drums/' + 'x'.repeat(600),
   ])('refuses to fetch %s', (url) => {
     expect(readDrumSound({ url, rate: 1 })).toBeUndefined()

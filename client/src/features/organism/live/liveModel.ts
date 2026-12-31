@@ -136,22 +136,12 @@ function scaleKeyFromIntervals(intervals: number[]): ScaleKey {
   return 'minor'
 }
 
-/** Feel of the type beats whose family has no rap rules yet. */
-const PLAIN_FEEL: Partial<Record<HipHopSubGenre, { defaultBpm: number; scale: ScaleKey; swing: number }>> = {
-  phonk: { defaultBpm: 138, scale: 'phrygian', swing: 0.14 },
-  bounce: { defaultBpm: 102, scale: 'minor', swing: 0.21 },
-  afrobeat: { defaultBpm: 108, scale: 'minor', swing: 0.18 },
-  'jersey-club': { defaultBpm: 138, scale: 'minor', swing: 0.08 },
-  reggaeton: { defaultBpm: 94, scale: 'minor', swing: 0.05 },
-  chill: { defaultBpm: 82, scale: 'major', swing: 0.19 },
-}
-
-export const STYLE_OPTIONS: StyleOption[] = TYPE_BEATS.map(({ id, label, family, style }) => ({
+export const STYLE_OPTIONS: StyleOption[] = TYPE_BEATS.map(({ id, label, style }) => ({
   id,
   label,
-  ...(style
-    ? { defaultBpm: Math.round((style.bpm[0] + style.bpm[1]) / 2), scale: scaleKeyFromIntervals(style.scale), swing: style.swing }
-    : PLAIN_FEEL[family] ?? { defaultBpm: 90, scale: 'minor' as const, swing: 0.15 }),
+  defaultBpm: Math.round((style.bpm[0] + style.bpm[1]) / 2),
+  scale: scaleKeyFromIntervals(style.scale),
+  swing: style.swing,
 }))
 
 /** The engine names families; keep the type beat on screen if it is in that family. */

@@ -62,7 +62,8 @@ function kicksInBarForRap(ctx: FreeplayContext, bar: number, style: RapStyle, ki
       fromCtx.push(((Math.floor(abs) % 16) + 16) % 16)
     }
   }
-  const raw = fromCtx.length > 0
+  const own = style.bassBars?.[bar % 2]
+  const raw = own ? [...own] : fromCtx.length > 0
     ? [...new Set(fromCtx)].sort((a, b) => a - b)
     : [...(bar % 2 === 0 ? style.kicksA : style.kicksB)].sort((a, b) => a - b)
 

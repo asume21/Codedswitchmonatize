@@ -11,7 +11,7 @@ import { getSongCell } from './songCell'
 import {
   getBeatSet, getRapStyle, getStyleTake, kickIndex, RAP_STYLES, snaresIn, type RapStyle,
 } from '../rap/rapStyles'
-import { bookOf } from '../rap/beatBooks'
+import { SET_2_KICKS } from '../rap/beatBooks'
 import { toTypeBeatId } from '../rap/typeBeats'
 
 /** Immutable per-genre backbone (16th slots 0..15). Slot 4 = beat 2, 12 = beat 4.
@@ -41,11 +41,11 @@ export const SKELETONS: Record<string, { kicks: number[]; kicksB: number[]; snar
   'dnb':         { kicks: [0, 6],         kicksB: [0, 6, 11],     snares: [8] },        // half-time snare, rolling kicks
 }
 
-/** The backbone of this beat. Styles with no rap rules get their variety here. */
+/** The backbone of a beat that plays by the general rules (see RapStyle.since). */
 function skeletonFor(subGenre: string): (typeof SKELETONS)[string] {
   const own = SKELETONS[subGenre] ?? SKELETONS['boom-bap']
   const seed = getStyleTake()
-  const more = seed === null || getBeatSet() === 1 ? undefined : bookOf(toTypeBeatId(subGenre))?.kicks
+  const more = seed === null || getBeatSet() !== 2 ? undefined : SET_2_KICKS[toTypeBeatId(subGenre) ?? '']
   const at = more && seed !== null ? kickIndex(more.length + 1, seed) : 0
   return more && at > 0 ? { ...own, kicks: more[at - 1][0], kicksB: more[at - 1][1] } : own
 }
@@ -420,6 +420,10 @@ export function buildFreeplayDrumHits(ctx: FreeplayContext): DrumHit[] {
             })
           }
         }
+      }
+
+      for (let slot = 0; style.percBar && ctx.energy >= 0.3 && slot < 16; slot++) {
+        if (style.percBar[slot] === 'x' && !(cutFill && slot >= 12)) push(hits, P, bar, slot, 0.42, ctx.swing, ctx.rng, style)
       }
 
       // 4) Rap turnaround fill on bar 4 (snare-run or cut)

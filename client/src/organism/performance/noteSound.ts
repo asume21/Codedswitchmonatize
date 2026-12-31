@@ -9,7 +9,7 @@ export type BeatKit = Partial<Record<DrumVoice, DrumSound>> & { keys?: Record<st
 /** An 808 slide. `strike`: hit again and slide in; otherwise the ringing note bends to this pitch. */
 export interface NoteSlide { sec: number; strike?: boolean }
 
-const KIT_PATHS = ['/assets/drums/', '/api/organism/kits/']
+const KIT_PATHS = ['/assets/drums/', '/api/organism/kits/', '/api/samples/']
 
 /** Projects come from files and other people: only ever fetch our own drum recordings. */
 function ownRecording(url: unknown): string | undefined {

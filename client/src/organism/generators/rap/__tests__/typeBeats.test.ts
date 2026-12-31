@@ -3,14 +3,15 @@ import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../typeBeats'
 import {
   chordsFor, chordsForTake, compTurnFor, feelIndex, feelsFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake, snareSlots,
 } from '../rapStyles'
-import { BEAT_BOOKS, bookOf } from '../beatBooks'
+import { BEAT_BOOKS, bookOf, drumsOf } from '../beatBooks'
 import { buildFreeplayDrumHits } from '../../freeplay/DrumImproviser'
 import { hashString, mulberry32 } from '../../freeplay/utils'
 import { swingForSubGenre } from '../../patterns/DrumPatternLibrary'
 import { INSTRUMENT_PERFORMERS } from '../../../performers/InstrumentRegistry'
 import { cloneDefaultScenes, MODE_CELLS, SCALES, STYLE_OPTIONS, styleForFamily } from '../../../../features/organism/live/liveModel'
 
-const rap = TYPE_BEATS.flatMap((t) => (t.style ? [{ ...t, style: t.style }] : []))
+const rap = TYPE_BEATS
+const NEW_IN_3 = ['phonk', 'bounce', 'afrobeat', 'jersey-club', 'reggaeton', 'chill']
 const kicks = (family: string) =>
   buildFreeplayDrumHits({
     rootMidi: 36, chordIntervals: [0, 3, 7], bars: 2, swing: 0, subGenre: family, energy: 0.7, density: 0.7,
@@ -33,7 +34,7 @@ describe('type beats', () => {
 
   it('keeps the approved trap beat: the first type beat of a family changes no rule', () => {
     for (const family of Object.keys(RAP_STYLES)) {
-      const { label: _l, references: _r, ...rules } = getTypeBeat(toTypeBeatId(family))!.style!
+      const { label: _l, references: _r, ...rules } = getTypeBeat(toTypeBeatId(family))!.style
       const { label: _l2, references: _r2, ...base } = RAP_STYLES[family]
       expect(rules, family).toEqual(base)
     }
@@ -47,11 +48,15 @@ describe('type beats', () => {
     expect(feelsFor(style).length).toBe(5)
     for (const bar of kicksFor(style).flat()) {
       expect(bar).toContain(0)
-      expect(bar.filter((k) => style.snares.includes(k))).toEqual([])
+      // In club music the kick lands under the clap on purpose.
+      if (style.id !== 'jersey-club') expect(bar.filter((k) => style.snares.includes(k))).toEqual([])
     }
     for (const feel of feelsFor(style)) {
       const played = { ...style, ...feel }
       for (const line of feel.hatBars ?? []) expect(line).toMatch(style.hats === 'drillSkip' ? /^[x.]{12}$/ : /^[xo.]{16}$/)
+      for (const line of feel.bassBars ?? []) expect(line.every((s) => s >= 0 && s < 16)).toBe(true)
+      if (feel.bassBars) expect(feel.bassBars.map((b) => b[0])).toEqual([0, 0])
+      if (feel.percBar) expect(feel.percBar).toMatch(/^[x.]{16}$/)
       if (feel.snaresB) for (const [, b] of kicksFor(style)) expect(b.filter((k) => feel.snaresB!.includes(k))).toEqual([])
       expect([...snareSlots(played)]).toEqual(expect.arrayContaining(style.snares)) // the backbeat stays
     }
@@ -80,7 +85,7 @@ describe('type beats', () => {
 
   // Frozen copies of what these numbers played before each artist had a book.
   it('replays a beat saved before the artists had their own books, note for note', () => {
-    const zay = getTypeBeat('zaytoven')!.style!
+    const zay = getTypeBeat('zaytoven')!.style
     setStyleTake(5, 1)
     expect(kicksFor(zay)).toEqual([
       [[0, 6, 11], [0, 3, 11, 14]], [[0, 6, 10], [0, 6, 11, 14]], [[0, 3, 10], [0, 3, 10, 14]],
@@ -118,18 +123,44 @@ describe('type beats', () => {
       const pair = `${a.id} / ${b.id}`
       const sameFamily = a.family === b.family
       const [x, y] = [BEAT_BOOKS[a.id].drums, BEAT_BOOKS[b.id].drums]
-      for (const voice of ['kick', 'snare', 'hatClosed', 'perc'] as const) {
+      for (const voice of ['kick', 'snare', 'hatClosed', 'hatOpen', 'perc'] as const) {
         const limit = sameFamily ? 0 : voice === 'hatClosed' ? 4 : 2
         expect(shared(x[voice], y[voice]), `${voice} ${pair}`).toBeLessThanOrEqual(limit)
       }
     }
   })
 
-  it('the styles without rap rules change their kicks from beat to beat too', () => {
-    for (const { family } of TYPE_BEATS.filter((t) => !t.style)) {
+  it('beats from before set 3 keep the general rules, their old kicks and the two old open hats', () => {
+    for (const { id, family, style } of TYPE_BEATS.filter((t) => t.style.since)) {
+      setActiveRapStyle(style)
+      const rules = (set: 1 | 2 | 3) => { setStyleTake(7, set); return getRapStyle(family) }
+      expect([rules(1), rules(2)], family).toEqual([null, null])
+      expect(rules(3)?.beat).toBe(id)
       const heard = (set: 1 | 2) => new Set(Array.from({ length: 60 }, (_, seed) => { setStyleTake(seed, set); return kicks(family).join() })).size
       expect(heard(2), family).toBeGreaterThanOrEqual(4)
       expect(heard(1), family).toBe(1)
+    }
+    expect(TYPE_BEATS.filter((t) => t.style.since).map((t) => t.family)).toEqual(NEW_IN_3)
+    for (const { id } of TYPE_BEATS) {
+      expect(drumsOf(id, 2)?.hatOpen.map((f) => f.split('/').pop()), id).toEqual(['hat-open.wav', 'hat-open-2.wav'])
+      expect(new Set(drumsOf(id, 3)?.hatOpen).size, id).toBe(3)
+    }
+  })
+
+  it('gives Memphis its cowbell, on its own rhythm and never as a clap', () => {
+    expect(drumsOf('three-6-mafia', 3)?.perc).toEqual(['/api/samples/percussion_cowbell-808.wav'])
+    expect(drumsOf('three-6-mafia', 2)?.perc).toEqual(['Clap - Tape.wav', 'Clap - Vinyl 1.wav', 'Perc - Analog 2.wav'])
+    const memphis = getTypeBeat('three-6-mafia')!.style
+    expect(memphis.clapLayer).toBe(false)
+    for (const feel of feelsFor(memphis)) expect(feel.percBar).toContain('x')
+  })
+
+  it('keeps what makes Jersey club and dembow what they are, in every beat', () => {
+    for (let seed = 0; seed < 60; seed++) {
+      setStyleTake(seed)
+      const club = getRapStyle('jersey-club')!
+      expect(club.kicksA.filter((k) => k >= 8).length).toBeGreaterThanOrEqual(2)
+      expect([...snareSlots(getRapStyle('reggaeton')!)].sort((a, b) => a - b)).toEqual([3, 6, 11, 14])
     }
   })
 
@@ -147,7 +178,7 @@ describe('type beats', () => {
   })
 
   it('the band reads the type beat, and only for its own family', () => {
-    const zay = getTypeBeat('zaytoven')!.style!
+    const zay = getTypeBeat('zaytoven')!.style
     expect(setActiveRapStyle(zay)).toBe(true)
     expect(setActiveRapStyle(zay)).toBe(false)
     expect(kicks('trap')).toEqual(zay.kicksA)

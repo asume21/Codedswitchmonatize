@@ -29,10 +29,12 @@ export type BassMode =
   | 'gfunkMelodic'   // kick notes + 1-2 pickup / octave pops in kick gaps
   | 'kickStutter'    // short 808 hits locked to a busy syncopated kick (detroit/flint)
 
-export interface RapStyle extends Pick<DrumFeel, 'hatBars' | 'snaresB' | 'rollStarts'> {
+export interface RapStyle extends Pick<DrumFeel, 'hatBars' | 'snaresB' | 'rollStarts' | 'bassBars' | 'percBar'> {
   id: string
   /** The type beat whose book it plays from (beatBooks.ts). */
   beat: string
+  /** The set these rules came in with. Beats from before it play the old general rules. */
+  since?: BeatSet
   label: string
   references: string[]
   bpm: [number, number]
@@ -77,6 +79,9 @@ export interface RapStyle extends Pick<DrumFeel, 'hatBars' | 'snaresB' | 'rollSt
   /** Who plays it, best first. Used when the performer picks the style by name
    *  (see setPerformerStyle); presets keep their own mode pools. */
   band: Record<'lead' | 'bass' | 'chord', InstrumentPerformerId[]>
+  /** How well the rules are backed up; nothing reads it. low = written from general
+   *  knowledge, medium = the core matches published patterns, high = also checked
+   *  against real records and by ear. */
   confidence: 'high' | 'medium' | 'low'
 }
 
@@ -198,6 +203,93 @@ export const RAP_STYLES: Record<string, RapStyle> = {
     band: { lead: ['rhodes', 'guitar-nylon', 'vibraphone'], bass: ['bass-upright', 'bass-electric'], chord: ['rhodes', 'guitar-nylon'] },
     confidence: 'high',
   },
+  'phonk': {
+    id: 'phonk', beat: 'three-6-mafia', since: 3, label: 'Memphis',
+    references: ['Three 6 Mafia', 'Project Pat', '8Ball & MJG'],
+    bpm: [132, 146], swing: 0.08,
+    kicksA: [0, 3, 6, 11], kicksB: [0, 3, 6, 10, 14], snares: [8], ghostSnares: [],
+    clapLayer: false, hats: 'sixteenths', hatAccent: [1, 0.5, 0.75, 0.5], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 0, hat: 0, bass: 0, keys: 0 }, jitterMs: 0,
+    bass: 'kick808', glideMs: 0,
+    scale: PHRYGIAN, progressions: [[0, 1, 0, 0], [0, 6]], barsPerChord: 2, extensions: [],
+    compWeights: { sustain: 0.6, stabs: 0.4 },
+    melody: { riffBars: 1, notesPerBar: [4, 6], octave: 4, placement: 'eighths', voice: 'horror piano / cold bells' },
+    band: { lead: ['piano', 'vibraphone', 'organ'], bass: ['bass-synth'], chord: ['choir', 'strings'] },
+    confidence: 'low',
+  },
+  'bounce': {
+    id: 'bounce', beat: 'juvenile', since: 3, label: 'New Orleans bounce',
+    references: ['Juvenile', 'Mannie Fresh', 'B.G.'],
+    bpm: [92, 102], swing: 0.12,
+    kicksA: [0, 3, 6, 10], kicksB: [0, 3, 6, 10, 14], snares: [4, 12], ghostSnares: [],
+    clapLayer: true, hats: 'sixteenths', hatAccent: [1, 0.45, 0.7, 0.45], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 0, hat: 0, bass: 0, keys: 0 }, jitterMs: 2,
+    bass: 'kick808', glideMs: 0,
+    scale: HARM_MINOR, progressions: [[0, 3], [0, 5, 4, 4]], barsPerChord: 2, extensions: [],
+    compWeights: { stabs: 0.6, 'call-response': 0.4 },
+    melody: { riffBars: 1, notesPerBar: [5, 7], octave: 5, placement: 'eighths', voice: 'plucked strings' },
+    band: { lead: ['violin', 'harp', 'cello'], bass: ['bass-synth'], chord: ['strings', 'piano'] },
+    confidence: 'low',
+  },
+  'afrobeat': {
+    id: 'afrobeat', beat: 'burna-boy', since: 3, label: 'Afrobeats',
+    references: ['Burna Boy', 'Wizkid', 'Rema'],
+    bpm: [98, 112], swing: 0.1,
+    kicksA: [0, 6], kicksB: [0, 6, 10], snares: [4, 12], ghostSnares: [],
+    clapLayer: false, hats: 'sixteenths', hatAccent: [1, 0.4, 0.7, 0.4], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 6, hat: 3, bass: 4, keys: 6 }, jitterMs: 4,
+    bass: 'kickShort', glideMs: 0,
+    scale: MINOR, progressions: [[5, 6, 0, 0], [0, 6, 5, 6]], barsPerChord: 2, extensions: [7, 9],
+    compWeights: { stabs: 0.5, 'call-response': 0.3, sustain: 0.2 },
+    melody: { riffBars: 2, notesPerBar: [2, 5], octave: 5, placement: 'gaps', voice: 'clean guitar / marimba' },
+    band: { lead: ['guitar-clean', 'marimba', 'sax'], bass: ['bass-electric'], chord: ['rhodes', 'guitar-nylon'] },
+    // Tempo, light backbeat, uneven kick and shaker accents as in published guides; no one record checked.
+    confidence: 'medium',
+  },
+  'jersey-club': {
+    id: 'jersey-club', beat: 'lil-uzi-vert', since: 3, label: 'Jersey club rap',
+    references: ['Lil Uzi Vert', 'Bandmanrill'],
+    bpm: [134, 146], swing: 0,
+    kicksA: [0, 4, 8, 11, 14], kicksB: [0, 4, 8, 11, 14], snares: [4, 12], ghostSnares: [],
+    clapLayer: true, hats: 'eighths', hatAccent: [0.7, 0.4, 1, 0.4], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 0, hat: 0, bass: 0, keys: 0 }, jitterMs: 0,
+    bass: 'kick808', glideMs: 50,
+    scale: MINOR, progressions: [[5, 6, 0, 2], [0, 2, 5, 6]], barsPerChord: 2, extensions: [],
+    compWeights: { stabs: 0.5, sustain: 0.5 },
+    melody: { riffBars: 2, notesPerBar: [4, 6], octave: 5, placement: 'eighths', voice: 'bright pluck' },
+    band: { lead: ['harp', 'vibraphone', 'flute'], bass: ['bass-synth'], chord: ['piano', 'strings'] },
+    // Five kicks on 0, 4, 8, 11, 14 as published by native-instruments.com.
+    confidence: 'medium',
+  },
+  'reggaeton': {
+    id: 'reggaeton', beat: 'bad-bunny', since: 3, label: 'Reggaeton',
+    references: ['Bad Bunny', 'Tainy'],
+    bpm: [88, 100], swing: 0.02,
+    kicksA: [0, 4, 8, 12], kicksB: [0, 4, 8, 12], snares: [3, 6, 11, 14], ghostSnares: [],
+    clapLayer: false, hats: 'eighths', hatAccent: [1, 0.45, 0.75, 0.45], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 0, hat: 0, bass: 0, keys: 0 }, jitterMs: 0,
+    bass: 'kick808', glideMs: 0,
+    scale: MINOR, progressions: [[0, 5, 2, 6], [0, 6, 5, 4]], barsPerChord: 2, extensions: [],
+    compWeights: { sustain: 0.5, stabs: 0.5 },
+    melody: { riffBars: 2, notesPerBar: [3, 5], octave: 5, placement: 'eighths', voice: 'nylon guitar / airy pluck' },
+    band: { lead: ['guitar-nylon', 'flute', 'harp'], bass: ['bass-synth'], chord: ['rhodes', 'strings'] },
+    // Kick on the four and snares 3, 6, 11, 14 as published by musicradar.com and audio.com.
+    confidence: 'medium',
+  },
+  'chill': {
+    id: 'chill', beat: 'drake', since: 3, label: 'Toronto',
+    references: ['Drake', '40', 'PARTYNEXTDOOR'],
+    bpm: [74, 88], swing: 0.08,
+    kicksA: [0, 10], kicksB: [0, 6, 10], snares: [4, 12], ghostSnares: [],
+    clapLayer: true, hats: 'eighths', hatAccent: [1, 0.4, 0.7, 0.4], openHatSlots: [],
+    pocketMs: { kick: 0, snare: 4, hat: 2, bass: 0, keys: 8 }, jitterMs: 2,
+    bass: 'kick808', glideMs: 60,
+    scale: MINOR, progressions: [[5, 0], [0, 2, 5, 3]], barsPerChord: 2, extensions: [7, 9],
+    compWeights: { sustain: 0.8, roll: 0.2 },
+    melody: { riffBars: 2, notesPerBar: [2, 4], octave: 5, placement: 'gaps', voice: 'underwater keys', maxHold: 8 },
+    band: { lead: ['rhodes', 'piano'], bass: ['bass-synth'], chord: ['rhodes', 'choir'] },
+    confidence: 'low',
+  },
 }
 
 /** The loud snares of bar 0, 1, 2... */
@@ -233,7 +325,7 @@ export function setActiveRapStyle(style: RapStyle | null): boolean {
  *  the plain family while the rest of the band plays the type beat. */
 export function getRapStyle(subGenre: string): RapStyle | null {
   const style = activeStyle?.id === subGenre ? activeStyle : RAP_STYLES[subGenre]
-  if (!style) return null
+  if (!style || set < (style.since ?? 1)) return null
   return take === null ? style : styleForTake(style, take)
 }
 
@@ -250,9 +342,10 @@ export const activeTypeBeat = (subGenre: string): string | null =>
 //
 // Set 1 is frozen: beats saved before 2026-12-30 point into it by number, so one
 // more entry would change what they play. Set 2 is a book per artist
-// (beatBooks.ts). A new set is a new number here, never an edit.
-export type BeatSet = 1 | 2
-export const BEAT_SET: BeatSet = 2
+// (beatBooks.ts). Set 3 adds an artist's own ringing hats, and rules for the six
+// styles that had none. A new set is a new number here, never an edit.
+export type BeatSet = 1 | 2 | 3
+export const BEAT_SET: BeatSet = 3
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],

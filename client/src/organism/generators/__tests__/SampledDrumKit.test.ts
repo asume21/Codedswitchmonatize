@@ -133,7 +133,8 @@ describe('an artist\'s own drums', () => {
   it('only names recordings that are on the approved list', () => {
     for (const [id, { drums }] of Object.entries(BEAT_BOOKS)) {
       for (const name of Object.values(drums).flat()) {
-        const file = name.startsWith('/') ? name.replace('/assets/', 'server/Assets/') : KIT + name
+        const file = name.startsWith('/api/samples/') ? name.replace('/api/samples/', 'audio/samples/')
+          : name.startsWith('/') ? name.replace('/assets/', 'server/Assets/') : KIT + name
         expect(approved[file]?.verdict, `${id}: ${file}`).toMatch(/passed|fixed/)
       }
     }

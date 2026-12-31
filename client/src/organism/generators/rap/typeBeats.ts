@@ -13,8 +13,7 @@ export interface TypeBeat {
   label: string
   /** The engine family it plays in: drums, song cells and kit targets key off it. */
   family: HipHopSubGenre
-  /** Complete rules, or null for families RAP_STYLES does not cover. */
-  style: RapStyle | null
+  style: RapStyle
 }
 
 type Overrides = Partial<Omit<RapStyle, 'id' | 'beat' | 'label' | 'melody'>> & { melody?: Partial<RapStyle['melody']> }
@@ -22,7 +21,6 @@ type Overrides = Partial<Omit<RapStyle, 'id' | 'beat' | 'label' | 'melody'>> & {
 function beat(id: string, artist: string, family: HipHopSubGenre, changes: Overrides = {}): TypeBeat {
   const base = RAP_STYLES[family]
   const label = `${artist} type beat`
-  if (!base) return { id, label, family, style: null }
   return {
     id, label, family,
     style: { ...base, ...changes, id: family, beat: id, label, references: [artist], melody: { ...base.melody, ...changes.melody } },
@@ -137,7 +135,6 @@ export const TYPE_BEATS: readonly TypeBeat[] = [
     band: { lead: ['guitar-clean', 'trumpet'], bass: ['bass-electric'], chord: ['rhodes'] },
   }),
 
-  // No RAP_STYLES family yet: these play the old generic rules under a new name.
   beat('three-6-mafia', 'Three 6 Mafia', 'phonk'),
   beat('juvenile', 'Juvenile', 'bounce'),
   beat('burna-boy', 'Burna Boy', 'afrobeat'),

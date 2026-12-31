@@ -13,7 +13,8 @@ import {
 import { detectFundamentalHz, tuneShiftSemitones } from '../instruments/pitchDetect'
 import { warnSoundFailed } from '@/lib/soundWarnings'
 import type { DrumSound } from '../performance/noteSound'
-import { bookOf, type DrumPool } from './rap/beatBooks'
+import { drumsOf, type DrumPool } from './rap/beatBooks'
+import { getBeatSet } from './rap/rapStyles'
 import { hashString, mulberry32 } from './freeplay/utils'
 
 type SampleVoice = 'kick' | 'snare' | 'hatClosed' | 'hatOpen' | 'perc'
@@ -390,14 +391,14 @@ export class SampledDrumKit {
 
   /** Load an artist's drums ahead of the beat that needs them. */
   preload(typeBeat: string | null): void {
-    const drums = bookOf(typeBeat)?.drums
+    const drums = drumsOf(typeBeat, getBeatSet())
     if (!typeBeat || !drums) return
-    if (!this.shelves.includes(typeBeat)) {
-      for (const [voice, names] of Object.entries(drums) as [SampleVoice, string[]][]) {
-        for (const name of names) {
-          const url = this.fileOf(name)
-          if (url) this.slots.get(voice)?.push(this.createSlot(voice, url, typeBeat))
-        }
+    for (const [voice, names] of Object.entries(drums) as [SampleVoice, string[]][]) {
+      const slots = this.slots.get(voice)
+      for (const name of names) {
+        const url = this.fileOf(name)
+        // An older beat of the same artist may need a sound this shelf lacks.
+        if (url && slots && !slots.some((x) => x.shelf === typeBeat && x.url === url)) slots.push(this.createSlot(voice, url, typeBeat))
       }
     }
     // Newest last. The playing artist's drums are never the ones to go.
@@ -420,7 +421,7 @@ export class SampledDrumKit {
 
   private recast(): void {
     this.cast.clear()
-    const drums = bookOf(this.castFrom)?.drums
+    const drums = drumsOf(this.castFrom, getBeatSet())
     if (!drums) return
     for (const voice of Object.keys(drums) as SampleVoice[]) {
       const url = this.fileOf(pickFromPool(drums, voice, this.castSalt))

@@ -46,7 +46,7 @@ function read(raw: unknown): PlayedBeat | null {
   const given = (settings?.muted ?? {}) as Record<string, unknown>
   const muted: LiveSettings['muted'] = {}
   for (const role of ROLES) if (given[role] === true) muted[role] = true
-  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band, ...loops, ...(beat.set === 2 ? { set: 2 as const } : {}) }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
+  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band, ...loops, ...(beat.set === 2 || beat.set === 3 ? { set: beat.set } : {}) }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
 }
 
 function load(): PlayedBeat[] {
