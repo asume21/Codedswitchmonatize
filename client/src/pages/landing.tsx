@@ -255,6 +255,7 @@ export default function Landing() {
       <footer className="border-t border-white/10">
         <div className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-3 px-5 py-8 text-sm text-slate-400">
           <span>© 2026 CodedSwitch</span>
+          <Link href="/about" className="hover:text-white">About</Link>
           <Link href="/blog" className="hover:text-white">Blog</Link>
           <Link href="/developers" className="hover:text-white">Developers</Link>
           <a href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer" className="hover:text-white">Discord</a>

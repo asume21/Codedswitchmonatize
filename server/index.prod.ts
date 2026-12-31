@@ -502,6 +502,11 @@ app.use((req, res, next) => {
       description:
         "A live band that listens and plays along in real time: drums, bass, keys and melody locking to your groove. Free, no signup needed.",
     },
+    "/about": {
+      title: "About CodedSwitch and its founder",
+      description:
+        "CodedSwitch is a band that follows your voice, built in Utah by its founder and developer, Rusty Alsup. Read who is behind it and why it was made.",
+    },
     "/pricing": {
       title: "Pricing — Plans & credits | CodedSwitch",
       description:

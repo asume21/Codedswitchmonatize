@@ -34,6 +34,7 @@ export function createPublicInfoRoutes(storage: IStorage) {
     const urls: Array<{ loc: string; changefreq?: string; priority?: string }> = [
       { loc: "/", changefreq: "daily", priority: "1.0" },
       { loc: "/organism", changefreq: "weekly", priority: "0.9" },
+      { loc: "/about", changefreq: "monthly", priority: "0.8" },
       { loc: "/pricing", changefreq: "monthly", priority: "0.8" },
       { loc: "/developers", changefreq: "weekly", priority: "0.7" },
       { loc: "/blog", changefreq: "weekly", priority: "0.7" },
