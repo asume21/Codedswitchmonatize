@@ -1,6 +1,7 @@
 /** Shown while recording: is the mic on, does it hear you, and is it too loud. */
 import { useEffect, useState } from 'react'
 import { getAudioContext } from '../../../lib/audioContext'
+import { hearsTheBeat, onMicLeak } from '../../../lib/micLeak'
 import { LIVE_TOKENS } from './liveTokens'
 
 /** The top of the scale: a voice up here has been cut off, and stays that way in the take. */
@@ -29,9 +30,13 @@ const TEXT: Record<MicState, string> = {
   stopped: 'The mic stopped. Your voice is not being recorded.',
 }
 
+/** A mixer sends the beat back in with the voice. Turning the mic down there buries the voice. */
+const LOUD_WITH_BEAT = 'Too loud, and the beat is coming in with your voice. Leave your mic up and turn the USB (or PC) channel down on your mixer.'
+
 export function LiveMicSign({ mic }: { mic: MediaStream | null }) {
   const [state, setState] = useState<MicState>(mic ? 'on' : 'off')
   const [level, setLevel] = useState(0)
+  const [withBeat, setWithBeat] = useState(false)
 
   useEffect(() => {
     setState(mic ? 'on' : 'off')
@@ -63,12 +68,18 @@ export function LiveMicSign({ mic }: { mic: MediaStream | null }) {
     }
   }, [mic])
 
+  useEffect(() => {
+    const look = () => setWithBeat(mic !== null && hearsTheBeat(mic))
+    look()
+    return onMicLeak(look)
+  }, [mic])
+
   const bad = state !== 'on'
   return (
     <div
       style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, padding: '12px 20px', borderBottom: LIVE_TOKENS.border, background: LIVE_TOKENS.hover }}
     >
-      <div role="status" style={{ fontSize: 15, fontWeight: 700, color: bad ? LIVE_TOKENS.record : LIVE_TOKENS.ink }}>{TEXT[state]}</div>
+      <div role="status" style={{ fontSize: 15, fontWeight: 700, color: bad ? LIVE_TOKENS.record : LIVE_TOKENS.ink }}>{state === 'loud' && withBeat ? LOUD_WITH_BEAT : TEXT[state]}</div>
       {mic && (
         <div
           role="meter"

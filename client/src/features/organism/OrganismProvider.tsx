@@ -3335,52 +3335,24 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     }
   }, [transcription])
 
-  // ── Freestyle Lock ──
+  // ── Recording never changes the beat ──
   //
-  // While the user is recording a freestyle, two things must be guaranteed:
-  //   1. The beat does NOT fade during rapper pauses. Normally physics
-  //      collapses when RMS drops → StateMachine regresses toward Breathing
-  //      / Awakening / Dormant → DrumGenerator applies a volume multiplier
-  //      of 0–0.5 → the beat gets quiet or disappears.
-  //   2. The arrangement cycler does NOT dip. The built-in 28-bar
-  //      breakdown + outro sections drop drums to 0.5–0.6× for several bars
-  //      each minute, which during a freestyle feels like the beat stopped.
-  //
-  // This effect pins the StateMachine to a minimum of Flow (so regressions
-  // are ignored) and disables the arrangement cycler for the duration of
-  // the recording. Both constraints lift the moment recording stops.
+  // What you hear before Record is what goes on the take: same parts, same song.
+  // Until 2026-12-31 this stepped the band down a state and switched its sections
+  // off mid-bar, and most of it went silent for many bars. The one thing recording
+  // adds is a floor, so the beat does not fade while the rapper takes a breath.
   useEffect(() => {
     const machine = stateMachRef.current
-    const orchestr = orchestrRef.current
-    if (!machine || !orchestr) return
-
-    if (isRecording) {
-      orgLog('recording:lock-engaged', {
-        arrangementEnabled: orchestr.isArrangementEnabled(),
-        floor: OState.Flow,
-      })
-      // Force up to Flow immediately so drums/bass/melody are at full level.
-      const physics = physicsRef.current?.getLastState()
-      if (physics) {
-        machine.forceState(OState.Awakening, physics)
-        machine.forceState(OState.Breathing, physics)
-        machine.forceState(OState.Flow, physics)
-      }
-      machine.setStateFloor(OState.Flow)
-      applyStablePlaybackDefaults()
-      orchestr.setArrangementEnabled(false)
-    } else {
-      machine.setStateFloor(null)
-      orchestr.setGrooveLocked(false)
-      // Restore to the user's Song Mode switch, not a hardcoded "on".
-      orchestr.setArrangementEnabled(songModeEnabledRef.current)
-      orchestr.setBeatModeEnabled(beatModeEnabledRef.current)
-      orgLog('recording:lock-released', {
-        arrangementEnabled: orchestr.isArrangementEnabled(),
-        floor: null,
-      })
+    if (!isRecording || !machine) return
+    const physics = physicsRef.current?.getLastState()
+    if (physics && machine.getCurrentState().current !== OState.Flow) machine.forceState(OState.Flow, physics)
+    const floorBefore = machine.getStateFloor()
+    machine.setStateFloor(OState.Flow)
+    return () => {
+      // Stopping the band clears the floor itself, so that it can fall asleep.
+      if (isRunningRef.current) machine.setStateFloor(floorBefore)
     }
-  }, [isRecording, applyStablePlaybackDefaults])
+  }, [isRecording])
 
   useEffect(() => startOrgHeartbeat(() => {
     const physics = physicsRef.current?.getLastState()

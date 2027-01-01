@@ -55,7 +55,7 @@ describe('the free account', () => {
       .filter((path) => !path.endsWith('giveFile.ts'))
       .filter((path) => /\.download\s*=[^=]|setAttribute\(['"]download|<a\b[^>]*\sdownload[\s=>]/.test(readFileSync(path, 'utf8')));
     expect(around).toEqual([]);
-  });
+  }, 30_000); // reads every file in the app
 });
 
 describe('a guest recording', () => {

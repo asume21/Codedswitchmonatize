@@ -15,7 +15,7 @@ vi.mock('@/features/organism/GlobalOrganismWrapper', () => ({ useOrganismSafe: (
 vi.mock('@/lib/takeFix', async (real) => ({ ...(await real<typeof import('@/lib/takeFix')>()), startTakeFix: h.startFix }));
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast, useToast: () => ({ toast: h.toast }) }));
 vi.mock('@/lib/audioContext', () => ({ getAudioContext: () => ({ decodeAudioData: async () => { throw new Error('no audio here'); } }) }));
-vi.mock('@/lib/micLeak', () => ({ openLiveMic: vi.fn(), hearsTheBeat: () => false, matchSound: vi.fn() }));
+vi.mock('@/lib/micLeak', () => ({ openLiveMic: vi.fn(), hearsTheBeat: () => false, onMicLeak: () => () => {}, matchSound: vi.fn() }));
 vi.mock('@/lib/micMonitor', () => ({ startMicMonitor: vi.fn(), stopMicMonitor: vi.fn() }));
 
 import { BandBooth } from '../BandBooth';

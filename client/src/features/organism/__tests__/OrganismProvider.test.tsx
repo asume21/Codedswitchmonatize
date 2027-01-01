@@ -25,8 +25,11 @@ vi.mock('../../../organism/analysis/AudioAnalysisEngine', () => ({
   },
 }))
 
+const engines = vi.hoisted(() => ({ machine: null as any, band: null as any, physics: null as any }))
+
 vi.mock('../../../organism/physics/PhysicsEngine', () => ({
   PhysicsEngine: class {
+    constructor() { engines.physics = this }
     subscribe = vi.fn().mockReturnValue(noop)
     processFrame = vi.fn()
     getLastState = vi.fn().mockReturnValue(null)
@@ -38,6 +41,8 @@ vi.mock('../../../organism/physics/PhysicsEngine', () => ({
 
 vi.mock('../../../organism/state/StateMachine', () => ({
   StateMachine: class {
+    constructor() { engines.machine = this }
+    getStateFloor = vi.fn().mockReturnValue('BREATHING')
     subscribe = vi.fn().mockReturnValue(noop)
     onTransition = vi.fn().mockReturnValue(noop)
     processFrame = vi.fn()
@@ -93,6 +98,7 @@ vi.mock('../../../organism/generators/GeneratorOrchestrator', () => ({
     getBeatName = vi.fn().mockReturnValue('Nas')
     // Any other engine call is a no-op.
     constructor() {
+      engines.band = this
       return new Proxy(this, {
         get: (t, k) => {
           if (!(k in t) && typeof k === 'string' && k !== 'then') (t as any)[k] = vi.fn()
@@ -221,6 +227,37 @@ describe('OrganismProvider', () => {
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-trap-140')
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-boombap-90')
     expect(result.current.quickStartPresets.map(p => p.id)).toContain('real-beat-drill-144')
+  })
+
+  it('does not touch the beat when Record is pressed, only keeps it from fading', async () => {
+    vi.stubGlobal('MediaRecorder', class {
+      static isTypeSupported = () => true
+      state = 'inactive'; mimeType = 'audio/webm'; onstop?: () => void
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.onstop?.() }
+    })
+    vi.spyOn(Tone, 'getContext').mockReturnValue({ rawContext: { createMediaStreamDestination: () => ({ stream: {} }) }, currentTime: 0 } as any)
+    vi.spyOn(Tone, 'getTransport').mockReturnValue({ getTicksAtTime: () => 0, PPQ: 192, state: 'started' } as any)
+    const mic = { getAudioTracks: () => [], getTracks: () => [] } as unknown as MediaStream
+    const { result } = renderHook(() => useOrganism(), { wrapper })
+    engines.machine.getCurrentState.mockReturnValue({ current: 'FLOW' })
+    engines.physics.getLastState.mockReturnValue({ presence: 0.5 })
+    await act(async () => { await result.current.start({ bpm: 140 }) })
+    const { machine, band } = engines
+    const changes = [machine.forceState, band.setArrangementEnabled, band.setGrooveLocked, band.setTextureEnabled, band.regenerateAll]
+    changes.forEach((change) => change.mockClear())
+    machine.setStateFloor.mockClear()
+
+    await act(async () => { await result.current.startRecording(mic) })
+    expect(result.current.isRecording).toBe(true)
+    expect(machine.setStateFloor).toHaveBeenLastCalledWith('FLOW')
+    await act(async () => { await result.current.stopRecording() })
+    expect(machine.setStateFloor).toHaveBeenLastCalledWith('BREATHING') // as it was
+
+    changes.forEach((change) => expect(change).not.toHaveBeenCalled())
+    keepBandTake.mockClear()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it("drops the last take, and one still recording, when the account changes", async () => {
