@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { pickBestLoop, rememberBeat, sketchLoop } from '../loopPicker'
 import { scoreLoop } from '../loopScore'
-import { pickCompFigure } from '../ChordImproviser'
-import { getRapStyle, RAP_STYLES, setStyleTake } from '../../rap/rapStyles'
+import { rapCompBars } from '../rapComp'
+import { getCompTurn, getRapStyle, RAP_STYLES, setStyleTake } from '../../rap/rapStyles'
 import { freshOnly, RECENT_BEATS_KEY, rememberUsed } from '../../rap/recentBeats'
 import { getSessionSalt, setFreeplaySeed, setSessionSalt } from '../utils'
 
@@ -39,7 +39,7 @@ describe('pickBestLoop', () => {
         const { kicksA, kicksB, progressions } = getRapStyle(style)!
         kicks.push(JSON.stringify([kicksA, kicksB]))
         chords.push(JSON.stringify(progressions))
-        comps.push(pickCompFigure(style, 12345).join())
+        comps.push(rapCompBars({ style: getRapStyle(style)!, gesture: 'stabs', turn: getCompTurn(), seed: 0 })[0].join())
       }
       for (let i = 1; i < 12; i++) {
         expect(kicks[i], style).not.toBe(kicks[i - 1])

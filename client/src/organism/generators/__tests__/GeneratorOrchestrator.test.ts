@@ -322,7 +322,7 @@ describe('GeneratorOrchestrator', () => {
       orchestrator.swapSubGenre('trap')
       const ready = getSessionSalt()
       await orchestrator.start(140)
-      expect(getPlayingBeat()).toMatchObject({ seed: ready, set: 4 })
+      expect(getPlayingBeat()).toMatchObject({ seed: ready, set: 5 })
       orchestrator.stop()
       orchestrator.swapSubGenre('trap')
       expect(getSessionSalt()).not.toBe(ready) // the next Wake is a new beat
@@ -343,7 +343,7 @@ describe('GeneratorOrchestrator', () => {
       expect(cast).toHaveBeenLastCalledWith(77, 'metro-boomin')
       orchestrator.playBeat(saved)
       orchestrator.reimagine()
-      expect(getPlayingBeat()).toMatchObject({ set: 4 })
+      expect(getPlayingBeat()).toMatchObject({ set: 5 })
     })
 
     it('hands off on the bar line instead of cutting to silence', () => {

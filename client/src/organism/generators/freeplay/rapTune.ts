@@ -1,4 +1,4 @@
-// The lead of a rap beat from set 4: one two-bar tune, in one of seven shapes.
+// The lead of a rap beat from set 4: one two-bar tune, in one of the TUNE_SHAPES.
 //
 // Until now every lead was the same sentence (a bar, its copy, a new last note on
 // the fifth) with other words in it, so beats with different notes still sounded
@@ -15,6 +15,8 @@ interface TuneBrief {
   scale: readonly number[]
   /** Where the band's shared rhythm lands. */
   accents: ReadonlySet<number>
+  /** From set 5: two leads in three used to come in on one of the same two slots. */
+  entersAnywhere: boolean
   rng: () => number
 }
 
@@ -22,7 +24,15 @@ const MAX_PER_BAR = 5
 /** Degrees over the home chord, from the fifth below to the octave. */
 const LOW = -3, HIGH = 7
 
-export function writeTune({ shape, style, scale, accents, rng }: TuneBrief): TuneNote[] {
+/** In range, something in both bars, and a beat and a quarter of air somewhere. */
+function breathes(tune: TuneNote[]): boolean {
+  const at = tune.map((n) => n.bar * 16 + n.slot).sort((a, b) => a - b)
+  return tune.every((n) => n.degree >= LOW && n.degree <= HIGH)
+    && tune.some((n) => n.bar === 0) && tune.some((n) => n.bar === 1)
+    && Math.max(...at.map((t, i) => (at[i + 1] ?? at[0] + 32) - t)) >= 5
+}
+
+export function writeTune({ shape, style, scale, accents, entersAnywhere, rng }: TuneBrief): TuneNote[] {
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]
   const size = scale.length
   const isHome = (d: number) => [0, 2, 4].includes(((d % size) + size) % size)
@@ -43,8 +53,10 @@ export function writeTune({ shape, style, scale, accents, rng }: TuneBrief): Tun
   }
 
   /** `count` places in the bar, one of them the band's, with a breath somewhere. */
+  const entry = entersAnywhere ? pick([0, 0, 2, 4, 6]) : 0
   const rhythm = (bar: number, count: number): number[] => {
-    const slots = open(bar)
+    const late = bar === 0 ? open(bar).filter((s) => s >= entry) : []
+    const slots = entry > 0 && late.length >= 4 ? late : open(bar)
     const shared = slots.filter((s) => s !== 0 && accents.has(s))
     for (let tries = 0; ; tries++) {
       const chosen = new Set<number>(shared.length && rng() < 0.6 ? [pick(shared)] : [])
@@ -90,6 +102,9 @@ export function writeTune({ shape, style, scale, accents, rng }: TuneBrief): Tun
     return { slots, degrees: walk(start, slots.length) }
   }
 
+  /** The second bar: the first one's rhythm, or as often one of its own. */
+  const again = (slots: number[]) => (rng() < 0.5 ? slots : rhythm(1, countFor()))
+
   const write = (): TuneNote[] => {
     switch (shape) {
       case 'oneBar': {
@@ -133,6 +148,49 @@ export function writeTune({ shape, style, scale, accents, rng }: TuneBrief): Tun
         const reply = rhythm(1, 2)
         return resolve([...notes(0, fast, up), ...notes(1, reply, walk(up[up.length - 1], reply.length))])
       }
+      case 'pickup': {
+        // Comes in at the end of the first bar and lands in the second.
+        const late = open(0).filter((s) => s >= 8)
+        const lead = (late.length ? late : open(0)).slice(-(rng() < 0.5 ? 2 : 3))
+        const main = rhythm(1, Math.max(3, countFor()))
+        const line = walk(start, lead.length + main.length)
+        return resolve([...notes(0, lead, line), ...notes(1, main, line.slice(lead.length))])
+      }
+      case 'across': {
+        // Evenly spaced by a beat and a half, so it leans against the bar.
+        const offset = pick([0, 2, 4])
+        const at = [0, 1, 2, 3, 4, 5].map((i) => offset + i * 6).filter((t) => t < 32 && open(t < 16 ? 0 : 1).includes(t % 16))
+        const first = at.filter((t) => t < 16), second = at.filter((t) => t >= 16).map((t) => t - 16)
+        const line = walk(start, at.length)
+        return first.length && second.length
+          ? resolve([...notes(0, first, line), ...notes(1, second, line.slice(first.length))])
+          : []
+      }
+      case 'pedal': {
+        // One home note keeps coming back under a moving one.
+        const { slots } = ask(Math.max(4, countFor()))
+        const low = pick([0, 0, 2, LOW])
+        const over = walk(pick([2, 4, 5]), slots.length)
+        const reply = again(slots)
+        const line = (at: number[], from: number) => at.map((_, i) => (i % 2 === 0 ? low : over[(from + i) % over.length]))
+        return resolve([...notes(0, slots, line(slots, 0)), ...notes(1, reply, line(reply, 2))])
+      }
+      case 'chordTones': {
+        // A broken chord: up, down, or out from the middle.
+        const { slots } = ask(Math.max(3, countFor()))
+        const order = pick([[0, 2, 4, 7], [7, 4, 2, 0], [4, 7, 2, 0], [0, 4, 2, 7], [2, 0, 4, 2], [4, 2, 0, LOW]])
+        return resolve([...notes(0, slots, order), ...notes(1, again(slots), order)])
+      }
+      case 'echo': {
+        // Two notes, said again somewhere else, a little higher or lower each time.
+        const starts = (bar: number) => open(bar).filter((s) => open(bar).includes(s + 2))
+        const a = starts(0), b = starts(1)
+        if (!a.length || !b.length) return []
+        const one = pick(a), two = a.filter((s) => s >= one + 6)[0], three = pick(b)
+        const step = pick([-1, 1]), move = pick([-2, -1, 1, 2])
+        const pair = (bar: 0 | 1, slot: number, i: number) => notes(bar, [slot, slot + 2], [start + move * i, start + move * i + step])
+        return resolve([...pair(0, one, 0), ...(two === undefined ? [] : pair(0, two, 1)), ...pair(1, three, 2)])
+      }
       default: {
         const { slots, degrees } = ask()
         return resolve([...notes(0, slots, degrees), ...notes(1, slots, degrees)])
@@ -143,6 +201,7 @@ export function writeTune({ shape, style, scale, accents, rng }: TuneBrief): Tun
   // Two notes going back and forth is not a tune: write another.
   for (let tries = 0; ; tries++) {
     const tune = write()
-    if (new Set(tune.map((n) => n.degree)).size >= 3 || tries > 20) return tune
+    if (new Set(tune.map((n) => n.degree)).size >= 3 && (!entersAnywhere || breathes(tune))) return tune
+    if (tries > 20) return tune.length ? tune : writeTune({ shape: 'askAnswer', style, scale, accents, entersAnywhere, rng })
   }
 }

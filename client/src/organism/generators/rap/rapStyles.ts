@@ -346,9 +346,11 @@ export const activeTypeBeat = (subGenre: string): string | null =>
 // (beatBooks.ts). Set 3 adds an artist's own ringing hats, and rules for the six
 // styles that had none. Set 4 puts each book's own bars, hats and chord moves
 // together in every way that fits (beatGrowth.ts), and gives the lead and the
-// bass more shapes. A new set is a new number here, never an edit.
-export type BeatSet = 1 | 2 | 3 | 4
-export const BEAT_SET: BeatSet = 4
+// bass more shapes. Set 5 gives held and background chords rhythms of their own
+// (freeplay/rapComp.ts) and the lead five more shapes and more places to come in.
+// A new set is a new number here, never an edit.
+export type BeatSet = 1 | 2 | 3 | 4 | 5
+export const BEAT_SET: BeatSet = 5
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
@@ -424,15 +426,20 @@ export const chordsForTake = (style: RapStyle, seed: number): number[] => {
 
 /** How the chords are hit: each turn moves every section on to another rhythm. 0 = as first written. */
 export const COMP_TURNS = 8
-export const compTurns = (): number => (set < 4 ? COMP_TURNS : 24)
+export const compTurns = (): number => (set < 4 ? COMP_TURNS : set < 5 ? 24 : 240)
 export const compTurnFor = (seed: number): number => pickIndex(compTurns(), COMP_PART, seed)
 export const getCompTurn = (): number => (take === null ? 0 : compTurnFor(take))
 
-/** How the lead is phrased over its two bars. Before set 4 every lead was the first. */
-export const TUNE_SHAPES = ['askAnswer', 'oneBar', 'sequence', 'callRest', 'newAnswer', 'longNotes', 'run'] as const
+/** How the lead is phrased over its two bars. Before set 4 every lead was the first;
+ *  set 4 has the first seven. */
+export const TUNE_SHAPES = [
+  'askAnswer', 'oneBar', 'sequence', 'callRest', 'newAnswer', 'longNotes', 'run',
+  'pickup', 'across', 'pedal', 'chordTones', 'echo',
+] as const
+export const tuneShapes = (): readonly TuneShape[] => (set < 5 ? TUNE_SHAPES.slice(0, 7) : TUNE_SHAPES)
 export type TuneShape = (typeof TUNE_SHAPES)[number]
 const TUNE_PART = 61
-export const tuneShapeFor = (seed: number): TuneShape => TUNE_SHAPES[pickIndex(TUNE_SHAPES.length, TUNE_PART, seed)]
+export const tuneShapeFor = (seed: number): TuneShape => tuneShapes()[pickIndex(tuneShapes().length, TUNE_PART, seed)]
 /** Null = the lead is written the way it was before set 4. */
 export const getTuneShape = (): TuneShape | null => (take === null || set < 4 ? null : tuneShapeFor(take))
 

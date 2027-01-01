@@ -47,7 +47,7 @@ describe('type beats', () => {
     expect(kicksFor(style).length).toBeGreaterThanOrEqual(style.id === 'jersey-club' ? 10 : 18)
     expect(chordsFor(style).length).toBeGreaterThanOrEqual(19)
     expect(feelsFor(style).length).toBeGreaterThanOrEqual(9)
-    expect(compTurns()).toBe(24)
+    expect(compTurns()).toBe(240)
     for (const bar of kicksFor(style).flat()) {
       expect(bar).toContain(0)
       // In club music the kick lands under the clap on purpose.

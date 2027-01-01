@@ -7,7 +7,8 @@ import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
 import { compFigures } from '../rap/beatGrowth'
-import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { isHeld, rapCompBars } from './rapComp'
+import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, getStyleTake, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -158,6 +159,37 @@ function toHookGesture(gesture: CompGesture, motifSeed: number): CompGesture {
   return gesture
 }
 
+/** Set 5: the beat's own two bars, over and over (see rapComp.ts). */
+function buildRapComp(ctx: FreeplayContext, style: RapStyle, bars: number): CompEvent[] {
+  const hook = ctx.hookMode === true
+  const quiet = ctx.energy < (hook ? 0.25 : 0.4)
+  const picked = ctx.compGesture ?? pickCompGesture(ctx.motifSeed, ctx.subGenre)
+  const gesture = quiet ? 'sustain' : hook ? toHookGesture(picked, ctx.motifSeed) : picked
+  const held = isHeld(gesture)
+  const two = rapCompBars({ style, gesture, turn: getCompTurn(), seed: ctx.motifSeed })
+  const leadBusy = new Set((ctx.leadBusy16ths ?? []).map((s) => Math.floor(s)))
+
+  const hits = Array.from({ length: bars }, (_, bar) => {
+    const slots = [...new Set(two[bar % 2].map((s) => pocketSlot(style, s)))].sort((a, b) => a - b)
+    // Behind a lead, short hits leave the lead's own moments to it.
+    const clear = hook || held ? slots : slots.filter((s) => s === 0 || !leadBusy.has(bar * 16 + s))
+    return (clear.length ? clear : slots).map((slot) => ({ bar, slot, first: slot === slots[0] }))
+  }).flat()
+
+  return hits.map(({ bar, slot, first }, i) => {
+    const next = hits[i + 1]
+    const gap = (next ? next.bar * 16 + next.slot : bars * 16) - (bar * 16 + slot)
+    const level = (held ? (first ? 0.55 : 0.48) : first ? 0.58 : 0.48) - (quiet ? 0.05 : 0) - (bar % 2 ? 0.03 : 0)
+    const microShift = keysPocketShiftSec(style, ctx.rng)
+    return {
+      time: swungTime(bar, slot, ctx.swing),
+      dur: slotsToDur(Math.max(2, Math.min(16, gap))),
+      vel: hook ? clampHookVel(level) : clampVel(level),
+      ...(microShift === undefined ? {} : { microShift }),
+    }
+  })
+}
+
 /**
  * Multi-bar comp plan (ctx.bars, aligned to the part loop):
  * - 1 bar: legacy A / A / A' / A across rebuilds
@@ -169,6 +201,7 @@ export function buildFreeplayCompPlan(ctx: FreeplayContext): CompEvent[] {
   const hook = ctx.hookMode === true
   const vel = hook ? clampHookVel : clampVel
   const rapStyle = getRapStyle(ctx.subGenre)
+  if (rapStyle && getStyleTake() !== null && getBeatSet() >= 5) return buildRapComp(ctx, rapStyle, bars)
   const snares: ReadonlySet<number> = rapStyle ? snareSlots(rapStyle) : BACKBEAT
   const withShift = (ev: CompEvent): CompEvent => {
     const ms = keysPocketShiftSec(rapStyle, ctx.rng)

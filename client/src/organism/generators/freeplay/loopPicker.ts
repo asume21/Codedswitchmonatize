@@ -12,10 +12,11 @@ import { scoreLoop, type LoopNote, type LoopSketch } from './loopScore'
 import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberry32, setSessionSalt } from './utils'
 import { settleOnChord } from '../melody/chordFit'
 import {
-  chordIndex, chordsFor, chordsForTake, compTurns, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
-  kicksForTake, setStyleTake, TUNE_SHAPES, tuneShapeFor,
+  chordIndex, chordsFor, chordsForTake, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
+  kicksForTake, setStyleTake, tuneShapeFor, tuneShapes,
 } from '../rap/rapStyles'
-import { freshOnly, rememberUsed } from '../rap/recentBeats'
+import { rapCompBars } from './rapComp'
+import { freshOnly, lastUsed, rememberUsed } from '../rap/recentBeats'
 import type { ScheduledNote } from '../types'
 
 /** Enough to skip the weak loops, few enough to stay unnoticeable at Wake. */
@@ -100,6 +101,25 @@ function plainStyle(subGenre: string) {
 
 const text = (x: unknown) => JSON.stringify(x)
 
+/** The chord rhythm a beat is built on. Two turns can come out as one rhythm, so
+ *  new beats stay away from the rhythm, not the number. */
+function compRhythm(subGenre: string, seed: number): string {
+  const before = getStyleTake()
+  const setBefore = getBeatSet()
+  setStyleTake(seed)
+  const style = getRapStyle(subGenre)
+  setStyleTake(before, setBefore)
+  return style ? text(rapCompBars({ style, gesture: 'stabs', turn: compTurnFor(seed), seed: 0 })[0]) : ''
+}
+
+const leadRhythm = (loop: LoopSketch): string => loop.lead.filter((n) => n.at < 32).map((n) => n.at).join()
+/** 0 = no hit in common, 1 = the same rhythm. */
+function alike(a: string, b: string): number {
+  const [x, y] = [new Set(a.split(',')), new Set(b.split(','))]
+  const both = [...x].filter((t) => y.has(t)).length
+  return both / (x.size + y.size - both)
+}
+
 /** The band is playing this beat now: the next ones stay away from it. */
 export function rememberBeat(subGenre: string): void {
   const style = plainStyle(subGenre)
@@ -107,8 +127,11 @@ export function rememberBeat(subGenre: string): void {
   if (!style || seed === null) return
   rememberUsed(`kicks:${style.label}`, text(kicksForTake(style, seed)))
   rememberUsed(`chords:${style.label}`, text(chordsForTake(style, seed)))
-  rememberUsed(`comp:${style.label}`, String(compTurnFor(seed)))
+  rememberUsed(`comp:${style.label}`, compRhythm(subGenre, seed))
   rememberUsed(`tune:${style.label}`, tuneShapeFor(seed))
+  // For every artist together: going from one to the next should not bring the same lead.
+  const loop = sketchLoop(subGenre, seed)
+  if (loop?.lead.length) rememberUsed('lead', leadRhythm(loop))
   const feels = feelsFor(style)
   if (feels.length > 1) rememberUsed(`feel:${style.label}`, String(feelIndex(feels.length, seed)))
 }
@@ -126,31 +149,37 @@ export function pickBestLoop(subGenre: string, userScale?: readonly number[] | n
   }
   const kicks = fresh('kicks', kicksFor(style))
   const chords = fresh('chords', chordsFor(style))
-  const turns = fresh('comp', Array.from({ length: compTurns() }, (_, i) => i))
   const feels = fresh('feel', feelsFor(style).map((_, i) => i), 2)
   // The phrasing is drawn first and the loops compete inside it. Scored against each
   // other, the shape the score likes best would win nearly every time.
-  const shapes = freshOnly(`tune:${style.label}`, TUNE_SHAPES, String, 3)
+  const shapes = freshOnly(`tune:${style.label}`, tuneShapes(), String, 5)
   const shape = shapes[Math.floor(rng() * shapes.length)]
+  const lastComps = lastUsed(`comp:${style.label}`, 6)
   // A salt decides the whole beat, so skip the ones that land on something just played.
   const nextSalt = () => {
     for (let tries = 0; tries < 2000; tries++) {
       const salt = Math.floor(rng() * 0x7fffffff)
-      if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)] && turns[compTurnFor(salt)]
+      if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)]
         && tuneShapeFor(salt) === shape
-        && feels[feelIndex(feels.length, salt)]) return salt
+        && feels[feelIndex(feels.length, salt)]
+        && !lastComps.includes(compRhythm(subGenre, salt))) return salt
     }
     return start
   }
+  const lastLeads = lastUsed('lead', 4)
   const scored = Array.from({ length: candidates }, () => {
     const salt = nextSalt()
     const loop = sketchLoop(subGenre, salt, userScale)!
-    return { salt, tune: loop.lead.map((n) => `${n.at}:${n.midi}`).join(), total: scoreLoop(loop).total }
+    const rhythm = leadRhythm(loop)
+    return { salt, known: Math.max(0, ...lastLeads.map((l) => alike(rhythm, l))), tune: loop.lead.map((n) => `${n.at}:${n.midi}`).join(), total: scoreLoop(loop).total }
   })
   const best = Math.max(...scored.map((s) => s.total))
   // One entry per tune, so a riff that many salts share is not picked more often.
   const good = [...new Map(scored.filter((s) => s.total >= best - GOOD_ENOUGH).map((s) => [s.tune, s])).values()]
-  const { salt } = good[Math.floor(rng() * good.length)]
+  // Of the good ones, those least like the leads just heard.
+  const newest = Math.min(...good.map((s) => s.known)) + 0.1
+  const unlike = good.filter((s) => s.known <= newest)
+  const { salt } = unlike[Math.floor(rng() * unlike.length)]
   setStyleTake(salt)
   return setSessionSalt(salt)
 }

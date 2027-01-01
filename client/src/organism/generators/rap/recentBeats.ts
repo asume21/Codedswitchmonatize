@@ -25,6 +25,12 @@ export function rememberUsed(part: string, value: string): void {
   try { localStorage.setItem(RECENT_BEATS_KEY, JSON.stringify(unsaved)) } catch { /* `unsaved` has it */ }
 }
 
+/** The last few different ones, newest first. */
+export function lastUsed(part: string, count: number): string[] {
+  const used = load().filter((x) => x.startsWith(`${part}=`)).map((x) => x.slice(part.length + 1))
+  return [...new Set(used)].slice(0, count)
+}
+
 /** The options not used lately. Always leaves at least two to roll between, when there are two. */
 export function freshOnly<T>(part: string, options: readonly T[], name: (option: T) => string = String, avoid = 4): T[] {
   const used = load().filter((x) => x.startsWith(`${part}=`)).map((x) => x.slice(part.length + 1))
