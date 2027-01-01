@@ -7,7 +7,6 @@ import { MAX_SWING, filterCutoffKhzDisplay, type LiveScene } from './liveModel'
 export interface LiveLowerBandProps {
   swing: number
   density: number
-  noteLength: number
   mutation: number
   running: boolean
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
@@ -21,7 +20,6 @@ export interface LiveLowerBandProps {
   onFromTheTop: () => void
   onSwingChange: (v: number) => void
   onDensityChange: (v: number) => void
-  onNoteLengthChange: (v: number) => void
   onMutationChange: (v: number) => void
   onFxChange: (key: 'reverb' | 'delay' | 'drive' | 'cutoff', v: number) => void
   onRecallScene: (index: number) => void
@@ -34,7 +32,6 @@ export interface LiveLowerBandProps {
 export function LiveLowerBand({
   swing,
   density,
-  noteLength,
   mutation,
   running,
   fx,
@@ -47,7 +44,6 @@ export function LiveLowerBand({
   onFromTheTop,
   onSwingChange,
   onDensityChange,
-  onNoteLengthChange,
   onMutationChange,
   onFxChange,
   onRecallScene,
@@ -61,7 +57,6 @@ export function LiveLowerBand({
   const genSliders = [
     { label: 'Swing', max: MAX_SWING, value: swing, display: pct(swing), onChange: onSwingChange },
     { label: 'Density', max: 1, value: density, display: pct(density), onChange: onDensityChange },
-    { label: 'Note length', max: 1, value: noteLength, display: pct(noteLength), onChange: onNoteLengthChange },
     { label: 'Mutation rate', max: 1, value: mutation, display: pct(mutation), onChange: onMutationChange },
   ]
 

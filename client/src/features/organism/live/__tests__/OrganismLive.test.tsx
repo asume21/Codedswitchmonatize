@@ -254,13 +254,13 @@ describe('OrganismLive surface (Task 4)', () => {
       for (const value of ['0.2', '0.3', '0.4']) {
         fireEvent.change(screen.getByLabelText('Swing'), { target: { value } })
         fireEvent.change(screen.getByLabelText('Density'), { target: { value } })
-        fireEvent.change(screen.getByLabelText('Note length'), { target: { value } })
+        fireEvent.change(screen.getByLabelText('Chords note length'), { target: { value } })
       }
       expect(setLiveSwing).not.toHaveBeenCalled()
       vi.advanceTimersByTime(250)
       expect(setLiveSwing.mock.calls).toEqual([[0.4]])
       expect(setDensityAmount.mock.calls).toEqual([[0.4]])
-      expect(setNoteLength.mock.calls).toEqual([[0.4]])
+      expect(setNoteLength.mock.calls).toEqual([['chord', 0.4]])
       expect(mockOrganism.setHatDensity).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
@@ -281,6 +281,22 @@ describe('OrganismLive surface (Task 4)', () => {
       expect(screen.getByLabelText('Texture octave').getAttribute('aria-valuetext')).toBe('Normal')
       vi.advanceTimersByTime(250)
       expect(mockOrganism.orchestrator.setPartOctaves.mock.calls).toEqual([['melody', -1], ['bass', 2], ['chord', 1]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the chords and the melody each have their own note length, on their own card', () => {
+    vi.useFakeTimers()
+    try {
+      render(<OrganismLive />)
+      fireEvent.change(screen.getByLabelText('Chords note length'), { target: { value: '0.2' } })
+      fireEvent.change(screen.getByLabelText('Melody note length'), { target: { value: '0.9' } })
+      expect(screen.getByLabelText('Chords note length').getAttribute('aria-valuetext')).toBe('20%')
+      vi.advanceTimersByTime(250)
+      expect(mockOrganism.orchestrator.setNoteLength.mock.calls).toEqual([['chord', 0.2], ['melody', 0.9]])
+      expect(screen.queryByLabelText('Note length')).toBeNull()
+      expect(screen.queryByLabelText('Bass note length')).toBeNull()
     } finally {
       vi.useRealTimers()
     }

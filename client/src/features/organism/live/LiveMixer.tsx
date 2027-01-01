@@ -1,5 +1,6 @@
 import { PART_OCTAVES, type OctavePart, type PartOctaves } from '@shared/partOctaves'
 import React from 'react'
+import { DEFAULT_NOTE_LENGTH, type LengthPart, type PartLengths } from '../../../organism/generators/freeplay/noteLength'
 import { INSTRUMENT_PERFORMERS, canPerformRole, type InstrumentPerformerId, type PerformerRole } from '../../../organism/performers'
 import type { OrganismInstrumentAssignments, OrganismInstrumentRole } from '../OrganismContext'
 import type { PerfRole } from '../../../organism/performance/performanceStream'
@@ -15,6 +16,8 @@ export interface LiveMixerProps {
   instrumentAssignments: OrganismInstrumentAssignments
   octaves: PartOctaves
   onOctaveChange: (part: OctavePart, octaves: number) => void
+  noteLengths: PartLengths
+  onNoteLengthChange: (part: LengthPart, value01: number) => void
   onLevelChange: (role: PerfRole, value01: number) => void
   onMasterChange: (value01: number) => void
   onToggleMute: (role: PerfRole) => void
@@ -24,6 +27,9 @@ export interface LiveMixerProps {
 
 const octaveLabel = (n: number): string =>
   n === 0 ? 'Normal' : `${Math.abs(n)} ${Math.abs(n) === 1 ? 'octave' : 'octaves'} ${n < 0 ? 'lower' : 'higher'}`
+
+const lengthLabel = (v: number): string =>
+  Math.abs(v - DEFAULT_NOTE_LENGTH) < 0.005 ? 'Normal' : `${Math.round(v * 100)}%`
 
 const STRIPS: Array<{
   role: PerfRole
@@ -48,6 +54,8 @@ export function LiveMixer({
   instrumentAssignments,
   octaves,
   onOctaveChange,
+  noteLengths,
+  onNoteLengthChange,
   onLevelChange,
   onMasterChange,
   onToggleMute,
@@ -184,6 +192,26 @@ export function LiveMixer({
                     step={1}
                     value={octaves[s.role]}
                     onChange={(e) => onOctaveChange(s.role as OctavePart, parseInt(e.target.value, 10))}
+                    style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
+                  />
+                </label>
+              )}
+
+              {(s.role === 'chord' || s.role === 'melody') && (
+                <label style={{ fontSize: 12 }}>
+                  <span style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0 6px' }}>
+                    <span style={{ fontWeight: 600 }}>Note length</span>
+                    <span style={{ color: LIVE_TOKENS.muted }}>{lengthLabel(noteLengths[s.role])}</span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label={`${s.label} note length`}
+                    aria-valuetext={lengthLabel(noteLengths[s.role])}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={noteLengths[s.role]}
+                    onChange={(e) => onNoteLengthChange(s.role as LengthPart, parseFloat(e.target.value))}
                     style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
                   />
                 </label>

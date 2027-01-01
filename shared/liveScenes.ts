@@ -18,7 +18,8 @@ export const liveSceneSchema = z.object({
   scale: id,
   swing: unit,
   density: unit,
-  noteLength: unit,
+  noteLengths: z.object({ chord: unit, melody: unit }).optional(),
+  noteLength: unit.optional(), // from a page opened before the two parts had their own
   octaves: z.object({
     bass: octave("bass"), chord: octave("chord"), melody: octave("melody"), texture: octave("texture"),
   }).default({ ...NORMAL_OCTAVES }),

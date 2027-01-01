@@ -26,7 +26,7 @@ import { pickIntroLead, introMultipliers, openingLevels, type IntroRole } from '
 import type { InstrumentPerformerId } from '../performers'
 import { holdCast, reseedPerformerSelection, setPerformerStyle } from '../performers'
 import { getConductor } from '../conductor/Conductor'
-import { DEFAULT_NOTE_LENGTH } from './freeplay/noteLength'
+import { AS_WRITTEN, type LengthPart, type PartLengths } from './freeplay/noteLength'
 import { planPreDropMoment, planDropEntryBoost } from './freeplay/ArrangementMoments'
 import { planAnswer, planInstrumentalAnswer, melodyIsQuiet, type DuetCue } from '../conductor/duet'
 import type { PerformerState } from '../audio/types'
@@ -1486,17 +1486,17 @@ export class GeneratorOrchestrator {
     this[part].setOctaves(readOctave(part, octaves))
   }
 
-  /** The Note length slider: how long the chords and lead ring. */
-  setNoteLength(amount: number): void {
-    this.noteLength = amount
+  /** A part's Note length slider: how long its notes ring. */
+  setNoteLength(part: LengthPart, amount: number): void {
+    this.noteLengths[part] = amount
     this.applyNoteLength()
   }
-  private noteLength = DEFAULT_NOTE_LENGTH
+  private noteLengths: PartLengths = { ...AS_WRITTEN }
 
   /** Notes may ring as long as their chord does, so this follows the style's harmony. */
   private applyNoteLength(): void {
-    this.chord.setNoteLength(this.noteLength, this.barsPerChord)
-    this.melody.setNoteLength(this.noteLength, this.barsPerChord)
+    this.chord.setNoteLength(this.noteLengths.chord, this.barsPerChord)
+    this.melody.setNoteLength(this.noteLengths.melody, this.barsPerChord)
   }
 
   setHatDensityMultiplier(multiplier: number): void {

@@ -6,7 +6,7 @@
 
 import * as Tone from 'tone'
 import { buildFreeplayCompPlan } from './freeplay/ChordImproviser'
-import { tonesOf } from './freeplay/rapComp'
+import { keepWholeChord, tonesOf } from './freeplay/rapComp'
 import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey } from './freeplay/utils'
 import { slotsToDur, compVoicingForHit } from './freeplay/score'
 import { logPart } from './partLog'
@@ -702,6 +702,8 @@ export class ChordGenerator extends GeneratorBase {
       chordIdx: number
       microShift?: number
       hitIndex?: number
+      /** Only some of the chord's notes. */
+      partial?: boolean
     }
 
     // VOICING ANATOMY (§14 part 2, 2026-08-05). The keys used to play ONLY
@@ -850,7 +852,7 @@ export class ChordGenerator extends GeneratorBase {
           : ev.useNextVoicing
           ? conductor.nextVoicing().inner.map((m) => Tone.Frequency(m, 'midi').toNote())
           : compVoicingForHit(midiNotes, compHit++).map((m) => Tone.Frequency(m, 'midi').toNote())
-        events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0, microShift: ev.microShift })
+        events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0, microShift: ev.microShift, partial: ev.tones !== undefined && ev.tones !== 'all' })
       }
     } else {
       switch (this.currentBehavior) {
@@ -893,10 +895,11 @@ export class ChordGenerator extends GeneratorBase {
     // four bars of a broken chord are 32 events but only 32 notes.
     let room = 100
     const cappedEvents = events.filter((event) => (room -= event.notes.length) >= 0)
-    const quantizedEvents = setNoteLength(setPartAmount(
-      cappedEvents.map((event) => ({ ...event, time: quantizeGridTime(event.time, loopBars) })),
-      this.partAmount, sixteenthsOf, true,
-    ), this.noteLength, sixteenthsOf, this.barsPerChord, true).map((event, hitIndex) => ({ ...event, hitIndex }))
+    const written = cappedEvents.map((event) => ({ ...event, time: quantizeGridTime(event.time, loopBars) }))
+    const quantizedEvents = keepWholeChord(written, setNoteLength(
+      setPartAmount(written, this.partAmount, sixteenthsOf, true),
+      this.noteLength, sixteenthsOf, this.barsPerChord, true,
+    ), noteStrings).map((event, hitIndex) => ({ ...event, hitIndex }))
 
     const startAt = getLivePartStart(this.hasStartedPlayback)
 

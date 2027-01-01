@@ -1,4 +1,5 @@
 import type { OctavePart } from '@shared/partOctaves'
+import type { LengthPart } from '../../../organism/generators/freeplay/noteLength'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { connectMidi, midiNoteName, useMidiDevices } from '@/lib/midi/midiInput'
 import * as Tone from 'tone'
@@ -95,7 +96,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
   const [scale, setScale] = useLiveSetting('scale')
   const [swing, setSwing] = useLiveSetting('swing')
   const [density, setDensity] = useLiveSetting('density')
-  const [noteLength, setNoteLength] = useLiveSetting('noteLength')
+  const [noteLengths, setNoteLengths] = useLiveSetting('noteLengths')
   const [octaves, setOctaves] = useLiveSetting('octaves')
   const [mutation, setMutation] = useLiveSetting('mutation')
   const [levels, setLevels] = useLiveSetting('levels')
@@ -452,10 +453,10 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
   )
 
   const handleNoteLengthChange = useCallback(
-    (v: number) => {
-      setNoteLength(v)
+    (part: LengthPart, v: number) => {
+      setNoteLengths((prev) => ({ ...prev, [part]: v }))
       setActiveScene(null)
-      whenSettled('noteLength', () => safeEngine.setNoteLength(v))
+      whenSettled(`noteLength-${part}`, () => safeEngine.setNoteLength(part, v))
     },
     [safeEngine, whenSettled],
   )
@@ -502,7 +503,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
         scale: sc.scale,
         swing: sc.swing,
         density: sc.density,
-        noteLength: sc.noteLength,
+        noteLengths: { ...sc.noteLengths },
         octaves: { ...sc.octaves },
         mutation: sc.mutation,
         levels: { ...sc.levels },
@@ -521,7 +522,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
       setScale(next.scale)
       setSwing(next.swing)
       setDensity(next.density)
-      setNoteLength(next.noteLength)
+      setNoteLengths(next.noteLengths)
       setOctaves(next.octaves)
       setMutation(next.mutation)
       setLevels(next.levels)
@@ -545,7 +546,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
         scale,
         swing,
         density,
-        noteLength,
+        noteLengths: { ...noteLengths },
         octaves: { ...octaves },
         mutation,
         levels: { ...levels },
@@ -554,7 +555,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
       })
       setActiveScene(index)
     },
-    [bpm, density, fx, levels, master, mode, mutation, noteLength, octaves, root, saveScene, scale, scenes, style, swing],
+    [bpm, density, fx, levels, master, mode, mutation, noteLengths, octaves, root, saveScene, scale, scenes, style, swing],
   )
 
   const handleConnectMidi = useCallback(async () => {
@@ -1198,6 +1199,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
             }
             octaves={octaves}
             onOctaveChange={handleOctaveChange}
+            noteLengths={noteLengths}
+            onNoteLengthChange={handleNoteLengthChange}
             onLevelChange={handleLevelChange}
             onMasterChange={handleMasterChange}
             onToggleMute={handleToggleMute}
@@ -1208,7 +1211,6 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
           <LiveLowerBand
             swing={swing}
             density={density}
-            noteLength={noteLength}
             mutation={mutation}
             running={isRunning}
             fx={fx}
@@ -1221,7 +1223,6 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
             onFromTheTop={() => safeEngine.fromTheTop()}
             onSwingChange={handleSwingChange}
             onDensityChange={handleDensityChange}
-            onNoteLengthChange={handleNoteLengthChange}
             onMutationChange={handleMutationChange}
             onFxChange={handleFxChange}
             onRecallScene={handleRecallScene}

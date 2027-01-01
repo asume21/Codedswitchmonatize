@@ -99,6 +99,23 @@ describe('ChordGenerator (Phase 4 — passive Conductor reader)', () => {
     expect(new Set(events.map((e) => e.notes[0])).size).toBeGreaterThanOrEqual(3)
     // Behind a lead the plan is four bars: none of them may be cut off.
     expect(new Set(events.map((e) => e.time.split(':')[0])).size).toBe(role === 'lead' ? 2 : 4)
+    // Longer notes and less density both strike less often: the harmony must stay whole.
+    const whole = new Set(events.map((e) => e.notes[0]))
+    const now = () => live.mock.lastCall![1] as typeof events
+    const rebuild = () => { (gen as any).lastRebuildTime = -Infinity; (gen as any).rebuildPart('test') }
+    gen.setNoteLength(1, 2)
+    rebuild()
+    expect(now().length).toBeLessThanOrEqual(2)
+    for (const e of now()) expect(e.notes.length).toBeGreaterThanOrEqual(3)
+    expect(new Set(now().flatMap((e) => e.notes))).toEqual(whole)
+    gen.setNoteLength(0.5, 2)
+    gen.setPartAmount(0)
+    rebuild()
+    expect(now().length).toBeLessThan(events.length)
+    expect(new Set(now().flatMap((e) => e.notes))).toEqual(whole)
+    gen.setPartAmount(0.6)
+    rebuild()
+    expect(now()).toEqual(events)
     setStyleTake(null)
   })
 

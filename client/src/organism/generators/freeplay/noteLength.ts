@@ -1,10 +1,23 @@
-// The Note length slider for the chords and lead. The middle is the part exactly as written.
+// The Note length sliders, one for the chords and one for the melody. The middle is the part exactly as written.
 // Below it notes are cut short. Above it they ring into the space after them, up to the next
 // note but never past the chord they belong to. Chords already fill their gaps, so theirs
 // grow by striking less often.
 import { placeOf, PULSE } from './utils'
 
 export const DEFAULT_NOTE_LENGTH = 0.5
+export const LENGTH_PARTS = ['chord', 'melody'] as const
+export type LengthPart = (typeof LENGTH_PARTS)[number]
+export type PartLengths = Record<LengthPart, number>
+export const AS_WRITTEN: Readonly<PartLengths> = { chord: DEFAULT_NOTE_LENGTH, melody: DEFAULT_NOTE_LENGTH }
+
+/** Saved lengths, each part's own. `both` is the one value kept while they shared a slider. */
+export function readLengths(raw: unknown, both?: unknown): PartLengths {
+  const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const usable = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
+  const read = (part: LengthPart) => [given[part], both].find(usable) ?? DEFAULT_NOTE_LENGTH
+  return { chord: read('chord'), melody: read('melody') }
+}
+
 const SHORTEST = 0.3
 /** Let go just before the next strike, so the same key can be struck again. In 16ths. */
 const LIFT = 0.25

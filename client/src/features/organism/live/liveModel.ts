@@ -10,7 +10,7 @@ import type { ChordEvent } from '../../../organism/generators/patterns/ChordProg
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../../../organism/generators/rap/typeBeats'
 import type { RapStyle } from '../../../organism/generators/rap/rapStyles'
 import { NORMAL_OCTAVES, readOctave, type OctavePart, type PartOctaves } from '@shared/partOctaves'
-import { DEFAULT_NOTE_LENGTH } from '../../../organism/generators/freeplay/noteLength'
+import { AS_WRITTEN, readLengths, type LengthPart, type PartLengths } from '../../../organism/generators/freeplay/noteLength'
 import type { PartMix } from '../../../organism/mix/partMix'
 import type { PerfNote, PerfRole } from '../../../organism/performance/performanceStream'
 
@@ -322,7 +322,7 @@ export interface LiveScene {
   swing: number
   density: number
   /** 0.5 is the notes as written. */
-  noteLength: number
+  noteLengths: PartLengths
   /** Whole octaves up or down from where the band puts each part. */
   octaves: PartOctaves
   mutation: number
@@ -357,7 +357,7 @@ function makeDefaultScene(name: string, mode: ModeKey): LiveScene {
     scale: m.scale,
     swing: m.swing,
     density: 0.6,
-    noteLength: DEFAULT_NOTE_LENGTH,
+    noteLengths: { ...AS_WRITTEN },
     octaves: { ...NORMAL_OCTAVES },
     mutation: 0.25,
     levels: { ...DEFAULT_LEVELS },
@@ -432,8 +432,8 @@ export function readScene(raw: unknown, fallbackName: string): LiveScene | null 
     scale: o.scale as ScaleKey,
     swing: o.swing,
     density: o.density,
-    // Scenes and beats saved before this slider played as written.
-    noteLength: isUnitNumber(o.noteLength) ? o.noteLength : DEFAULT_NOTE_LENGTH,
+    // Saved while the two parts shared one slider: both get its value.
+    noteLengths: readLengths(o.noteLengths, o.noteLength),
     octaves: {
       bass: readOctave('bass', oct?.bass),
       chord: readOctave('chord', oct?.chord),
@@ -477,7 +477,7 @@ export interface SafeEngineTargets {
     setLiveSwing?: (swing: number | null) => void
     fromTheTop?: () => void
     setDensityAmount?: (amount: number) => void
-    setNoteLength?: (amount: number) => void
+    setNoteLength?: (part: LengthPart, amount: number) => void
     setPartOctaves?: (part: OctavePart, octaves: number) => void
   } | null | undefined
   mixEngine: {
@@ -544,9 +544,9 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
     setDensity(density01: number) {
       targets.orchestrator?.setDensityAmount?.(density01)
     },
-    /** How long the chords and lead ring; 0.5 is as written. */
-    setNoteLength(length01: number) {
-      targets.orchestrator?.setNoteLength?.(length01)
+    /** How long a part's notes ring; 0.5 is as written. */
+    setNoteLength(part: LengthPart, length01: number) {
+      targets.orchestrator?.setNoteLength?.(part, length01)
     },
     setOctave(part: OctavePart, octaves: number) {
       targets.orchestrator?.setPartOctaves?.(part, octaves)

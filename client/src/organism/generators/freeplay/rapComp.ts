@@ -8,7 +8,7 @@
 import { compFigures } from '../rap/beatGrowth'
 import { snareSlots, type RapStyle, type Way } from '../rap/rapStyles'
 import type { CompGesture } from './types'
-import { hashString, mulberry32 } from './utils'
+import { hashString, mulberry32, placeOf } from './utils'
 
 export type TwoBars = readonly [number[], number[]]
 
@@ -98,6 +98,28 @@ export function tonesOf(chord: readonly number[], tones: Tones): number[] {
   const upper = chord.slice(1)
   if (tones === 'upper') return upper
   return [tones === 0 ? chord[0] : upper[(tones - 1) % upper.length]]
+}
+
+interface PartialHit { time: string; notes: string[]; partial?: boolean }
+
+/**
+ * Note length and Density take hits away. Where each hit is only some of the chord, that
+ * would take notes out of the harmony, so a hit that stays picks up the notes of the ones
+ * lost after it. With one hit left, it is the whole chord.
+ * @param chord Every note of the chord, lowest first.
+ */
+export function keepWholeChord<T extends PartialHit>(written: readonly PartialHit[], left: readonly T[], chord: readonly string[]): T[] {
+  const place = (hit: PartialHit) => { const { bar, slot } = placeOf(hit.time); return bar * 16 + slot }
+  const stayed = new Set(left.map(place))
+  const lost = written.filter((hit) => hit.partial && !stayed.has(place(hit)))
+  const holders = left.filter((hit) => hit.partial).sort((a, b) => place(a) - place(b))
+  if (!lost.length || !holders.length) return [...left]
+  const held = new Map(holders.map((hit) => [hit, new Set(hit.notes)]))
+  for (const hit of lost) {
+    const holder = holders.filter((h) => place(h) < place(hit)).pop() ?? holders[0]
+    hit.notes.forEach((note) => held.get(holder)!.add(note))
+  }
+  return left.map((hit) => held.has(hit) ? { ...hit, notes: chord.filter((note) => held.get(hit)!.has(note)) } : hit)
 }
 
 export const isHeld = (gesture: CompGesture): boolean => gesture === 'sustain' || gesture === 'phrase-end'

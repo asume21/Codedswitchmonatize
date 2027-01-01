@@ -46,6 +46,19 @@ describe('playing a beat again', () => {
     expect(usePlayedBeats.getState().beats.map((b) => b.settings.bpm)).toEqual([77])
   })
 
+  it('a beat kept while the chords and melody shared one note length plays back with it on both', () => {
+    play(1)
+    const [kept] = JSON.parse(localStorage.getItem(BEAT_HISTORY_KEY)!)
+    const reopened = (change: object) => {
+      localStorage.setItem(BEAT_HISTORY_KEY, JSON.stringify([{ ...kept, settings: { ...kept.settings, ...change } }]))
+      reloadBeatHistory()
+      return beatToReplay(usePlayedBeats.getState(), false)!.settings.noteLengths
+    }
+    expect(reopened({ noteLengths: undefined, noteLength: 0.9 })).toEqual({ chord: 0.9, melody: 0.9 })
+    expect(reopened({ noteLengths: { chord: 0.2, melody: 0.8 } })).toEqual({ chord: 0.2, melody: 0.8 })
+    for (const bad of ['<img>', null, 7, { chord: 1e9, melody: 'x' }]) expect(reopened({ noteLengths: bad })).toEqual({ chord: 0.5, melody: 0.5 })
+  })
+
   it('keeps 20', () => {
     for (let i = 0; i < 30; i++) play(i)
     expect(usePlayedBeats.getState().beats).toHaveLength(20)
