@@ -10,6 +10,7 @@ import type { ChordEvent } from '../../../organism/generators/patterns/ChordProg
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../../../organism/generators/rap/typeBeats'
 import type { RapStyle } from '../../../organism/generators/rap/rapStyles'
 import { NORMAL_OCTAVES, readOctave, type OctavePart, type PartOctaves } from '@shared/partOctaves'
+import { LEAD_FULL, readLeadLevel } from '../../../../../shared/leadLevel'
 import { DEFAULT_NOTE_LENGTH } from '../../../organism/generators/freeplay/noteLength'
 import type { PartMix } from '../../../organism/mix/partMix'
 import type { PerfNote, PerfRole } from '../../../organism/performance/performanceStream'
@@ -326,6 +327,10 @@ export interface LiveScene {
   /** Whole octaves up or down from where the band puts each part. */
   octaves: PartOctaves
   mutation: number
+  /** One of LEAD_LEVELS. */
+  leadLevel: number
+  /** The lead backs off while someone raps. */
+  leadMakesRoom: boolean
   levels: Record<PerfRole, number>
   master: number
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
@@ -360,6 +365,8 @@ function makeDefaultScene(name: string, mode: ModeKey): LiveScene {
     noteLength: DEFAULT_NOTE_LENGTH,
     octaves: { ...NORMAL_OCTAVES },
     mutation: 0.25,
+    leadLevel: LEAD_FULL,
+    leadMakesRoom: true,
     levels: { ...DEFAULT_LEVELS },
     master: DEFAULT_MASTER,
     fx: { ...DEFAULT_FX, drive: m.drive },
@@ -442,6 +449,8 @@ export function readScene(raw: unknown, fallbackName: string): LiveScene | null 
       texture: readOctave('texture', oct?.texture),
     },
     mutation: o.mutation,
+    leadLevel: readLeadLevel(o.leadLevel),
+    leadMakesRoom: o.leadMakesRoom !== false,
     levels: {
       drum: lv.drum,
       bass: lv.bass,
@@ -478,6 +487,8 @@ export interface SafeEngineTargets {
     fromTheTop?: () => void
     setDensityAmount?: (amount: number) => void
     setNoteLength?: (amount: number) => void
+    setLeadLevel?: (level: number) => void
+    setLeadMakesRoom?: (makesRoom: boolean) => void
     setPartOctaves?: (part: OctavePart, octaves: number) => void
   } | null | undefined
   mixEngine: {
@@ -547,6 +558,12 @@ export function createSafeEngineActions(targets: SafeEngineTargets) {
     /** How long the chords and lead ring; 0.5 is as written. */
     setNoteLength(length01: number) {
       targets.orchestrator?.setNoteLength?.(length01)
+    },
+    setLeadLevel(level: number) {
+      targets.orchestrator?.setLeadLevel?.(level)
+    },
+    setLeadMakesRoom(makesRoom: boolean) {
+      targets.orchestrator?.setLeadMakesRoom?.(makesRoom)
     },
     setOctave(part: OctavePart, octaves: number) {
       targets.orchestrator?.setPartOctaves?.(part, octaves)

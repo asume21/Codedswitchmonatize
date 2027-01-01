@@ -1,5 +1,6 @@
 /** What the server accepts as a saved Organism scene. It comes back to a browser, so only this shape is kept. */
 import { z } from "zod";
+import { LEAD_DEEP, LEAD_FULL, LEAD_OFF } from "./leadLevel";
 import { NORMAL_OCTAVES, PART_OCTAVES, type OctavePart } from "./partOctaves";
 
 export const SCENE_COUNT = 4;
@@ -23,6 +24,8 @@ export const liveSceneSchema = z.object({
     bass: octave("bass"), chord: octave("chord"), melody: octave("melody"), texture: octave("texture"),
   }).default({ ...NORMAL_OCTAVES }),
   mutation: unit,
+  leadLevel: z.number().int().min(LEAD_OFF).max(LEAD_DEEP).default(LEAD_FULL),
+  leadMakesRoom: z.boolean().default(true),
   levels: z.object({ drum: unit, bass: unit, chord: unit, melody: unit, texture: unit }),
   master: unit,
   fx: z.object({ reverb: unit, delay: unit, drive: unit, cutoff: unit }),

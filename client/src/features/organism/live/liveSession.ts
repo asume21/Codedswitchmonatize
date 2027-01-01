@@ -10,6 +10,7 @@ import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { freshOnly, rememberUsed } from '../../../organism/generators/rap/recentBeats'
+import { LEAD_FULL } from '../../../../../shared/leadLevel'
 import { DEFAULT_NOTE_LENGTH } from '../../../organism/generators/freeplay/noteLength'
 import { getPlayingBeat, onPlayingBeat, queueBeat } from '../../../organism/generators/playingBeat'
 import { useOrganismSafe } from '../GlobalOrganismWrapper'
@@ -38,6 +39,8 @@ export interface LiveSettings {
   noteLength: number
   octaves: PartOctaves
   mutation: number
+  leadLevel: number
+  leadMakesRoom: boolean
   levels: Record<PerfRole, number>
   master: number
   muted: Partial<Record<PerfRole, boolean>>
@@ -61,6 +64,8 @@ export function defaultLiveSettings(startMode: ModeKey = 'heat'): LiveSettings {
     noteLength: DEFAULT_NOTE_LENGTH,
     octaves: { ...NORMAL_OCTAVES },
     mutation: 0.25,
+    leadLevel: LEAD_FULL,
+    leadMakesRoom: true,
     levels: { ...DEFAULT_LEVELS },
     master: 0.8,
     muted: { texture: true },
@@ -250,6 +255,8 @@ export function applyLiveSettings(organism: LiveOrganism, s: LiveSettings): void
   engine.setBpm(s.bpm)
   engine.setDensity(s.density)
   engine.setNoteLength(s.noteLength)
+  engine.setLeadLevel(s.leadLevel)
+  engine.setLeadMakesRoom(s.leadMakesRoom)
   for (const part of OCTAVE_PARTS) engine.setOctave(part, s.octaves[part])
   engine.setMutationRate(s.mutation)
   for (const role of Object.keys(s.levels) as PerfRole[]) {

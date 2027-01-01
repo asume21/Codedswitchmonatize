@@ -98,6 +98,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
   const [noteLength, setNoteLength] = useLiveSetting('noteLength')
   const [octaves, setOctaves] = useLiveSetting('octaves')
   const [mutation, setMutation] = useLiveSetting('mutation')
+  const [leadLevel, setLeadLevel] = useLiveSetting('leadLevel')
+  const [leadMakesRoom, setLeadMakesRoom] = useLiveSetting('leadMakesRoom')
   const [levels, setLevels] = useLiveSetting('levels')
   const [master, setMaster] = useLiveSetting('master')
   const [muted, setMuted] = useLiveSetting('muted')
@@ -478,6 +480,24 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
     [safeEngine, whenSettled],
   )
 
+  const handleLeadLevelChange = useCallback(
+    (v: number) => {
+      setLeadLevel(v)
+      setActiveScene(null)
+      whenSettled('leadLevel', () => safeEngine.setLeadLevel(v))
+    },
+    [safeEngine, whenSettled],
+  )
+
+  const handleLeadMakesRoomChange = useCallback(
+    (on: boolean) => {
+      setLeadMakesRoom(on)
+      setActiveScene(null)
+      safeEngine.setLeadMakesRoom(on)
+    },
+    [safeEngine],
+  )
+
   const handleFxChange = useCallback(
     (key: 'reverb' | 'delay' | 'drive' | 'cutoff', v: number) => {
       setFx((prev) => {
@@ -505,6 +525,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
         noteLength: sc.noteLength,
         octaves: { ...sc.octaves },
         mutation: sc.mutation,
+        leadLevel: sc.leadLevel,
+        leadMakesRoom: sc.leadMakesRoom,
         levels: { ...sc.levels },
         master: sc.master,
         muted,
@@ -524,6 +546,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
       setNoteLength(next.noteLength)
       setOctaves(next.octaves)
       setMutation(next.mutation)
+      setLeadLevel(next.leadLevel)
+      setLeadMakesRoom(next.leadMakesRoom)
       setLevels(next.levels)
       setMaster(next.master)
       setFx(next.fx)
@@ -548,13 +572,15 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
         noteLength,
         octaves: { ...octaves },
         mutation,
+        leadLevel,
+        leadMakesRoom,
         levels: { ...levels },
         master,
         fx: { ...fx },
       })
       setActiveScene(index)
     },
-    [bpm, density, fx, levels, master, mode, mutation, noteLength, octaves, root, saveScene, scale, scenes, style, swing],
+    [bpm, density, fx, leadLevel, leadMakesRoom, levels, master, mode, mutation, noteLength, octaves, root, saveScene, scale, scenes, style, swing],
   )
 
   const handleConnectMidi = useCallback(async () => {
@@ -1210,6 +1236,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
             density={density}
             noteLength={noteLength}
             mutation={mutation}
+            leadLevel={leadLevel}
+            leadMakesRoom={leadMakesRoom}
             running={isRunning}
             fx={fx}
             scenes={scenes}
@@ -1223,6 +1251,8 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
             onDensityChange={handleDensityChange}
             onNoteLengthChange={handleNoteLengthChange}
             onMutationChange={handleMutationChange}
+            onLeadLevelChange={handleLeadLevelChange}
+            onLeadMakesRoomChange={handleLeadMakesRoomChange}
             onFxChange={handleFxChange}
             onRecallScene={handleRecallScene}
             onStoreScene={handleStoreScene}

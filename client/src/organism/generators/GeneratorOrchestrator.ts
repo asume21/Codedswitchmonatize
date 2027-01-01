@@ -1,5 +1,6 @@
 // Section 04 — Generator Orchestrator
 
+import { readLeadLevel } from '../../../../shared/leadLevel'
 import { readOctave, type OctavePart } from '@shared/partOctaves'
 import * as Tone from 'tone'
 import { DrumGenerator }    from './DrumGenerator'
@@ -1479,6 +1480,10 @@ export class GeneratorOrchestrator {
     this.chord.setPartAmount(amount)
     this.melody.setPartAmount(amount)
   }
+
+  /** The Lead slider, and whether the lead backs off while someone raps. */
+  setLeadLevel(level: number): void { this.melody.setLeadLevel(readLeadLevel(level)) }
+  setLeadMakesRoom(makesRoom: boolean): void { this.melody.setMakesRoom(makesRoom) }
 
   /** A part's octave slider: whole octaves, 0 is where the band puts it. */
   setPartOctaves(part: OctavePart, octaves: number): void {

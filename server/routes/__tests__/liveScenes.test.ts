@@ -25,7 +25,7 @@ async function call(userId: string | null, method: string, path = "", body?: unk
 
 const scene = {
   name: "Hook", mode: "heat", style: "metro-boomin", bpm: 142, root: 5, scale: "harmonicMinor",
-  swing: 0.1, density: 0.6, noteLength: 1, octaves: { bass: 1, chord: 0, melody: -1, texture: 0 }, mutation: 0.25,
+  swing: 0.1, density: 0.6, noteLength: 1, octaves: { bass: 1, chord: 0, melody: -1, texture: 0 }, mutation: 0.25, leadLevel: 4, leadMakesRoom: false,
   levels: { drum: 0.8, bass: 0.7, chord: 0.5, melody: 0.6, texture: 0.4 },
   master: 0.8, fx: { reverb: 0.3, delay: 0.2, drive: 0.2, cutoff: 1 },
 };
@@ -50,7 +50,7 @@ describe("/api/live-scenes", () => {
     for (const slot of ["4", "-1", "1.5", "__proto__", "0x1"]) expect((await call("alice", "PUT", `/${slot}`, scene)).status).toBe(400);
     for (const bad of [
       { name: "x".repeat(33) }, { name: "  " }, { style: "<img src=x>" }, { mode: "../heat" },
-      { bpm: 9999 }, { master: 40 }, { levels: { drum: 1 } }, { fx: null }, { octaves: { ...scene.octaves, bass: -40 } }, { octaves: { ...scene.octaves, melody: 0.5 } },
+      { bpm: 9999 }, { master: 40 }, { levels: { drum: 1 } }, { fx: null }, { leadLevel: 9 }, { leadLevel: 1.5 }, { leadMakesRoom: "<b>" }, { octaves: { ...scene.octaves, bass: -40 } }, { octaves: { ...scene.octaves, melody: 0.5 } },
     ]) expect((await call("alice", "PUT", "/0", { ...scene, ...bad })).status).toBe(400);
     await call("alice", "PUT", "/0", { ...scene, extra: "x".repeat(5000), levels: { ...scene.levels, evil: 1 } });
     expect((await call("alice", "GET")).body.scenes[0]).toEqual(scene);

@@ -1,4 +1,5 @@
 import React from 'react'
+import { LEAD_DEEP, LEAD_LEVELS } from '../../../../../shared/leadLevel'
 import { LIVE_TOKENS } from './liveTokens'
 import { LiveLeadRiff } from './LiveLeadRiff'
 import { LiveScenes } from './LiveScenes'
@@ -9,6 +10,8 @@ export interface LiveLowerBandProps {
   density: number
   noteLength: number
   mutation: number
+  leadLevel: number
+  leadMakesRoom: boolean
   running: boolean
   fx: { reverb: number; delay: number; drive: number; cutoff: number }
   scenes: readonly LiveScene[]
@@ -23,6 +26,8 @@ export interface LiveLowerBandProps {
   onDensityChange: (v: number) => void
   onNoteLengthChange: (v: number) => void
   onMutationChange: (v: number) => void
+  onLeadLevelChange: (v: number) => void
+  onLeadMakesRoomChange: (on: boolean) => void
   onFxChange: (key: 'reverb' | 'delay' | 'drive' | 'cutoff', v: number) => void
   onRecallScene: (index: number) => void
   onStoreScene: (index: number) => void
@@ -36,6 +41,8 @@ export function LiveLowerBand({
   density,
   noteLength,
   mutation,
+  leadLevel,
+  leadMakesRoom,
   running,
   fx,
   scenes,
@@ -49,6 +56,8 @@ export function LiveLowerBand({
   onDensityChange,
   onNoteLengthChange,
   onMutationChange,
+  onLeadLevelChange,
+  onLeadMakesRoomChange,
   onFxChange,
   onRecallScene,
   onStoreScene,
@@ -144,6 +153,37 @@ export function LiveLowerBand({
             />
           </label>
         ))}
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600 }}>
+            <span>Lead melody</span>
+            <span style={{ fontWeight: 500 }}>{LEAD_LEVELS[leadLevel]}</span>
+          </span>
+          <input
+            type="range"
+            aria-label="Lead melody"
+            aria-valuetext={LEAD_LEVELS[leadLevel]}
+            min={0}
+            max={LEAD_DEEP}
+            step={1}
+            value={leadLevel}
+            onChange={(e) => onLeadLevelChange(parseInt(e.target.value, 10))}
+            style={{ width: '100%', accentColor: LIVE_TOKENS.accent }}
+          />
+        </label>
+        <button
+          type="button"
+          aria-pressed={leadMakesRoom}
+          onClick={() => onLeadMakesRoomChange(!leadMakesRoom)}
+          title="Needs Band listens, so the band can hear you"
+          style={{
+            ...btnStyle,
+            background: leadMakesRoom ? LIVE_TOKENS.ink : 'transparent',
+            color: leadMakesRoom ? LIVE_TOKENS.onFill : LIVE_TOKENS.ink,
+          }}
+        >
+          Lead backs off when I rap
+        </button>
 
         <LiveLeadRiff running={running} />
       </div>

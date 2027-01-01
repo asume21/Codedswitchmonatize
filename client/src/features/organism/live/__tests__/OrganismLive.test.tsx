@@ -89,6 +89,8 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setLiveSwing: vi.fn(),
       setDensityAmount: vi.fn(),
       setNoteLength: vi.fn(),
+      setLeadLevel: vi.fn(),
+      setLeadMakesRoom: vi.fn(),
       setPartOctaves: vi.fn(),
       fromTheTop: vi.fn(),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
@@ -262,6 +264,26 @@ describe('OrganismLive surface (Task 4)', () => {
       expect(setDensityAmount.mock.calls).toEqual([[0.4]])
       expect(setNoteLength.mock.calls).toEqual([[0.4]])
       expect(mockOrganism.setHatDensity).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the Lead slider names its level, and the back-off switch reaches the band', () => {
+    vi.useFakeTimers()
+    try {
+      render(<OrganismLive />)
+      const slider = screen.getByLabelText('Lead melody')
+      expect(slider.getAttribute('aria-valuetext')).toBe('Full lead')
+      fireEvent.change(slider, { target: { value: '1' } })
+      expect(slider.getAttribute('aria-valuetext')).toBe('Touches')
+      vi.advanceTimersByTime(250)
+      expect(mockOrganism.orchestrator.setLeadLevel).toHaveBeenLastCalledWith(1)
+      const room = screen.getByRole('button', { name: 'Lead backs off when I rap' })
+      expect(room.getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(room)
+      expect(room.getAttribute('aria-pressed')).toBe('false')
+      expect(mockOrganism.orchestrator.setLeadMakesRoom).toHaveBeenLastCalledWith(false)
     } finally {
       vi.useRealTimers()
     }

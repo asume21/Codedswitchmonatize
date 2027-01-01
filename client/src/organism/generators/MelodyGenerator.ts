@@ -49,6 +49,8 @@ import { buildFreeplayMelodyNotes, clearMelodyMotifs } from './freeplay/MelodyIm
 import { extractBusySlots16ths, getSessionSalt, hashString, mulberry32, swungTime } from './freeplay/utils'
 import { slotsToDur } from './freeplay/score'
 import { RIFF_BARS, RIFF_FORM_BARS, developRiff } from './freeplay/riffForm'
+import { deepenLead, harmoniseLead, riffLoopsFor, thinLead } from './freeplay/leadLevel'
+import { LEAD_DEEP, LEAD_FULL, LEAD_OFF } from '../../../../shared/leadLevel'
 import {
   getPerformerExpressionConfig,
   isSustainedPitch,
@@ -699,6 +701,7 @@ export class MelodyGenerator extends GeneratorBase {
    * the comp. Never throws — a not-ready voice just drops the lick.
    */
   triggerAnswerLick(time: number, velocity: number): void {
+    if (this.leadLevel === LEAD_OFF) return
     const tones = getConductor().chordTones()   // MIDI, ~octave 4
     if (tones.length === 0) return
     const voice = this.getActiveVoice()
@@ -815,7 +818,9 @@ export class MelodyGenerator extends GeneratorBase {
     // voice energy — the drums and space ARE the arrangement in those sections.
     const newBehavior = this.sectionBehavior !== null
       ? this.sectionBehavior
-      : getMelodyBehavior(physics.mode, physics.voiceActive, organism.flowDepth)
+      : this.makesRoom
+        ? getMelodyBehavior(physics.mode, physics.voiceActive, organism.flowDepth)
+        : MelodyBehavior.Lead
 
     let shouldRebuild = false
     if (newBehavior !== this.currentBehavior) {
@@ -1163,13 +1168,19 @@ export class MelodyGenerator extends GeneratorBase {
     const loopBars = playsForm ? RIFF_FORM_BARS : phraseBars
 
     this.part = this.createLivePart((time, event) => {
-      const presenceDuck = Math.max(0.3, 1 - this.currentPresence * 0.5)
+      const presenceDuck = this.makesRoom ? Math.max(0.3, 1 - this.currentPresence * 0.5) : 1
       const voice = this.getActiveVoice()
       // Touch (see buildHumanizeTemplate): the seeded per-slot scale is applied
       // below once sixteenthPos is known — a lead played at one uniform velocity
       // is the clearest "beginner" tell there is.
       const baseVel = event.vel * presenceDuck
       const fitted = this.fitToChord(event.note, event.dur, time)
+      // Settling on the chord can push the two voices together; closer than a third is a clash, not a harmony.
+      if (event.under !== undefined) {
+        const lead = noteToMidi(this.fitToChord(event.under, event.dur, time))
+        const harmony = noteToMidi(fitted)
+        if (lead == null || harmony == null || lead - harmony < 3) return
+      }
       const playableNote = this.currentPerformer
         ? conformNoteToInstrument(fitted, this.currentPerformer)
         : fitted
@@ -1251,7 +1262,15 @@ export class MelodyGenerator extends GeneratorBase {
         return midi == null ? pitch : midiToNote(
           snapNoteToScale(midi + 3, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones, 'up') as number)
       }
-      return setNoteLength(setPartAmount((playsForm ? developRiff(played, third, this.riffLoops) : played).map((n) => ({
+      // A third under the lead, or a fourth where the scale has no third there.
+      const thirdBelow = (pitch: string) => {
+        const midi = noteToMidi(pitch)
+        const under = midi == null ? undefined : [3, 4, 5].map((d) => midi - d).find((m) =>
+          snapNoteToScale(m, this.rootPitchClass, this.currentScale, this.pitchOffsetSemitones) === m)
+        return under === undefined ? pitch : midiToNote(under)
+      }
+      const riffLoops = riffLoopsFor(this.leadLevel, this.riffLoops)
+      const amount = setPartAmount((playsForm ? developRiff(played, third, riffLoops) : played).map((n) => ({
         flourish: n.flourish,
         time: quantizeGridTime(n.time, loopBars),
         note: n.pitch,
@@ -1259,7 +1278,17 @@ export class MelodyGenerator extends GeneratorBase {
         vel: n.velocity,
         microShift: n.microShift,
         art: n.art,
-      })), this.partAmount, sixteenthsOf, false), this.noteLength, sixteenthsOf, this.barsPerChord, false)
+        under: undefined as string | undefined,
+      })), this.partAmount, sixteenthsOf, false)
+      const deep = this.leadLevel === LEAD_DEEP
+      const level = deep
+        ? deepenLead(amount, sixteenthsOf, loopBars, {
+            slides: this.currentPerformer?.family !== 'plucked', // a pluck cannot slide; it would misfire
+            climb: playsForm && riffLoops > 0 ? third : null,
+          })
+        : thinLead(amount, this.leadLevel)
+      const lasting = setNoteLength(level, this.noteLength, sixteenthsOf, this.barsPerChord, false)
+      return deep ? harmoniseLead(lasting, sixteenthsOf, thirdBelow) : lasting
     })())
 
     this.part.loop    = true
@@ -1409,6 +1438,18 @@ export class MelodyGenerator extends GeneratorBase {
     this.phraseDirty = true
   }
   private octaves = 0
+
+  /** The Lead slider (shared/leadLevel.ts): how much of the riff is played. */
+  setLeadLevel(level: number): void {
+    if (level === this.leadLevel) return
+    this.leadLevel = level
+    this.phraseDirty = true
+  }
+  private leadLevel = LEAD_FULL as number
+
+  /** Whether the lead thins out and ducks while someone raps. */
+  setMakesRoom(makesRoom: boolean): void { this.makesRoom = makesRoom }
+  private makesRoom = true
 
   /** The Note length slider (0..1, as written in the middle). See noteLength.ts. */
   setNoteLength(amount: number, barsPerChord: number): void {
