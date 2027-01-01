@@ -76,6 +76,8 @@ import { DrumInstrument, type DrumHit } from '../../organism/generators/types'
 import { humanize } from '../../organism/generators/groove'
 import { OState }                from '../../organism/state/types'
 import * as Tone from 'tone'
+import { keepPlaying } from '../../lib/keepPlaying'
+import { peekAudioContext } from '../../lib/audioContext'
 import { useStudioStore } from '../../stores/useStudioStore'
 import type { MusicalKey, KeyMode } from '../../stores/useStudioStore'
 import { exportToMidi } from '../../organism/session/MidiExporter'
@@ -1106,6 +1108,13 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     document.addEventListener('visibilitychange', handleVisible)
     return () => document.removeEventListener('visibilitychange', handleVisible)
   }, [])
+
+  // Phones pause the sound when the mic opens, and sleep when nobody touches them.
+  const playing = isRunning || isRecording
+  useEffect(() => {
+    const ctx = playing ? peekAudioContext() : null
+    return ctx ? keepPlaying(ctx) : undefined
+  }, [playing])
 
   // Diagnostic — exposes a live snapshot of generator/transport/conductor
   // state on window.__orgDebug() so the user can paste runtime data from the
