@@ -107,19 +107,41 @@ describe('playing', () => {
 });
 
 describe('knobs', () => {
-  const turn = (cc: number, value: number) => readKnob({ type: 'cc', cc, value, channel: 0 });
+  const turn = (cc: number, value: number, channel = 0) => readKnob({ type: 'cc', cc, value, channel });
+  beforeEach(() => useMidiLearn.setState({ mapping: {}, learning: null }));
   it('learns a knob, moves the target, and gives each knob one job', () => {
     learnKnob('band-drum');
     expect(turn(20, 64)).toBeNull();
     expect(turn(20, 127)).toEqual({ target: 'band-drum', value: 1 });
     learnKnob('reverb'); turn(20, 5);
-    expect(useMidiLearn.getState().mapping).toEqual({ reverb: 20 });
-    expect(localStorage.getItem('midi-custom-mappings')).toBe('{"reverb":20}');
+    expect(useMidiLearn.getState().mapping).toEqual({ reverb: 148 }); // knob 20 on channel 1
+    expect(localStorage.getItem('midi-custom-mappings')).toBe('{"reverb":148}');
     forgetKnob('reverb');
     expect(turn(20, 9)).toBeNull();
   });
+  it('a knob that only wobbles is not the one you meant', () => {
+    learnKnob('band-drum'); turn(30, 60); turn(30, 64);
+    learnKnob('band-bass');
+    turn(30, 65); turn(30, 64); // the knob just let go of, still settling
+    expect(useMidiLearn.getState().learning).toBe('band-bass');
+    turn(31, 10);
+    expect(turn(30, 127)).toEqual({ target: 'band-drum', value: 1 });
+    expect(turn(31, 127)).toEqual({ target: 'band-bass', value: 1 });
+    learnKnob('reverb'); turn(30, 90); // really turned: it changes jobs
+    expect(turn(30, 127)).toEqual({ target: 'reverb', value: 1 });
+  });
+  it('tells apart knobs that share a number on different channels', () => {
+    learnKnob('band-drum'); turn(7, 10, 0);
+    learnKnob('band-bass'); turn(7, 10, 1);
+    expect(turn(7, 127, 0)).toEqual({ target: 'band-drum', value: 1 });
+    expect(turn(7, 127, 1)).toEqual({ target: 'band-bass', value: 1 });
+  });
+  it('a knob saved before channels counted still works, on any channel', () => {
+    useMidiLearn.setState({ mapping: readMapping({ swing: 20 }) });
+    expect(turn(20, 127, 4)).toEqual({ target: 'swing', value: 1 });
+  });
   it('trusts nothing it finds saved', () => {
     expect(readMapping([{ cc: 7, parameter: 'volume' }])).toEqual({}); // the old format
-    expect(readMapping({ __proto__: 1, constructor: 5, density: '7', swing: 500, reverb: 1.5, 'mix-1': 7, 'mix-2': 7 })).toEqual({ 'mix-1': 7 });
+    expect(readMapping({ __proto__: 1, constructor: 5, density: '7', swing: 5000, reverb: 1.5, 'mix-1': 7, 'mix-2': 7 })).toEqual({ 'mix-1': 7 });
   });
 });

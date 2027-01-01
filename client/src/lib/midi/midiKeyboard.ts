@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { getAudioContext } from '@/lib/audioContext';
 import { realisticAudio } from '@/lib/realisticAudio';
 import { connectMidiIfAllowed, noteNameOf, onMidi, type MidiEvent } from './midiInput';
-import { isKnobMapped } from './midiLearn';
+import { isKnobMapped, knobId } from './midiLearn';
 
 export interface MidiSettings {
   currentInstrument: string;
@@ -35,8 +35,8 @@ interface MidiKeyboard {
   /** The pads (channel 10) hit so far, newest last, and the ones down now. */
   pads: readonly number[];
   activePads: ReadonlySet<number>;
-  /** The knob or slider moved last. */
-  lastKnob: { cc: number; value: number } | null;
+  /** The knob or slider moved last, and where each one is, by knobId. */
+  lastKnob: { id: number; value: number } | null;
   knobs: Readonly<Record<number, number>>;
   /** While the Beat Lab is up, it plays the notes as drums. */
   drumMode: boolean;
@@ -170,8 +170,8 @@ function hear(event: MidiEvent): void {
       }
       return;
     case 'cc':
-      useMidiKeyboard.setState({ lastKnob: { cc: event.cc, value: event.value }, knobs: { ...knobs, [event.cc]: event.value } });
-      if (isKnobMapped(event.cc)) return; // it has a job already
+      useMidiKeyboard.setState({ lastKnob: { id: knobId(event), value: event.value }, knobs: { ...knobs, [event.cc]: event.value, [knobId(event)]: event.value } });
+      if (isKnobMapped(event)) return; // it has a job already
       if (event.cc === 64 && settings.sustain) {
         if (event.value >= 64) pedalDown = true;
         else liftPedal();

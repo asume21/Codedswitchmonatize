@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { useInstrumentOptional } from '@/contexts/InstrumentContext';
 import { connectMidi, midiNoteName, useMidiDevices } from '@/lib/midi/midiInput';
 import { changeMidiSettings, useMidiKeyboard } from '@/lib/midi/midiKeyboard';
-import { MIDI_TARGETS, forgetKnob, learnKnob, useMidiLearn } from '@/lib/midi/midiLearn';
+import { MIDI_TARGETS, forgetKnob, knobName, learnKnob, useMidiLearn } from '@/lib/midi/midiLearn';
 import { cn } from '@/lib/utils';
 import { AVAILABLE_INSTRUMENTS } from '../types/pianoRollTypes';
 
@@ -107,7 +107,7 @@ function KnobJobs() {
       <p className="text-sm text-muted-foreground" role="status">
         {learning
           ? `Now turn the knob you want for ${MIDI_TARGETS.find((t) => t.id === learning)?.label}.`
-          : lastKnob ? `Last moved: knob ${lastKnob.cc} at ${Math.round((lastKnob.value / 127) * 100)}%.`
+          : lastKnob ? `Last moved: ${knobName(lastKnob.id)}, at ${Math.round((lastKnob.value / 127) * 100)}%.`
           : 'Press Learn, then turn a knob on your keyboard.'}
       </p>
       {(['The band', 'MIX'] as const).map((group) => (
@@ -115,16 +115,16 @@ function KnobJobs() {
           <h3 className="text-xs uppercase tracking-wider text-muted-foreground mb-1">{group}</h3>
           <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
             {MIDI_TARGETS.filter((t) => t.group === group).map(({ id, label }) => {
-              const cc = mapping[id];
+              const knob = mapping[id];
               return (
                 <div key={id} className="flex items-center gap-2 text-sm h-9">
                   <span className="w-24 shrink-0">{label}</span>
                   <div className="flex-1 h-1.5 rounded bg-muted overflow-hidden">
-                    {cc !== undefined && <div className="h-full bg-cyan-500" style={{ width: `${((knobs[cc] ?? 0) / 127) * 100}%` }} />}
+                    {knob !== undefined && <div className="h-full bg-cyan-500" style={{ width: `${((knobs[knob] ?? 0) / 127) * 100}%` }} />}
                   </div>
-                  {cc !== undefined && (
+                  {knob !== undefined && (
                     <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => forgetKnob(id)} aria-label={`Remove the knob from ${label}`}>
-                      Knob {cc} ✕
+                      {knobName(knob)} ✕
                     </button>
                   )}
                   <Button size="sm" variant={learning === id ? 'default' : 'outline'} className="h-7" onClick={() => learnKnob(learning === id ? null : id)} aria-label={learning === id ? 'Stop waiting' : `Learn ${label}`}>
