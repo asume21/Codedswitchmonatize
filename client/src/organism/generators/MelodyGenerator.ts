@@ -2,6 +2,7 @@
 
 import * as Tone from 'tone'
 import { GeneratorBase }      from './GeneratorBase'
+import { HeldVoice } from './HeldVoice'
 import { VoiceGate } from './VoiceGate'
 import { GeneratorName, MelodyBehavior } from './types'
 import type { ScheduledNote } from './types'
@@ -755,12 +756,20 @@ export class MelodyGenerator extends GeneratorBase {
     }
 
     const oldSynth = this.synth
-    try {
-      oldSynth.volume.cancelScheduledValues(Tone.now())
-      oldSynth.releaseAll()
-      oldSynth.disconnect()
-      this.standIn?.releaseAll()
-    } catch { /* */ }
+    const nextReady = this.samplerCache.get(voiceKey)?.isLoaded === true
+    // What is sounding now goes on until the new instrument has loaded.
+    const sounding = nextReady ? null
+      : this.isSamplerReady() && this.currentVoiceKey ? oldSynth as LoadableSampler
+      : this.standIn?.isLoaded ? this.standIn : null
+    if (nextReady) this.held.letGo(true)
+    if (sounding !== oldSynth) {
+      try {
+        oldSynth.volume.cancelScheduledValues(Tone.now())
+        oldSynth.releaseAll()
+        oldSynth.disconnect()
+        if (sounding !== this.standIn) this.standIn?.releaseAll()
+      } catch { /* */ }
+    }
     // Dispose the previous voice only if it is NOT a cached sampler we keep
     // alive for reuse (the initial default PolySynth is not cached → disposed).
     const oldIsCached = this.samplerCache.get(this.currentVoiceKey ?? '') === oldSynth
@@ -793,6 +802,13 @@ export class MelodyGenerator extends GeneratorBase {
     this.synth = voice
     this.currentVoiceKey = voiceKey
     this.synth.connect(this.vibrato)
+    if (!voice.isLoaded) {
+      this.held.keep(sounding, () => {
+        // Cached voices live on; one that is in use again stays plugged in.
+        if (!sounding || sounding === this.synth || sounding === this.standIn || sounding === this.held.voice) return
+        try { sounding.disconnect() } catch { /* */ }
+      }, voice)
+    }
 
     if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
       console.debug(`Melody performer: ${performer.name} [${voiceKey}]`)
@@ -901,7 +917,7 @@ export class MelodyGenerator extends GeneratorBase {
       performerName: this.currentVoiceName,
       voiceKey: this.currentVoiceKey,
       samplerLoaded: this.isSamplerReady(),
-      source: this.isSamplerReady() ? this.currentVoiceKey : this.standIn?.isLoaded ? 'stand-in' : 'fm-fallback',
+      source: this.isSamplerReady() ? this.currentVoiceKey : this.standIn?.isLoaded ? 'stand-in' : this.held.voice ? 'previous' : (this.synth as LoadableSampler).gaveUp ? 'fm-fallback' : 'loading',
       explicit: this.explicitPerformerId,
       featured: this.isSoloMode,
     }
@@ -1834,6 +1850,7 @@ export class MelodyGenerator extends GeneratorBase {
       this.synth.volume.cancelScheduledValues(Tone.now())
       this.synth.releaseAll()
       this.standIn?.releaseAll()
+      this.held.releaseAll()
     } catch { /* */ }
   }
 
@@ -1854,11 +1871,15 @@ export class MelodyGenerator extends GeneratorBase {
 
   /** The bundled version of the same instrument, while the real one loads. */
   private standIn: LoadableSampler | null = null
+  private held = new HeldVoice<LoadableSampler>()
 
   /** The loaded sampler, its stand-in, or the backup synth plugged in for this note. */
   private getActiveVoice(): Tone.PolySynth | LoadableSampler {
     if (this.isSamplerReady()) return this.synth
     if (this.standIn?.isLoaded) return this.standIn
+    if (this.held.voice) return this.held.voice
+    // Still on its way: a missing note is better than the wrong instrument.
+    if (!(this.synth as LoadableSampler).gaveUp) return this.fallbackSynth
     // Longer than any lead note plus its release (two bars at 60 BPM is 8 s).
     this.fallbackGate.open(Tone.now() + 12)
     return this.fallbackSynth

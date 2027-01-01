@@ -12,6 +12,7 @@ import { logPart } from './partLog'
 import { shiftChord } from './shiftChord'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }  from './GeneratorBase'
+import { HeldVoice } from './HeldVoice'
 import { VoiceGate } from './VoiceGate'
 import { GeneratorName }  from './types'
 import type { PhysicsState }  from '../physics/types'
@@ -283,38 +284,10 @@ export class ChordGenerator extends GeneratorBase {
       return
     }
 
-    if (this.pendingSynthDispose) {
-      clearTimeout(this.pendingSynthDispose)
-      this.pendingSynthDispose = null
-      if (this.pendingOldSynth) {
-        try { this.pendingOldSynth.disconnect() } catch { /* */ }
-        try { this.pendingOldSynth.dispose() } catch { /* */ }
-        this.pendingOldSynth = null
-      }
-    }
-
-    const oldSynth = this.synth
-    try {
-      oldSynth.volume.cancelScheduledValues(Tone.now())
-      oldSynth.releaseAll()
-      oldSynth.disconnect()
-    } catch { /* */ }
-    this.pendingOldSynth = oldSynth
-    this.pendingSynthDispose = setTimeout(() => {
-      try { oldSynth.dispose() } catch { /* */ }
-      this.pendingOldSynth = null
-      this.pendingSynthDispose = null
-    }, 100)
-
-    this.synth = createMultisampleSampler(noteUrls, { attack: 0.01, release: 0.6 }, -8)
-    this.synth.connect(this.chorus)
-    this.dropStandIn()
+    this.takeOver(createMultisampleSampler(noteUrls, { attack: 0.01, release: 0.6 }, -8))
     this.multisampleActive = true
   }
 
-  // Tracked synth dispose timer
-  private pendingSynthDispose: ReturnType<typeof setTimeout> | null = null
-  private pendingOldSynth: Tone.PolySynth | LoadableSampler | null = null
   private lastOutputGain:   number = 0
 
   // ─── Dynamic Global Voices ──────────────────────────────────
@@ -1158,38 +1131,12 @@ export class ChordGenerator extends GeneratorBase {
       this.lastModeForTechnique = mode
     }
 
-    if (this.pendingSynthDispose) {
-      clearTimeout(this.pendingSynthDispose)
-      this.pendingSynthDispose = null
-      if (this.pendingOldSynth) {
-        try { this.pendingOldSynth.disconnect() } catch { /* */ }
-        try { this.pendingOldSynth.dispose() } catch { /* */ }
-        this.pendingOldSynth = null
-      }
-    }
-
-    const oldSynth = this.synth
-    try {
-      oldSynth.volume.cancelScheduledValues(Tone.now())
-      oldSynth.releaseAll()
-      oldSynth.disconnect()
-    } catch { /* */ }
-
-    this.pendingOldSynth = oldSynth
-    this.pendingSynthDispose = setTimeout(() => {
-      try { oldSynth.dispose() } catch { /* */ }
-      this.pendingOldSynth = null
-      this.pendingSynthDispose = null
-    }, 100)
-
     // Prefer the real recorded multisample (e.g. Sonatina strings) over the thin
     // GM soundfont when it's available on disk; GM is the graceful fallback.
     const realNotes = getRealInstrumentNotes(performer)
-    this.synth = realNotes
+    this.takeOver(realNotes
       ? createMultisampleSampler(realNotes, performer.envelope, performer.volume + (performer.realTrimDb ?? 0))
-      : createSoundfontSampler(performer.samplerPreset, performer.envelope, performer.volume)
-    this.synth.connect(this.chorus)
-    this.dropStandIn()
+      : createSoundfontSampler(performer.samplerPreset, performer.envelope, performer.volume))
     if (realNotes) {
       this.standIn = createStandIn(performer, performer.volume)
       this.standIn?.connect(this.chorus)
@@ -1215,6 +1162,7 @@ export class ChordGenerator extends GeneratorBase {
       this.synth.volume.cancelScheduledValues(Tone.now())
       this.synth.releaseAll()
       this.standIn?.releaseAll()
+      this.held.releaseAll()
     } catch { /* */ }
   }
 
@@ -1245,15 +1193,31 @@ export class ChordGenerator extends GeneratorBase {
 
   /** The bundled version of the same instrument, while the real one loads. */
   private standIn: LoadableSampler | null = null
-  private dropStandIn(): void {
-    try { this.standIn?.dispose() } catch { /* */ }
+  private held = new HeldVoice<LoadableSampler>()
+
+  /** What is sounding now goes on until the new instrument has loaded. */
+  private takeOver(next: LoadableSampler): void {
+    const oldSynth = this.synth
+    const oldStandIn = this.standIn
+    const sounding = this.isSamplerReady() ? oldSynth as LoadableSampler : oldStandIn?.isLoaded ? oldStandIn : null
+    for (const voice of [oldSynth, oldStandIn]) {
+      if (!voice || voice === sounding) continue
+      try { voice.releaseAll(); voice.disconnect() } catch { /* */ }
+      setTimeout(() => { try { voice.dispose() } catch { /* */ } }, 100)
+    }
     this.standIn = null
+    this.synth = next
+    next.connect(this.chorus)
+    this.held.keep(sounding, () => { try { sounding?.dispose() } catch { /* */ } }, next)
   }
 
   /** The loaded sampler, its stand-in, or the backup synth plugged in for this note. */
   private getActiveVoice(): Tone.PolySynth | LoadableSampler {
     if (this.isSamplerReady()) return this.synth
     if (this.standIn?.isLoaded) return this.standIn
+    if (this.held.voice) return this.held.voice
+    // Still on its way: a missing chord is better than the wrong instrument.
+    if (!(this.synth as LoadableSampler).gaveUp) return this.fallbackSynth
     // Longer than any chord plus its 2 s release (four bars at 60 BPM is 16 s).
     this.fallbackGate.open(Tone.now() + 20)
     return this.fallbackSynth
@@ -1268,17 +1232,9 @@ export class ChordGenerator extends GeneratorBase {
     this.stopPart()
     this.unsubscribeConductor?.()
     this.unsubscribeConductor = null
-    if (this.pendingSynthDispose) {
-      clearTimeout(this.pendingSynthDispose)
-      this.pendingSynthDispose = null
-    }
-    if (this.pendingOldSynth) {
-      try { this.pendingOldSynth.disconnect() } catch { /* */ }
-      try { this.pendingOldSynth.dispose() } catch { /* */ }
-      this.pendingOldSynth = null
-    }
     this.synth.dispose()
-    this.dropStandIn()
+    try { this.standIn?.dispose() } catch { /* */ }
+    this.held.letGo(true)
     this.fallbackGate.dispose()
     this.fallbackSynth.dispose()
     this.chorus.dispose()

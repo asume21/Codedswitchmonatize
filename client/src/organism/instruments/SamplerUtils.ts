@@ -47,6 +47,8 @@ function resolveSelfHostedInstrument(instrumentName: string): string {
 /** Extended Sampler type with loading state tracking */
 export type LoadableSampler = Tone.Sampler & {
   isLoaded: boolean;
+  /** It failed to load, or took too long: only now may a plain backup sound play. */
+  gaveUp?: boolean;
   loadedPromise: Promise<void>;
   /** Seconds the shortest recording can hold a note. Unset until loaded. */
   ringSec?: number;
@@ -79,6 +81,8 @@ export function softenSampleEnd(channels: Float32Array[], sampleRate: number): n
 const RETRY_MS = [0, 1_000, 4_000, 15_000];
 /** From this try on, an instrument plays with the recordings it has. */
 const SETTLE_TRY = 2;
+/** A download that hangs must not leave a part silent. */
+const GIVE_UP_MS = 15_000;
 /** An hour of trying: by then the page has bigger problems. */
 const MAX_TRIES = 240;
 /** Spread over the keys, half the recordings still sound like the instrument. */
@@ -125,6 +129,7 @@ async function fillSampler(
       console.error(`💥 ${what}: ${missing.length} of ${total} recordings would not load, still trying`);
       warnSoundFailed(what);
     }
+    if (attempt >= SETTLE_TRY && !sampler.isLoaded) sampler.gaveUp = true;
     if (sampler.isLoaded || attempt >= SETTLE_TRY) settled();
   }
   settled();
@@ -135,6 +140,7 @@ function createSampler(
 ): LoadableSampler {
   const sampler = new Tone.Sampler({ urls: {}, attack: envelope.attack, release: envelope.release, volume }) as LoadableSampler;
   sampler.isLoaded = false;
+  setTimeout(() => { if (!sampler.isLoaded) sampler.gaveUp = true; }, GIVE_UP_MS);
   sampler.loadedPromise = new Promise<void>((resolve) => { void fillSampler(sampler, urls, what, resolve, onLoad); });
   return sampler;
 }

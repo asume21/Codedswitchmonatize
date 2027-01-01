@@ -2,6 +2,7 @@
 
 import type { NoteSlide } from '../performance/noteSound'
 import * as Tone from 'tone'
+import { HeldVoice } from './HeldVoice'
 import { VoiceGate } from './VoiceGate'
 import type { LoopClip } from '@shared/loopPack'
 import { GeneratorBase }      from './GeneratorBase'
@@ -105,8 +106,7 @@ export class BassGenerator extends GeneratorBase {
   private lastFilterCutoff: number = 350
   private lastOutputGain: number = 0
 
-  private pendingSynthDispose: ReturnType<typeof setTimeout> | null = null
-  private pendingOldSynth: Tone.MonoSynth | LoadableSampler | null = null
+  private held = new HeldVoice<(Tone.MonoSynth | LoadableSampler) & { releaseAll?: () => unknown }>()
   // Fallback synth used while a CDN sampler is loading
   private fallbackSynth: Tone.MonoSynth
 
@@ -530,33 +530,24 @@ export class BassGenerator extends GeneratorBase {
       return
     }
 
-    if (this.pendingSynthDispose) {
-      clearTimeout(this.pendingSynthDispose)
-      this.pendingSynthDispose = null
-      if (this.pendingOldSynth) {
-        try { this.pendingOldSynth.disconnect() } catch { /* */ }
-        try { this.pendingOldSynth.dispose() } catch { /* */ }
-        this.pendingOldSynth = null
+    const oldSynth = this.synth
+    // What is sounding now goes on until the new bass has loaded.
+    const sounding = this.currentVoiceKey && this.isSamplerReady() ? oldSynth : null
+    const drop = () => {
+      try { if (oldSynth instanceof Tone.MonoSynth) oldSynth.triggerRelease(); else oldSynth.releaseAll() } catch { /* */ }
+      try { oldSynth.disconnect() } catch { /* */ }
+      setTimeout(() => { try { oldSynth.dispose() } catch { /* */ } }, 100)
+    }
+    const hand = () => {
+      const next = this.synth as LoadableSampler
+      if (this.isCurrentVoiceSampler && !next.isLoaded) {
+        if (!sounding) drop()
+        this.held.keep(sounding, drop, next)
+      } else {
+        this.held.letGo(true)
+        drop()
       }
     }
-
-    const oldSynth = this.synth
-    try {
-      oldSynth.volume.cancelScheduledValues(Tone.now())
-      if (oldSynth instanceof Tone.MonoSynth) {
-         oldSynth.triggerRelease()
-      } else {
-         oldSynth.releaseAll()
-      }
-      oldSynth.disconnect()
-    } catch { /* */ }
-
-    this.pendingOldSynth = oldSynth
-    this.pendingSynthDispose = setTimeout(() => {
-      try { oldSynth.dispose() } catch { /* */ }
-      this.pendingOldSynth = null
-      this.pendingSynthDispose = null
-    }, 100)
 
     // Each actual voice switch invalidates any in-flight async 808 load.
     this.voiceGeneration++
@@ -607,6 +598,7 @@ export class BassGenerator extends GeneratorBase {
       this.use808Active = true
       this.currentVoiceKey = nextVoiceKey
 
+      hand()
       // Kick off the real 808 sampler load. If the kit has no bass808 sample or
       // the fetch fails, the synth 808 above remains the active voice.
       this.loadReal808Sampler(this.voiceGeneration)
@@ -636,6 +628,7 @@ export class BassGenerator extends GeneratorBase {
       this.synth = neumannSynth
     }
     this.currentVoiceKey = nextVoiceKey
+    hand()
     this.distortion.wet.rampTo(performer.id === 'bass-synth' ? 0.12 : 0, 0.1)
 
     if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
@@ -1121,6 +1114,9 @@ export class BassGenerator extends GeneratorBase {
   private getActiveVoice(): Tone.MonoSynth | LoadableSampler | Real808BassSampler {
     if (this.use808Active && this.real808Sampler?.isLoaded()) return this.real808Sampler
     if (this.isSamplerReady()) return this.synth
+    if (this.held.voice) return this.held.voice
+    // Still on its way: a missing note is better than the wrong instrument.
+    if (!(this.synth as LoadableSampler).gaveUp) return this.fallbackSynth
     // Longer than any bass note (two bars at 60 BPM is 8 s).
     this.fallbackGate.open(Tone.now() + 12)
     return this.fallbackSynth
@@ -1133,15 +1129,7 @@ export class BassGenerator extends GeneratorBase {
       this.unsubscribeConductor()
       this.unsubscribeConductor = null
     }
-    if (this.pendingSynthDispose) {
-      clearTimeout(this.pendingSynthDispose)
-      this.pendingSynthDispose = null
-    }
-    if (this.pendingOldSynth) {
-      try { this.pendingOldSynth.disconnect() } catch { /* */ }
-      try { this.pendingOldSynth.dispose() } catch { /* */ }
-      this.pendingOldSynth = null
-    }
+    this.held.letGo(true)
     this.lfo.dispose()
     this.lfoGain.dispose()
     this.synth.dispose()

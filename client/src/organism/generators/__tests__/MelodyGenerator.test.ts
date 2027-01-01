@@ -418,14 +418,19 @@ describe('MelodyGenerator', () => {
     chordTonesSpy.mockRestore()
   })
 
-  it('plugs the backup synth in only while the sampler is still loading', () => {
-    const inner = gen as unknown as { synth: { isLoaded?: boolean }; fallbackGate: { isOpen: boolean } }
+  it('plays the plain backup sound only when the instrument failed to load', () => {
+    const inner = gen as unknown as { synth: { isLoaded?: boolean; gaveUp?: boolean }; fallbackGate: { isOpen: boolean } }
     const spy = vi.spyOn(getConductor(), 'chordTones').mockReturnValue([60, 64, 67])
     inner.synth = { triggerAttackRelease: vi.fn(), isLoaded: true } as never
     gen.triggerAnswerLick(10, 0.8)
     expect(inner.fallbackGate.isOpen).toBe(false)
 
+    // Still loading: wait for the real instrument.
     inner.synth.isLoaded = false
+    gen.triggerAnswerLick(10, 0.8)
+    expect(inner.fallbackGate.isOpen).toBe(false)
+
+    inner.synth.gaveUp = true
     gen.triggerAnswerLick(10, 0.8)
     expect(inner.fallbackGate.isOpen).toBe(true)
     spy.mockRestore()

@@ -63,15 +63,20 @@ describe('ChordGenerator (Phase 4 — passive Conductor reader)', () => {
     expect(mockPartStart).toHaveBeenCalledTimes(1)
   })
 
-  it('plugs the backup synth in only while the sampler is still loading', () => {
+  it('plays the plain backup sound only when the instrument failed to load', () => {
     const gen = new ChordGenerator()
-    const inner = gen as unknown as { synth: { isLoaded?: boolean }; fallbackGate: { isOpen: boolean } }
+    const inner = gen as unknown as { synth: { isLoaded?: boolean; gaveUp?: boolean }; fallbackGate: { isOpen: boolean } }
     expect(getConductor().currentVoicing().inner.length).toBeGreaterThan(0)
     inner.synth = { triggerAttackRelease: vi.fn(), isLoaded: true, dispose: vi.fn() } as never
     gen.triggerAnswerStab(10, 0.8)
     expect(inner.fallbackGate.isOpen).toBe(false)
 
+    // Still loading: wait for the real instrument.
     inner.synth.isLoaded = false
+    gen.triggerAnswerStab(10, 0.8)
+    expect(inner.fallbackGate.isOpen).toBe(false)
+
+    inner.synth.gaveUp = true
     gen.triggerAnswerStab(10, 0.8)
     expect(inner.fallbackGate.isOpen).toBe(true)
     gen.dispose()

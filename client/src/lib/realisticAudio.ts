@@ -92,6 +92,7 @@ export const INSTRUMENT_LIBRARY = {
   'leads-square': 'lead_1_square',
   'leads-saw': 'lead_2_sawtooth',
   'leads-pluck': 'lead_6_voice',
+  drums: 'synth_drum', // the Astutely drum track; there is no 'drums' recording
   'drum-kick': 'taiko_drum',
   'drum-snare': 'steel_drums',
   'drum-hihat': 'agogo',
@@ -456,7 +457,16 @@ export class RealisticAudioEngine {
     const loadPromise = (async () => {
       try {
         if (!this.audioContext) await this.initialize();
-        const instrument = await Soundfont.instrument(this.audioContext!, key as any);
+        let instrument: Awaited<ReturnType<typeof Soundfont.instrument>> | undefined;
+        for (const wait of [0, 800, 2500]) { // a dropped download gets two more tries
+          if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+          try {
+            instrument = await Soundfont.instrument(this.audioContext!, key as any);
+            break;
+          } catch (error) {
+            if (wait === 2500) throw error;
+          }
+        }
         this.instruments[key] = instrument;
         return instrument;
       } catch (error) {
