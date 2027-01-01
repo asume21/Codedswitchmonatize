@@ -6,7 +6,8 @@ import type { FreeplayContext } from './types'
 import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
 import { getSessionSalt, hashString, jitterVel, midiToNote, mulberry32, swungTime, sectionKind, SectionKind } from './utils'
-import { getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { getRapStyle, getTuneShape, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { writeTune, type TuneNote } from './rapTune'
 import {
   contourOffset,
   isStrongBeat,
@@ -547,6 +548,32 @@ function renderEvents(
   return notes
 }
 
+type RapLine = Array<{ absSlot: number; degree: number }>
+
+/** A two-bar tune across the phrase. Quiet sections play fewer notes OF it. */
+function tuneOver(tune: TuneNote[], bars: number, sparse: boolean): RapLine {
+  return Array.from({ length: bars }, (_, bar) => tune
+    .filter((n) => n.bar === bar % 2)
+    .filter((_n, i) => !sparse || i % 2 === 0)
+    .map((n) => ({ absSlot: bar * 16 + n.slot, degree: n.degree }))).flat()
+}
+
+/** Written notes, with the style's feel and lengths. */
+function renderRapLine(ctx: MelodyFreeplayContext, style: RapStyle, line: RapLine, totalSlots: number, maxHold: number): ScheduledNote[] {
+  const inTime = line.filter((n) => n.absSlot < totalSlots)
+  return inTime.map((n, i) => {
+    const gap = Math.max(1, (inTime[i + 1]?.absSlot ?? totalSlots) - n.absSlot)
+    const jitter = style.jitterMs > 0 ? (ctx.rng() * 2 - 1) * style.jitterMs : 0
+    return {
+      pitch: midiToNote(degreeToMidi(ctx, n.degree)),
+      duration: durationFromGap(Math.min(maxHold, gap), ctx.performerFamily, 'normal'),
+      velocity: velocityFor(ctx, n.absSlot),
+      time: swungTime(Math.floor(n.absSlot / 16), n.absSlot % 16, ctx.swing),
+      microShift: ((style.pocketMs.keys ?? 0) + jitter) / 1000,
+    }
+  })
+}
+
 function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): ScheduledNote[] {
   const behavior = ctx.behavior ?? 'lead'
   const kind = sectionKind(ctx.sectionName)
@@ -578,6 +605,12 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
   const targetPerBar = middle < 3 && maxN >= 3 && ctx.rng() < 0.6 ? 3 : middle
   // Quiet sections play fewer notes OF the idea, not another idea.
   const sparse = kind === 'intro' || kind === 'breakdown' || behavior === 'hint'
+
+  const shape = getTuneShape()
+  if (shape) {
+    const tune = writeTune({ shape, style, scale, accents: cellAccentSet, rng: ctx.rng })
+    return renderRapLine(scaleCtx, style, tuneOver(tune, bars, sparse), totalSlots, shape === 'longNotes' ? 8 : style.melody.maxHold ?? 4)
+  }
 
   // Small 3–5 note pool around chord tones + optional b2/b6 colour degrees in harmonic minor / phrygian
   const hasB2 = scale.includes(1)

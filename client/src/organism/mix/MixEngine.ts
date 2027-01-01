@@ -132,6 +132,8 @@ export class MixEngine {
     orchestrator.connectMelodyOutput(this.melodyChannel.input)
     orchestrator.connectTextureOutput(this.textureChannel.input)
     orchestrator.connectChordOutput(this.chordChannel.input)
+    orchestrator.setMixHears((role) =>
+      !this.getChannel(role).userMuted && (this._soloedRole === null || this._soloedRole === role))
 
     // Route ExpressiveEngine (MIDI keyboard + InstrumentEditor) through the
     // melody channel so it hits the master limiter instead of bypassing it.

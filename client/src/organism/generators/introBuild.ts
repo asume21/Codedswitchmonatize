@@ -102,3 +102,20 @@ export function introMultipliers(
   }
   return out
 }
+
+/**
+ * The opening of a song, with Song Mode on: the chords set the mood alone, light
+ * drums join halfway, and the first verse brings the bass and the full drums in
+ * together. The section used to play the whole band a little quieter, which was
+ * heard as no intro at all (2026-12-31). Only the top of the song: a beat that is
+ * already going does not fall away under the rapper when its form comes round.
+ */
+export function openingLevels(
+  sectionBar: number,
+  sectionBars: number,
+): { drums: number; bass: number; chord: number; chordLift: number } {
+  const drumsIn = sectionBar >= Math.floor(sectionBars / 2)
+  // Chords are mixed to sit under a beat: alone they measured 25 dB below it, which
+  // is heard as nothing playing. The lift goes as the others arrive.
+  return { drums: drumsIn ? 0.55 : 0, bass: 0, chord: 1, chordLift: drumsIn ? 2.5 : 4 }
+}

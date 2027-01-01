@@ -6,7 +6,8 @@ import type { FreeplayContext, CompGesture } from './types'
 import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
-import { COMP_TURNS, getCompTurn, getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { compFigures } from '../rap/beatGrowth'
+import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -118,7 +119,11 @@ const HALF_TIME = new Set(['trap', 'drill', 'detroit'])
 function figuresFor(subGenre: string): number[][] {
   const own = COMP_FIGURES[subGenre] ?? COMP_FIGURES['default']
   const all = [...own, ...(HALF_TIME.has(subGenre) ? MORE_HALF_TIME_FIGURES : MORE_FIGURES)]
-  return [...new Map(all.map((f) => [f.join(), f])).values()].slice(0, COMP_TURNS)
+  const named = [...new Map(all.map((f) => [f.join(), f])).values()].slice(0, COMP_TURNS)
+  const style = getBeatSet() < 4 ? null : getRapStyle(subGenre)
+  if (!style) return named
+  const more = compFigures([...snareSlots(style)]).filter((f) => !named.some((n) => n.join() === f.join()))
+  return [...named, ...more].slice(0, compTurns())
 }
 
 /** The section's committed comp figure. Deterministic per style+seed+beat, like the

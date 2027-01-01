@@ -12,8 +12,8 @@ import { scoreLoop, type LoopNote, type LoopSketch } from './loopScore'
 import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberry32, setSessionSalt } from './utils'
 import { settleOnChord } from '../melody/chordFit'
 import {
-  chordIndex, chordsFor, chordsForTake, COMP_TURNS, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
-  kicksForTake, setStyleTake,
+  chordIndex, chordsFor, chordsForTake, compTurns, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
+  kicksForTake, setStyleTake, TUNE_SHAPES, tuneShapeFor,
 } from '../rap/rapStyles'
 import { freshOnly, rememberUsed } from '../rap/recentBeats'
 import type { ScheduledNote } from '../types'
@@ -108,6 +108,7 @@ export function rememberBeat(subGenre: string): void {
   rememberUsed(`kicks:${style.label}`, text(kicksForTake(style, seed)))
   rememberUsed(`chords:${style.label}`, text(chordsForTake(style, seed)))
   rememberUsed(`comp:${style.label}`, String(compTurnFor(seed)))
+  rememberUsed(`tune:${style.label}`, tuneShapeFor(seed))
   const feels = feelsFor(style)
   if (feels.length > 1) rememberUsed(`feel:${style.label}`, String(feelIndex(feels.length, seed)))
 }
@@ -125,13 +126,18 @@ export function pickBestLoop(subGenre: string, userScale?: readonly number[] | n
   }
   const kicks = fresh('kicks', kicksFor(style))
   const chords = fresh('chords', chordsFor(style))
-  const turns = fresh('comp', Array.from({ length: COMP_TURNS }, (_, i) => i))
+  const turns = fresh('comp', Array.from({ length: compTurns() }, (_, i) => i))
   const feels = fresh('feel', feelsFor(style).map((_, i) => i), 2)
+  // The phrasing is drawn first and the loops compete inside it. Scored against each
+  // other, the shape the score likes best would win nearly every time.
+  const shapes = freshOnly(`tune:${style.label}`, TUNE_SHAPES, String, 3)
+  const shape = shapes[Math.floor(rng() * shapes.length)]
   // A salt decides the whole beat, so skip the ones that land on something just played.
   const nextSalt = () => {
     for (let tries = 0; tries < 2000; tries++) {
       const salt = Math.floor(rng() * 0x7fffffff)
       if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)] && turns[compTurnFor(salt)]
+        && tuneShapeFor(salt) === shape
         && feels[feelIndex(feels.length, salt)]) return salt
     }
     return start

@@ -738,7 +738,7 @@ export class MelodyGenerator extends GeneratorBase {
     // Sonatina violin) over the thin GM soundfont; GM is the graceful fallback.
     const realNotes = getRealInstrumentNotes(performer)
     const voiceKey  = realNotes ? `real:${performer.realInstrument}` : `gm:${performer.samplerPreset}`
-    const targetVol = this.boostLeadGainDb(performer.volume)
+    const targetVol = this.boostLeadGainDb(performer.volume + (realNotes ? performer.realTrimDb ?? 0 : 0))
 
     // Family-dependent FX always track the current performer.
     this.chorus.wet.rampTo(performer.family === 'wind' || performer.family === 'bowed' ? 0.28 : 0.18, 0.5)

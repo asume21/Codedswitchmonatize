@@ -333,7 +333,7 @@ export class DrumGenerator extends GeneratorBase {
     this.currentPresence = 0
     this.currentPocket   = 0
     this.hasStartedPlayback = false
-    this.lastRebuildTime = 0  // clear throttle so next onStateTransition always rebuilds
+    this.lastRebuildTime = -Infinity  // clear throttle so next onStateTransition always rebuilds
     this.lastTriggerByVoice.clear()
     this.lastBroadcastSig  = ''
     this.lastBroadcastTime = 0
@@ -429,7 +429,7 @@ export class DrumGenerator extends GeneratorBase {
   // Rebuild throttle — prevent rapid Part rebuilds from flooding the audio scheduler.
   // The MusicalDirector can trigger rebuilds on sub-genre changes, mutations, AND
   // state transitions. Without a throttle, these can pile up in the same frame.
-  private lastRebuildTime: number = 0
+  private lastRebuildTime: number = -Infinity
   private static readonly MIN_REBUILD_INTERVAL_MS = 900
 
   /** Load an AI-generated pattern externally (Gap 2 — generative patterns).
@@ -995,13 +995,20 @@ export class DrumGenerator extends GeneratorBase {
     this.onKickTrigger = cb
   }
 
-  private setOutputLevel(level: number): void {
+  /** Jump to a section level exactly at `time`. The usual 0.35 s ramp starts
+   *  whenever the next frame comes, which softened the first kick of a section. */
+  applyArrangementMultiplierAt(multiplier: number, time: number): void {
+    this.applyArrangementMultiplier(multiplier)
+    this.setOutputLevel(this.activityLevel, 0.02, time)
+  }
+
+  private setOutputLevel(level: number, rampSec = 0.35, time?: number): void {
     const shaped = level * this.arrangementMultiplier
     const linear = shaped <= 0.0001 ? 0 : shaped
     if (Math.abs(linear - this.lastOutputGain) < 0.008) return
     this.lastOutputGain = linear
     // rampTo carries on from a ramp in progress; cancelling first would discard it.
-    this.output.gain.rampTo(linear, 0.35)
+    this.output.gain.rampTo(linear, rampSec, time)
   }
 
   dispose(): void {

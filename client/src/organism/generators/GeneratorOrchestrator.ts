@@ -22,7 +22,7 @@ import { getSongBar, getSongStartBar, resetSongForm, restartSongForm } from './C
 import { buildSubGenrePattern, mutatePattern, swingForSubGenre, setGlobalSwingOverride } from './patterns/DrumPatternLibrary'
 import { setBassSwingFromSubGenre } from './patterns/BassPatternLibrary'
 import { orgLog } from '../../lib/perf/organismLog'
-import { pickIntroLead, introMultipliers, type IntroRole } from './introBuild'
+import { pickIntroLead, introMultipliers, openingLevels, type IntroRole } from './introBuild'
 import type { InstrumentPerformerId } from '../performers'
 import { holdCast, reseedPerformerSelection, setPerformerStyle } from '../performers'
 import { getConductor } from '../conductor/Conductor'
@@ -1061,6 +1061,7 @@ export class GeneratorOrchestrator {
   private beginRestart(): void {
     this.restartPending = false
     this.clearScheduledBreaks()
+    this.clearAIDirectives() // written for the song before
     this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier) // a cleared break may have owned the settle
     this.sectionEntryCounts.clear()
     this.currentSectionOccurrence = 0
@@ -2861,6 +2862,20 @@ export class GeneratorOrchestrator {
     }
   }
 
+  /** Whether the mixer lets a part through: false when muted, or when another is soloed. */
+  private mixHears: (role: 'chord') => boolean = () => true
+  setMixHears(hears: (role: 'chord') => boolean): void { this.mixHears = hears }
+
+  /** The levels of the song's opening at `bar`, or null when that bar is not in it.
+   *  The chords carry it, so without them it would be silence: then the band just plays. */
+  private openingAt(bar: number): ReturnType<typeof openingLevels> | null {
+    const { slot, sectionBar, slotIndex, cycle } = getProducerArrangementSlot(bar)
+    if (slot.name !== 'intro' || slotIndex !== 0 || cycle !== 0) return null
+    if (this.beatModeEnabled || this.featuredPerformance !== 'none') return null
+    if (!this.chordEnabled || !this.mixHears('chord')) return null
+    return openingLevels(sectionBar, slot.bars)
+  }
+
   /** Reads the current Transport bar and applies arrangement section multipliers. */
   private applyArrangement(): void {
     if (!this.running) return
@@ -3082,10 +3097,11 @@ export class GeneratorOrchestrator {
       }
     }
 
-    const drumsMultiplier = featuredArrangementMultiplier(
+    const opening = this.openingAt(barNumber)
+    const drumsMultiplier = opening?.drums ?? featuredArrangementMultiplier(
       this.featuredPerformance, 'drums', aiOverride ? aiOverride.drumsArrangement : section.drums,
     )
-    const bassMultiplier = featuredArrangementMultiplier(
+    const bassMultiplier = opening?.bass ?? featuredArrangementMultiplier(
       this.featuredPerformance, 'bass', aiOverride ? aiOverride.bassVolume : section.bass,
     )
     const melodyMultiplier = featuredArrangementMultiplier(
@@ -3094,7 +3110,7 @@ export class GeneratorOrchestrator {
     const textureMultiplier = featuredArrangementMultiplier(
       this.featuredPerformance, 'texture', section.texture,
     )
-    const chordMultiplier = featuredArrangementMultiplier(
+    const chordMultiplier = opening?.chord ?? featuredArrangementMultiplier(
       this.featuredPerformance, 'chord', section.chord,
     )
 
@@ -3108,7 +3124,8 @@ export class GeneratorOrchestrator {
     // Density drives HIT COUNT (pattern thinning) separate from volume.
     // Intro (0.28) → kick+hat skeleton; verse (0.85) → full minus percs;
     // drop (1.0) → every hit including fills.
-    const heldDensity = beatModeDrumDensity(this.beatModeEnabled, drumsMultiplier)
+    // The opening changes who is heard, not the pattern: that stays the section's own.
+    const heldDensity = beatModeDrumDensity(this.beatModeEnabled, opening ? section.drums : drumsMultiplier)
     // On the last bar the next section's drums are already being built at ITS density.
     if (!onLastBar) {
       this.drum.setSectionDensity(heldDensity)
@@ -3118,7 +3135,18 @@ export class GeneratorOrchestrator {
     this.melody.applyArrangementMultiplier(melodyMultiplier)
     this.lastTextureArrangementMultiplier = textureMultiplier
     this.texture.applyArrangementMultiplier(this.textureEnabled ? textureMultiplier : 0)
-    this.chord.applyArrangementMultiplier(chordMultiplier)
+    this.chord.applyArrangementMultiplier(chordMultiplier, opening?.chordLift)
+
+    // Whoever comes in on the next bar is there for its first beat.
+    if (opening) {
+      const next = this.openingAt(barNumber + 1) ?? getProducerArrangementSlot(barNumber + 1).slot
+      if (next.drums !== opening.drums || next.bass !== opening.bass) {
+        this.scheduledBreakEventIds.push(transport.scheduleOnce((time) => {
+          this.drum.applyArrangementMultiplierAt(next.drums, time)
+          this.bass.applyArrangementMultiplierAt(next.bass, time)
+        }, `${transportBar + 1}:0:0`))
+      }
+    }
 
     // Composer roles: who plays / how forward this section. Absent orchestration
     // (old plans / jam mode) should still behave like a hip-hop beat machine:

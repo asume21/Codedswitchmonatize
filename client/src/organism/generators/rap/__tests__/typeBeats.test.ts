@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { getTypeBeat, toTypeBeatId, TYPE_BEATS } from '../typeBeats'
 import {
-  chordsFor, chordsForTake, compTurnFor, feelIndex, feelsFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake, snareSlots,
+  chordsFor, chordsForTake, compTurnFor, compTurns, feelIndex, feelsFor, getRapStyle, kicksFor, kicksForTake, RAP_STYLES, setActiveRapStyle, setStyleTake, snareSlots,
 } from '../rapStyles'
 import { BEAT_BOOKS, bookOf, drumsOf } from '../beatBooks'
 import { buildFreeplayDrumHits } from '../../freeplay/DrumImproviser'
@@ -43,9 +43,11 @@ describe('type beats', () => {
 
   it.each(rap)('$label follows the rules every beat needs', ({ style }) => {
     expect(kicksFor(style)[0]).toEqual([style.kicksA, style.kicksB])
-    expect(kicksFor(style).length).toBe(9)
-    expect(chordsFor(style).length).toBeGreaterThanOrEqual(8)
-    expect(feelsFor(style).length).toBe(5)
+    // Every bar of a Jersey club beat is one kick figure, so it has fewer to give.
+    expect(kicksFor(style).length).toBeGreaterThanOrEqual(style.id === 'jersey-club' ? 10 : 18)
+    expect(chordsFor(style).length).toBeGreaterThanOrEqual(19)
+    expect(feelsFor(style).length).toBeGreaterThanOrEqual(9)
+    expect(compTurns()).toBe(24)
     for (const bar of kicksFor(style).flat()) {
       expect(bar).toContain(0)
       // In club music the kick lands under the clap on purpose.
@@ -77,6 +79,7 @@ describe('type beats', () => {
 
   it('still plays the approved trap beat, note for note, on its own number', () => {
     const { trap } = RAP_STYLES
+    setStyleTake(404, 3) // the set it was heard in
     expect(kicksForTake(trap, 404)).toEqual([trap.kicksA, trap.kicksB])
     expect(chordsForTake(trap, 404)).toEqual(trap.progressions[404 % 3])
     expect(compTurnFor(404)).toBe(0)
@@ -110,6 +113,7 @@ describe('type beats', () => {
       const has = new Set(b.map((x) => JSON.stringify(x)))
       return a.filter((x) => has.has(JSON.stringify(x))).length
     }
+    setStyleTake(null, 3) // what each book writes out
     for (const a of rap) for (const b of rap) {
       if (a.id >= b.id) continue
       const pair = `${a.id} / ${b.id}`
@@ -144,6 +148,25 @@ describe('type beats', () => {
     for (const { id } of TYPE_BEATS) {
       expect(drumsOf(id, 2)?.hatOpen.map((f) => f.split('/').pop()), id).toEqual(['hat-open.wav', 'hat-open-2.wav'])
       expect(new Set(drumsOf(id, 3)?.hatOpen).size, id).toBe(3)
+    }
+  })
+
+  it('grows a book only out of what the artist already plays', () => {
+    for (const { id, style } of TYPE_BEATS) {
+      const written = (setStyleTake(null, 3), { kicks: kicksFor(style), chords: chordsFor(style), feels: feelsFor(style) })
+      setStyleTake(null)
+      const json = (xs: unknown[]) => new Set(xs.map((x) => JSON.stringify(x)))
+      const [first, second] = [json(written.kicks.map((k) => k[0])), json(written.kicks.map((k) => k[1]))]
+      for (const [a, b] of kicksFor(style)) {
+        expect(first.has(JSON.stringify(a)) || second.has(JSON.stringify(a)), id).toBe(true)
+        expect(first.has(JSON.stringify(b)) || second.has(JSON.stringify(b)), id).toBe(true)
+      }
+      const moves = (loop: number[]) => loop.map((d, i) => `${d}>${loop[(i + 1) % loop.length]}`)
+      const known = new Set(written.chords.flatMap(moves))
+      for (const loop of chordsFor(style)) for (const move of moves(loop)) expect(known.has(move), `${id} ${loop}`).toBe(true)
+      // What the book wrote is still in there, in its old places.
+      expect(kicksFor(style).slice(0, written.kicks.length)).toEqual(written.kicks)
+      expect(feelsFor(style).slice(0, written.feels.length)).toEqual(written.feels)
     }
   })
 

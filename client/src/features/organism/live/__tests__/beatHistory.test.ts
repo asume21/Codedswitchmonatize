@@ -27,7 +27,7 @@ describe('playing a beat again', () => {
       reloadBeatHistory()
       return beatToReplay(usePlayedBeats.getState(), false)!.beat.set
     }
-    expect([kept(2), kept(3)]).toEqual([2, 3])
+    expect([kept(2), kept(3), kept(4)]).toEqual([2, 3, 4])
     for (const other of [undefined, 1, 99, '2', '<img>', {}]) expect(kept(other)).toBeUndefined()
   })
 

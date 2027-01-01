@@ -1185,7 +1185,7 @@ export class ChordGenerator extends GeneratorBase {
     // GM soundfont when it's available on disk; GM is the graceful fallback.
     const realNotes = getRealInstrumentNotes(performer)
     this.synth = realNotes
-      ? createMultisampleSampler(realNotes, performer.envelope, performer.volume)
+      ? createMultisampleSampler(realNotes, performer.envelope, performer.volume + (performer.realTrimDb ?? 0))
       : createSoundfontSampler(performer.samplerPreset, performer.envelope, performer.volume)
     this.synth.connect(this.chorus)
     this.chorus.wet.rampTo(performer.family === 'bowed' ? 0.42 : 0.25, 0.5)
@@ -1211,7 +1211,16 @@ export class ChordGenerator extends GeneratorBase {
     } catch { /* */ }
   }
 
-  private setOutputLevel(level: number): void {
+  /** `openingLift`: the chords play the opening alone, so louder and without the band's
+   *  slow fade-in. Part of the section level, so whatever sets the next one ends it. */
+  applyArrangementMultiplier(multiplier: number, openingLift = 1): void {
+    super.applyArrangementMultiplier(multiplier)
+    this.openingLift = openingLift
+  }
+  private openingLift = 1
+
+  private setOutputLevel(bandLevel: number): void {
+    const level = this.openingLift > 1 && bandLevel > 0 ? Math.max(0.9, bandLevel) * this.openingLift : bandLevel
     const shaped = level * this.arrangementMultiplier * Math.min(2.0, this.volumeMultiplier)
     const db = shaped <= 0 ? -Infinity : 20 * Math.log10(Math.max(0.0001, shaped))
     const linear = db === -Infinity ? 0 : Math.pow(10, db / 20)

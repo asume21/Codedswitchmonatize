@@ -13,6 +13,7 @@
 import type { InstrumentPerformerId } from '../../performers/types'
 import { hashString, mulberry32 } from '../freeplay/utils'
 import { bookOf, type DrumFeel, type KickPair } from './beatBooks'
+import { growChords, growFeels, growKicks } from './beatGrowth'
 
 export type HatEngine =
   | 'eighths'        // straight or swung 8ths, accent on the beat
@@ -343,9 +344,11 @@ export const activeTypeBeat = (subGenre: string): string | null =>
 // Set 1 is frozen: beats saved before 2026-12-30 point into it by number, so one
 // more entry would change what they play. Set 2 is a book per artist
 // (beatBooks.ts). Set 3 adds an artist's own ringing hats, and rules for the six
-// styles that had none. A new set is a new number here, never an edit.
-export type BeatSet = 1 | 2 | 3
-export const BEAT_SET: BeatSet = 3
+// styles that had none. Set 4 puts each book's own bars, hats and chord moves
+// together in every way that fits (beatGrowth.ts), and gives the lead and the
+// bass more shapes. A new set is a new number here, never an edit.
+export type BeatSet = 1 | 2 | 3 | 4
+export const BEAT_SET: BeatSet = 4
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
@@ -368,10 +371,21 @@ const MORE_CHORDS: ReadonlyArray<readonly [scale: number[], loops: number[][]]> 
 
 const uniqueBy = <T>(items: T[]): T[] => [...new Map(items.map((x) => [JSON.stringify(x), x])).values()]
 
+/** From set 4 a book is more than it writes out. Worked out once per style. */
+const grownLists = new WeakMap<object, Map<string, unknown>>()
+function grown<T>(part: string, style: RapStyle, grow: (written: T[]) => T[], written: T[]): T[] {
+  if (set < 4) return written
+  const lists = grownLists.get(style.progressions) ?? new Map<string, unknown>()
+  grownLists.set(style.progressions, lists)
+  const key = `${part}:${style.beat}:${style.kicksA}:${style.kicksB}`
+  if (!lists.has(key)) lists.set(key, grow(written))
+  return lists.get(key) as T[]
+}
+
 /** Every kick pattern this style can play; its own comes first. */
 export function kicksFor(style: RapStyle): KickPair[] {
   const more = set === 1 ? MORE_KICKS[style.id] : bookOf(style.beat)?.kicks
-  return uniqueBy<KickPair>([[style.kicksA, style.kicksB], ...(more ?? [])])
+  return grown('kicks', style, growKicks, uniqueBy<KickPair>([[style.kicksA, style.kicksB], ...(more ?? [])]))
 }
 
 /** Every chord loop this style can play; its own come first. */
@@ -379,13 +393,13 @@ export function chordsFor(style: RapStyle): number[][] {
   const more = set === 1
     ? MORE_CHORDS.find(([scale]) => String(scale) === String(style.scale))?.[1]
     : bookOf(style.beat)?.chords
-  return uniqueBy([...style.progressions, ...(more ?? [])])
+  return grown('chords', style, growChords, uniqueBy([...style.progressions, ...(more ?? [])]))
 }
 
 const NO_FEELS: DrumFeel[] = [{}]
 /** Every way this style plays its hats and ghost notes. */
 export function feelsFor(style: RapStyle): DrumFeel[] {
-  return (set === 1 ? null : bookOf(style.beat)?.feels) ?? NO_FEELS
+  return grown('feels', style, growFeels, (set === 1 ? null : bookOf(style.beat)?.feels) ?? NO_FEELS)
 }
 
 /** These numbers land seed 404, the trap beat the user approved, on its own kicks, chords and chord rhythm. */
@@ -410,8 +424,22 @@ export const chordsForTake = (style: RapStyle, seed: number): number[] => {
 
 /** How the chords are hit: each turn moves every section on to another rhythm. 0 = as first written. */
 export const COMP_TURNS = 8
-export const compTurnFor = (seed: number): number => pickIndex(COMP_TURNS, COMP_PART, seed)
+export const compTurns = (): number => (set < 4 ? COMP_TURNS : 24)
+export const compTurnFor = (seed: number): number => pickIndex(compTurns(), COMP_PART, seed)
 export const getCompTurn = (): number => (take === null ? 0 : compTurnFor(take))
+
+/** How the lead is phrased over its two bars. Before set 4 every lead was the first. */
+export const TUNE_SHAPES = ['askAnswer', 'oneBar', 'sequence', 'callRest', 'newAnswer', 'longNotes', 'run'] as const
+export type TuneShape = (typeof TUNE_SHAPES)[number]
+const TUNE_PART = 61
+export const tuneShapeFor = (seed: number): TuneShape => TUNE_SHAPES[pickIndex(TUNE_SHAPES.length, TUNE_PART, seed)]
+/** Null = the lead is written the way it was before set 4. */
+export const getTuneShape = (): TuneShape | null => (take === null || set < 4 ? null : tuneShapeFor(take))
+
+/** Where the bass leaves the root. 0 = only where it always did. */
+export const BASS_MOVES = 6
+const BASS_PART = 73
+export const getBassMove = (): number => (take === null || set < 4 ? 0 : pickIndex(BASS_MOVES, BASS_PART, take))
 
 /** The beat being played, as its seed. Null = the plain style, as written above. */
 let take: number | null = null

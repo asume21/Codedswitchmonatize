@@ -6,7 +6,7 @@ import type { FreeplayContext } from './types'
 import { midiToNote, swungTime, jitterVel, sectionKind, SectionKind, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { bassVelocityForJob, slotsToDur } from './score'
-import { getRapStyle, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { getBassMove, getRapStyle, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 /** Same register rule as BassGenerator.bassRootFromMidi (33..48, pitch class kept). */
 function clampToBassRegister(midi: number): number {
@@ -94,6 +94,23 @@ function homeSlide(ctx: FreeplayContext, root: number, nextRoot: number): number
   return hasFifth && mulberry32(ctx.motifSeed + getSessionSalt() * 17)() < 0.5 ? 7 : 12
 }
 
+/** One note of the bar leaves the root, always for a note of the chord, and always
+ *  the same one all beat. Semitones up, or 0 to stay. */
+function bassStep(ctx: FreeplayContext, root: number, bar: number, idx: number, count: number): number {
+  const answer = bar % 2 === 1 || ctx.bars === 1
+  const last = idx === count - 1
+  const move = getBassMove()
+  if (idx === 0 || move === 0) return 0
+  const fifth = ctx.chordIntervals.includes(7) ? 7 : 0
+  const third = ctx.chordIntervals.find((i) => i === 3 || i === 4) ?? 0
+  const octave = root + 12 <= 52 ? 12 : 0
+  if (move === 1) return answer && last ? fifth : 0
+  if (move === 2) return answer && idx === 1 ? octave || fifth : 0
+  if (move === 3) return last ? (answer ? octave || fifth : fifth) : 0
+  if (move === 4) return answer && last ? third : 0
+  return idx % 2 === 1 ? octave || fifth : 0
+}
+
 function buildRapBassNotes(ctx: FreeplayContext, style: RapStyle): ScheduledNote[] {
   const root = clampToBassRegister(ctx.rootMidi)
   const nextRoot = ctx.nextRootMidi === undefined ? root : clampToBassRegister(ctx.nextRootMidi)
@@ -149,6 +166,16 @@ function buildRapBassNotes(ctx: FreeplayContext, style: RapStyle): ScheduledNote
       } else if (style.bass === 'kick808' && slot >= 10 && bar % 2 === 1 && idx === kicks.length - 1 && ctx.rng() < 0.35) {
         // Optional octave jump on one non-downbeat kick per 2 bars (kept same pitch class!)
         pitchMidi = Math.min(52, root + 12)
+      }
+
+      // From set 4 the line has one move of its own; the slides above keep theirs.
+      if (pitchMidi === root && !slidesHome) {
+        const step = bassStep(ctx, root, bar, idx, kicks.length)
+        // A sliding 808 only steps inside the bar, where the next hit brings it back.
+        if (step !== 0 && (!slides || idx < kicks.length - 1)) {
+          pitchMidi = root + step
+          if (slides) legato = true
+        }
       }
 
       let duration = '8n'

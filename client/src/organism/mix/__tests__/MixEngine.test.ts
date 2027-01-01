@@ -16,6 +16,7 @@ function createMockOrchestrator() {
     connectMelodyOutput:       vi.fn(),
     connectTextureOutput:      vi.fn(),
     connectChordOutput:        vi.fn(),
+    setMixHears:        vi.fn(),
     setKickSidechainCallback:  vi.fn(),
   }
 }

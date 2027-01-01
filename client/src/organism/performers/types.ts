@@ -44,6 +44,9 @@ export interface InstrumentPerformerProfile {
   polyphony: 'mono' | 'poly'
   envelope: InstrumentEnvelope
   volume: number
+  /** dB added when the chords or the lead play the real recording, for the ones recorded
+   *  quietly. Measured: the same chord on every instrument lands within about 10 dB. */
+  realTrimDb?: number
   /**
    * Optional id of a real note-mapped multisample (served at
    * /api/loops/instruments, e.g. 'SSO_Violins1'). When present on disk, the

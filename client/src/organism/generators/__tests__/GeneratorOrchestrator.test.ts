@@ -322,7 +322,7 @@ describe('GeneratorOrchestrator', () => {
       orchestrator.swapSubGenre('trap')
       const ready = getSessionSalt()
       await orchestrator.start(140)
-      expect(getPlayingBeat()).toMatchObject({ seed: ready, set: 3 })
+      expect(getPlayingBeat()).toMatchObject({ seed: ready, set: 4 })
       orchestrator.stop()
       orchestrator.swapSubGenre('trap')
       expect(getSessionSalt()).not.toBe(ready) // the next Wake is a new beat
@@ -343,7 +343,7 @@ describe('GeneratorOrchestrator', () => {
       expect(cast).toHaveBeenLastCalledWith(77, 'metro-boomin')
       orchestrator.playBeat(saved)
       orchestrator.reimagine()
-      expect(getPlayingBeat()).toMatchObject({ set: 3 })
+      expect(getPlayingBeat()).toMatchObject({ set: 4 })
     })
 
     it('hands off on the bar line instead of cutting to silence', () => {
@@ -390,6 +390,84 @@ describe('GeneratorOrchestrator', () => {
 
     expect(gainSpy).toHaveBeenCalledWith(1.0)
     expect(densitySpy).toHaveBeenCalledWith(1.0)
+  })
+
+  describe('the opening of a song', () => {
+    const levelsAt = async (bar: number, prepare = () => {}) => {
+      const tone = await import('tone')
+      const band = orchestrator as any
+      orchestrator.setArrangementEnabled(true)
+      prepare()
+      band.running = true
+      band.lastArrangementBar = -1
+      tone.getTransport().position = `${bar}:0:0`
+      band.applyArrangement()
+      const level = (part: string) => band[part].getArrangementMultiplier()
+      return { drum: level('drum'), bass: level('bass'), chord: level('chord') }
+    }
+
+    it('starts on the chords alone, adds light drums, then the whole band lands', async () => {
+      expect(await levelsAt(0)).toEqual({ drum: 0, bass: 0, chord: 1 })
+      expect(await levelsAt(3)).toEqual({ drum: 0, bass: 0, chord: 1 })
+      const drumsIn = await levelsAt(4)
+      expect(drumsIn).toMatchObject({ bass: 0, chord: 1 })
+      expect(drumsIn.drum).toBeGreaterThan(0)
+      expect(await levelsAt(8)).toMatchObject({ drum: 0.95, bass: 1 })
+    })
+
+    it('lands the drums and the bass on the first beat of the verse, not after it', async () => {
+      const tone = await import('tone')
+      const schedule = tone.getTransport().scheduleOnce as unknown as Mock
+      await levelsAt(6)
+      schedule.mockClear()
+      await levelsAt(7)
+      const [land, when] = schedule.mock.calls.at(-1)!
+      expect(when).toBe('8:0:0')
+      const drum = vi.spyOn((orchestrator as any).drum, 'applyArrangementMultiplierAt')
+      const bass = vi.spyOn((orchestrator as any).bass, 'applyArrangementMultiplierAt')
+      land(12.5)
+      expect(drum).toHaveBeenCalledWith(0.95, 12.5)
+      expect(bass).toHaveBeenCalledWith(1, 12.5)
+    })
+
+    it('lifts the chords while they are alone, and lets go at the verse or when Song Mode goes off', async () => {
+      const lift = () => (orchestrator as any).chord.openingLift
+      await levelsAt(0)
+      const alone = lift()
+      await levelsAt(4)
+      const withDrums = lift()
+      expect(alone).toBeGreaterThan(withDrums)
+      expect(withDrums).toBeGreaterThan(1)
+      orchestrator.setArrangementEnabled(false)
+      expect(lift()).toBe(1)
+      await levelsAt(0)
+      await levelsAt(8)
+      expect(lift()).toBe(1)
+    })
+
+    it('is never silence: without the chords the band just plays', async () => {
+      const muted = await levelsAt(0, () => orchestrator.setMixHears(() => false))
+      expect(muted.drum).toBeGreaterThan(0)
+      expect(muted.bass).toBeGreaterThan(0)
+      const off = await levelsAt(0, () => { orchestrator.setMixHears(() => true); orchestrator.setChordEnabled(false) })
+      expect(off.bass).toBeGreaterThan(0)
+    })
+
+    it('does not take a playing beat apart when the song comes round again', async () => {
+      const { getProducerArrangementTotalBars } = await import('../../state/ProducerArrangement')
+      expect((await levelsAt(getProducerArrangementTotalBars())).bass).toBeGreaterThan(0)
+    })
+
+    it('opens the next beat the same way, whatever the last one was told', async () => {
+      orchestrator.setNextSectionDirective({
+        section: 'intro', subGenre: 'trap', groove: 'trap', energy: 0.42, reasoning: 'test',
+        drums: { arrangement: 0.55, hat: 1, kick: 1 }, bass: { volume: 0.69 },
+        melody: { volume: 0.43, behavior: 'hint', chordTechnique: 'pad' },
+      } as any)
+      ;(orchestrator as any).beginRestart()
+      expect((orchestrator as any).aiDirectiveOverrides.size).toBe(0)
+      expect(await levelsAt(0)).toEqual({ drum: 0, bass: 0, chord: 1 })
+    })
   })
 
   it('beat mode holds the pocket through a ducking section but still moves the melodic parts', async () => {

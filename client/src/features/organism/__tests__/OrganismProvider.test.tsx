@@ -126,6 +126,7 @@ vi.mock('../../../organism/mix/MixEngine', () => ({
     dispose = vi.fn()
     master = { input: {} }
     setBandSilenced = vi.fn()
+    getMasterMeter = () => ({ peakDb: -6, rmsDb: -18 })
   },
 }))
 
