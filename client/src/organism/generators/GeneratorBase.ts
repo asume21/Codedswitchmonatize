@@ -447,11 +447,15 @@ export abstract class GeneratorBase {
 
   /** A Part that can be handed over at a bar line without losing notes. */
   protected createLivePart<E>(callback: (time: number, event: E) => void, events: E[]): Tone.Part {
-    const gate = { untilTicks: Infinity }
+    const gate = { untilTicks: this.endTicks }
     const gated = (time: number, event: E) => {
       if (gate.untilTicks !== Infinity && Tone.getTransport().getTicksAtTime(time) >= gate.untilTicks - 1) return
+      this.lastPlayed = event
       callback(time, event)
     }
+    this.newestGate = gate
+    this.playEvent = callback as (time: number, event: unknown) => void
+    this.lastPlayed = null
     const part = new Tone.Part(gated as never, events as never) as unknown as Tone.Part
     this.partGates.set(part, gate)
     return part
@@ -475,6 +479,35 @@ export abstract class GeneratorBase {
       this.retiringParts.delete(part)
       part.dispose()
     }, msUntilTransportTime(landAt) + 1000)
+  }
+
+  // ── Ending the beat ───────────────────────────────────────────────
+  private endTicks = Infinity
+  private newestGate: { untilTicks: number } | null = null
+  /** How this part plays one note, with its own instrument, octave and touch. */
+  protected playEvent: ((time: number, event: unknown) => void) | null = null
+  protected lastPlayed: unknown = null
+
+  /** Play nothing written from this tick on, whatever is rebuilt before then. */
+  endPartAt(ticks: number): void {
+    this.endTicks = ticks
+    if (this.newestGate) this.newestGate.untilTicks = Math.min(this.newestGate.untilTicks, ticks)
+  }
+
+  protected isPastEnd(time: number): boolean {
+    return this.endTicks !== Infinity && Tone.getTransport().getTicksAtTime(time) >= this.endTicks - 1
+  }
+
+  /** Close this row's recorded loop on the last hit. It never stops by itself. */
+  endLoopAt(time: number): void {
+    this.loopGain?.gain.rampTo(0, 0.08, time)
+  }
+
+  /** The band has stopped: the next beat starts clean. */
+  clearEnding(): void {
+    if (this.endTicks === Infinity) return
+    this.endTicks = Infinity
+    this.rampLoopGain(this.loopGainTarget())
   }
 
   /** Playback is stopping: parts still playing out must not survive into the next start. */

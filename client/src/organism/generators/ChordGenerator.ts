@@ -752,11 +752,7 @@ export class ChordGenerator extends GeneratorBase {
     // `voicing.bass` (36..47, C2) is already placed below `inner` by design.
     // Use it, and guarantee at least a minor 3rd of space under the lowest inner
     // voice so the two never collide even when voice-leading drags inner down.
-    const lowestInner = voicing.inner.length ? Math.min(...voicing.inner) : 60
-    let leftHandRoot = voicing.bass
-    while (lowestInner - leftHandRoot < 3) leftHandRoot -= 12
-    while (leftHandRoot < 28) leftHandRoot += 12                 // never below E1
-    const midiNotes = [...new Set([leftHandRoot, ...voicing.inner])].sort((a, b) => a - b)
+    const midiNotes = this.inTwoHands(voicing)
     const noteStrings = midiNotes.map((m) => Tone.Frequency(m, 'midi').toNote())
     const topNote = midiNotes[midiNotes.length - 1]
 
@@ -1013,7 +1009,7 @@ export class ChordGenerator extends GeneratorBase {
           const role =
             event.notes.length === 1 ? 1.0 :                // a broken chord is one even line
             midi === topNote + this.octaves * 12 ? 1.18 :   // the line the ear follows
-            midi === leftHandRoot + this.octaves * 12 ? 1.0  :   // anchor — present, not loud
+            midi === midiNotes[0] + this.octaves * 12 ? 1.0  :   // anchor — present, not loud
                                     0.82     // inner voices get out of the way
           const noteVel = Math.min(1.0, Math.max(0.1, vel * f.velocityScale * role))
           const schedT = Math.max(0, time + f.timeOffset + pocketOffset)
@@ -1157,6 +1153,23 @@ export class ChordGenerator extends GeneratorBase {
       console.debug(`Chord performer: ${performer.name} (${mode})`)
     }
     }
+  }
+
+  private inTwoHands(voicing: { bass: number; inner: number[] }): number[] {
+    const lowestInner = voicing.inner.length ? Math.min(...voicing.inner) : 60
+    let leftHandRoot = voicing.bass
+    while (lowestInner - leftHandRoot < 3) leftHandRoot -= 12
+    while (leftHandRoot < 28) leftHandRoot += 12                 // never below E1
+    return [...new Set([leftHandRoot, ...voicing.inner])].sort((a, b) => a - b)
+  }
+
+  /** The last hit of the beat: the whole home chord, held. */
+  playLastHit(time: number, dur: string): void {
+    if (this._loopMode || !this.playEvent) return
+    this.applyArrangementMultiplier(Math.max(1, this.arrangementMultiplier))
+    this.setOutputLevel(this.activityLevel)
+    const notes = this.inTwoHands(getConductor().currentVoicing()).map((m) => Tone.Frequency(m, 'midi').toNote())
+    this.playEvent(time, { time: '0:0:0', notes, dur, vel: 0.7, chordIdx: 0, microShift: 0 })
   }
 
   /** Public so the orchestrator can hard-cut the part on a live preset swap

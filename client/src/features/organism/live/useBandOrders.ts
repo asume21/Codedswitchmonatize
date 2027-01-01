@@ -3,7 +3,7 @@ import { useOrganismSafe } from '../GlobalOrganismWrapper'
 import type { BandOrder } from './bandOrders'
 import { STYLE_OPTIONS } from './liveModel'
 import {
-  changeLive, chooseKey, setLiveLevel, setLiveMute, setLivePartMix, setLiveSolo, startNewTake, useLiveWake, useReplayBeat,
+  changeLive, chooseKey, endBeat, setLiveLevel, setLiveMute, setLivePartMix, setLiveSolo, startNewTake, useLiveWake, useReplayBeat,
 } from './liveSession'
 
 /** Carry out Astutely's orders with the same controls the MAKE screen uses. False when there is no band. */
@@ -18,6 +18,7 @@ export function useBandOrders(): (orders: BandOrder[]) => Promise<boolean> {
       switch (o.do) {
         case 'start': await wake(); break
         case 'stop': if (wasRunning) organism.stop(); break
+        case 'end': if (wasRunning) endBeat(organism); break
         // Asleep, waking up is what rolls a new beat.
         case 'new_take': if (wasRunning) startNewTake(organism); else await wake(); break
         case 'from_top': organism.orchestrator?.fromTheTop?.(); break

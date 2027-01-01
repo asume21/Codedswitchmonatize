@@ -544,6 +544,15 @@ export class DrumGenerator extends GeneratorBase {
     if (this.onKickTrigger) this.onKickTrigger(subTime)
   }
 
+  /** The last hit of the beat: kick and open hat together, left to ring. */
+  playLastHit(time: number): void {
+    if (this._loopMode || !this.playEvent) return
+    this.applyArrangementMultiplierAt(1, time)
+    for (const [instrument, velocity] of [[DrumInstrument.Kick, 0.95], [DrumInstrument.Hat, 0.7]] as const) {
+      this.playEvent(time, { time: '0:0:0', instrument, velocity, open: instrument === DrumInstrument.Hat, microShift: 0 })
+    }
+  }
+
   // ── Kit presets — deterministic per mode so the groove keeps one body ──
 
   private static readonly KIT_PRESETS = [

@@ -37,6 +37,8 @@ import {
   applyLiveSettings,
   getLiveSettings,
   chooseKey,
+  endBeat,
+  useLiveSession,
   useLiveSessionOwner,
   useLiveSetting,
   useLiveWake,
@@ -123,6 +125,7 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
   }, [midiOutId])
 
   const isRunning = Boolean(organism?.isRunning)
+  const ending = useLiveSession((s) => s.ending)
 
   // Follow tempo/style changes made elsewhere (transport bar, Astutely, CSBL).
   // While asleep the screen keeps its own values: Wake is what applies them.
@@ -686,6 +689,18 @@ export function OrganismLive({ startMode = 'heat' }: OrganismLiveProps) {
           >
             {isRunning ? 'Sleep' : 'Wake'}
           </button>
+
+          {isRunning && (
+            <button
+              type="button"
+              disabled={ending}
+              title="The band finishes its riff, lands on the last chord together and lets it ring. Sleep stops it at once."
+              onClick={() => { if (fiveFingers.view) fiveFingers.stop(); if (organism) endBeat(organism) }}
+              style={headerToggle(ending)}
+            >
+              {ending ? 'Ending…' : 'End beat'}
+            </button>
+          )}
 
           {canReplay && (
             <button

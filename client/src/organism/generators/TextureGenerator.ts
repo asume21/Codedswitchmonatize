@@ -245,6 +245,7 @@ export class TextureGenerator extends GeneratorBase {
     this.padEventId = Tone.getTransport().scheduleRepeat((time) => {
       if (this._loopMode || !this.enabled) return
       if (this.padSampler.isLoaded !== true) return
+      if (this.isPastEnd(time)) return // the last chord is held, not struck again
       const bar = this.padLoopBar++
       // Multi-bar holds: on a 2-bar wash, re-attack only on even bars and let
       // the sustained voicing ring through the odd bar (no releaseAll then).
@@ -253,20 +254,7 @@ export class TextureGenerator extends GeneratorBase {
       const wanted = Math.max(1, this.sectionPadHoldBars)
       const hold = wanted * barSec > (this.padSampler.ringSec ?? Infinity) ? 1 : wanted
       if (bar % hold !== 0) return
-      const inner = getConductor().currentVoicing().inner
-      if (!inner.length) return
-      const voiced = buildTextureBedVoicing(inner, {
-        leadPocketed: this.leadPocketed,
-        featured: this.featuredTexture,
-      })
-      const pitches = shiftChord([...new Set(voiced)], this.octaves, null)
-      const notes = pitches.map((m) => Tone.Frequency(m, 'midi').toNote())
-      const holdSec = hold * barSec
-      emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity, pitches, voice: this.activeVoiceKey?.split(':')[1] })
-      try {
-        this.padSampler.releaseAll(time)
-        this.padSampler.triggerAttackRelease(notes, `${hold}m`, time, this.sectionPadVelocity)
-      } catch { /* sampler not ready / retrigger race — skip this bar */ }
+      this.strikePad(time, hold)
     }, '1m', '0:0:0')
   }
 
@@ -295,6 +283,29 @@ export class TextureGenerator extends GeneratorBase {
       this.sectionPadVelocity = 0.56
       this.sectionPadHoldBars = 1
     }
+  }
+
+  /** The last hit of the beat: the pad holds the home chord with the band. */
+  playLastHit(time: number, bars: number): void {
+    if (this._loopMode || !this.enabled || this.padEventId === null || this.padSampler.isLoaded !== true) return
+    this.strikePad(time, bars)
+  }
+
+  private strikePad(time: number, hold: number): void {
+    const inner = getConductor().currentVoicing().inner
+    if (!inner.length) return
+    const voiced = buildTextureBedVoicing(inner, {
+      leadPocketed: this.leadPocketed,
+      featured: this.featuredTexture,
+    })
+    const pitches = shiftChord([...new Set(voiced)], this.octaves, null)
+    const notes = pitches.map((m) => Tone.Frequency(m, 'midi').toNote())
+    const holdSec = hold * (240 / (Tone.getTransport().bpm.value || 90))
+    emitNote({ role: 'texture', time: Math.max(0, time), dur: holdSec, midi: null, vel: this.sectionPadVelocity, pitches, voice: this.activeVoiceKey?.split(':')[1] })
+    try {
+      this.padSampler.releaseAll(time)
+      this.padSampler.triggerAttackRelease(notes, `${hold}m`, time, this.sectionPadVelocity)
+    } catch { /* sampler not ready / retrigger race — skip this bar */ }
   }
 
   /** DIAGNOSTIC (read-only) — pad-voice state for __orgDebug's gainReport.

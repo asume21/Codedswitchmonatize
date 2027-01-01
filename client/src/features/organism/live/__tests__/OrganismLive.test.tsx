@@ -2,7 +2,7 @@
 import { getTypeBeat } from '../../../../organism/generators/rap/typeBeats'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { OState } from '../../../../organism/state/types'
 
 let mockOrganism: any = null
@@ -91,6 +91,7 @@ function createMockOrganism(overrides: Record<string, unknown> = {}) {
       setNoteLength: vi.fn(),
       setPartOctaves: vi.fn(),
       fromTheTop: vi.fn(),
+      endBeat: vi.fn(() => true),
       getMusicalState: () => ({ section: 'verse', sectionBar: 2 }),
       getCurrentSection: () => 'verse',
       getCurrentChord: () => ({ rootOffset: 0, intervals: [0, 3, 7], label: 'Fm' }),
@@ -300,6 +301,26 @@ describe('OrganismLive surface (Task 4)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('End beat lets the band finish, then sleeps; Sleep in the middle still works', () => {
+    mockOrganism = createMockOrganism({ isRunning: true })
+    render(<OrganismLive />)
+    const over = () => mockOrganism.orchestrator.endBeat.mock.lastCall![0] as (rangOut: boolean) => void
+    fireEvent.click(screen.getByRole('button', { name: 'End beat' }))
+    expect(mockOrganism.stop).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: 'Ending…' }) as HTMLButtonElement).disabled).toBe(true)
+    act(() => over()(false)) // something else ended it
+    expect(mockOrganism.stop).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'End beat' }))
+    act(() => over()(true))
+    expect(mockOrganism.stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Ending…' })).toBeNull()
+  })
+
+  it('there is nothing to end while the band sleeps', () => {
+    render(<OrganismLive />)
+    expect(screen.queryByRole('button', { name: 'End beat' })).toBeNull()
   })
 
   it('From the top restarts the playing beat without rolling a new one', () => {

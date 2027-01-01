@@ -718,6 +718,16 @@ export class MelodyGenerator extends GeneratorBase {
     })
   }
 
+  /** The last hit of the beat: the home note nearest to where the tune left off.
+   *  A lead that wasn't playing stays out. */
+  playLastHit(time: number, dur: string): void {
+    const last = noteToMidi((this.lastPlayed as { note?: string } | null)?.note ?? '')
+    if (this._loopMode || !this.playEvent || last == null || this.arrangementMultiplier <= 0) return
+    const home = getConductor().currentChord().rootMidi
+    const up = (((home - last) % 12) + 12) % 12
+    this.playEvent(time, { time: '0:0:0', note: midiToNote(last + (up > 6 ? up - 12 : up)), dur, vel: 0.7, microShift: 0, home: true })
+  }
+
   private applyModeVoice(mode: string): void {
     {
     const performer = selectInstrumentPerformer({
@@ -1197,7 +1207,7 @@ export class MelodyGenerator extends GeneratorBase {
       // below once sixteenthPos is known — a lead played at one uniform velocity
       // is the clearest "beginner" tell there is.
       const baseVel = event.vel * presenceDuck
-      const fitted = this.fitToChord(event.note, event.dur, time)
+      const fitted = (event as { home?: boolean }).home ? event.note : this.fitToChord(event.note, event.dur, time)
       const playableNote = this.currentPerformer
         ? conformNoteToInstrument(fitted, this.currentPerformer)
         : fitted

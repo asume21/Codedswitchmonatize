@@ -923,6 +923,17 @@ export class Conductor {
     for (const cb of this.chordChangeListeners) cb(chord)
   }
 
+  /** Go to the chord on the key's own root, or the loop's first if it has none, to end on. */
+  goHome(): void {
+    const key = this.getKeyPitchClass()
+    this.chordIndex = Math.max(0, this.progression.findIndex((chord) => chord.rootMidi % 12 === key))
+    const chord = this.currentChord()
+    const anchor = this.voicingVersion === this.progressionVersion ? this.voicing : null
+    this.voicing = voiceChord(chord, anchor, this.voicingOpts())
+    this.voicingVersion = this.progressionVersion
+    for (const cb of this.chordChangeListeners) cb(chord)
+  }
+
   /**
    * Lock the active progression so pickNewProgression() can't replace it.
    * advanceChord() still rotates within the locked progression. Section

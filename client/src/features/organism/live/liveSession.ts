@@ -78,12 +78,15 @@ interface LiveSession {
   /** Who chose the key. 'player': the Key menu, so it stays. 'once': a mode or a
    *  scene, so the next beat plays in it. null: nobody, every beat gets its own. */
   keyChoice: 'player' | 'once' | null
+  /** The band is playing its ending. */
+  ending: boolean
 }
 
 export const useLiveSession = create<LiveSession>(() => ({
   ownerId: null,
   settings: defaultLiveSettings(),
   keyChoice: null,
+  ending: false,
 }))
 
 export const getLiveSettings = (): LiveSettings => useLiveSession.getState().settings
@@ -230,6 +233,7 @@ export function changeLive(organism: LiveOrganism, { fx, ...change }: LiveChange
 
 /** Replace the beat that is playing, from its intro. The one before stays on Last beat. */
 export function startNewTake(organism: LiveOrganism): void {
+  if (organism.orchestrator?.isClosing?.()) return
   keepPlayingBeat()
   // Loops are recorded in a key, so the band stays in theirs. Asleep, Wake rolls the key.
   if (organism.isRunning && !organism.orchestrator?.playsLoops?.()) {
@@ -238,6 +242,15 @@ export function startNewTake(organism: LiveOrganism): void {
   }
   organism.reimagine?.()
   createSafeEngineActions(organism).fromTheTop()
+}
+
+/** Finish the riff, land on the last chord and sleep once it has rung out. */
+export function endBeat(organism: LiveOrganism): void {
+  const ending = organism.orchestrator?.endBeat?.((rangOut) => {
+    useLiveSession.setState({ ending: false })
+    if (rangOut) organism.stop()
+  })
+  if (ending) useLiveSession.setState({ ending: true })
 }
 
 /** Push every setting on the screen into the engine. */
@@ -316,7 +329,7 @@ export function useReplayBeat(): { ready: boolean; replay: () => Promise<void> }
   const replay = useCallback(async () => {
     keepPlayingBeat()
     const played = beatToReplay(usePlayedBeats.getState(), isRunning)
-    if (!organism || organism.isStarting || !played) return
+    if (!organism || organism.isStarting || !played || organism.orchestrator?.isClosing?.()) return
     const settings: LiveSettings = { ...getLiveSettings(), ...played.settings, solo: null, activeScene: null }
     useLiveSession.setState({ settings })
     if (!isRunning) queueBeat(played.beat) // before the settings: they build its first bar

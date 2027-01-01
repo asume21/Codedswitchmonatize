@@ -64,6 +64,16 @@ const MELODY_VARIATIONS = 2
 /** How long a stopped band stays plugged in so its reverbs can ring out. */
 const SLEEP_TAIL_SEC = 3
 
+/** About how long the last hit of an ending rings before the band sleeps. */
+const LAST_HIT_SEC = 3.5
+interface Ending {
+  /** In its last bar: too late to change its mind. */
+  closed: boolean
+  whenOver: (rangOut: boolean) => void
+  events: number[]
+  timer: ReturnType<typeof setTimeout> | null
+}
+
 /** A seat that can be reimagined on its own. */
 export type ReimagineSeat = 'drums' | 'bass' | 'melody' | 'chord' | 'texture'
 
@@ -770,6 +780,7 @@ export class GeneratorOrchestrator {
       .forEach(g => g.stopLoopPlayback())
 
     this.clearScheduledBreaks()
+    this.forgetEnding()
     this.restartPending = false
     resetSongForm()
 
@@ -1051,11 +1062,82 @@ export class GeneratorOrchestrator {
 
   /** Play the same beat again from its first section, starting on the next downbeat. */
   fromTheTop(): void {
-    if (!this.running) return
+    if (!this.running || this.ending?.closed) return
+    this.forgetEnding()
     restartSongForm()
     this.restartPending = true
   }
   private restartPending = false
+
+  // ── Ending the beat ───────────────────────────────────────────────
+
+  /**
+   * End the beat like a song: play to the end of the riff, land on the home chord
+   * together, let it ring.
+   *
+   * Everything is scheduled on the Transport, not counted in frames, so a tab in
+   * the background ends on time too.
+   * @param whenOver Called once: true when it has rung out and the band can stop,
+   *   false when something else ended it first (Sleep, a new take, from the top).
+   */
+  endBeat(whenOver: (rangOut: boolean) => void): boolean {
+    if (!this.running || this.ending) return false
+    const transport = Tone.getTransport()
+    const bar = transport.PPQ * 4
+    // At least one whole bar to land the last line, then the end of a two-bar riff.
+    let landing = Math.ceil(transport.ticks / bar) + 1
+    if ((landing - getSongStartBar()) % 2 !== 0) landing += 1
+    const barSec = 240 / (transport.bpm.value || 90)
+    const ring = Math.max(1, Math.round(LAST_HIT_SEC / barSec))
+    const ending: Ending = { closed: false, whenOver, events: [], timer: null }
+    this.ending = ending
+    const at = (ticks: number, run: (time: number) => void) => {
+      ending.events.push(transport.scheduleOnce((time) => { if (this.ending === ending) run(time) }, `${ticks}i`))
+    }
+    at((landing - 1) * bar, () => {
+      ending.closed = true // from here the last bar plays out as it is
+      this.clearScheduledBreaks()
+      for (const part of this.allParts()) part.endPartAt(landing * bar)
+    })
+    // Just before the hit: the texture's pad reads the chord on the bar line itself.
+    at(landing * bar - 1, () => getConductor().goHome())
+    at(landing * bar, (time) => {
+      for (const part of this.allParts()) part.endLoopAt(time)
+      if (this.drumEnabled) this.drum.playLastHit(time)
+      if (this.bassEnabled) this.bass.playLastHit(time, `${ring}m`)
+      if (this.chordEnabled) this.chord.playLastHit(time, `${ring}m`)
+      if (this.melodyEnabled) this.melody.playLastHit(time, `${ring}m`)
+      if (this.textureEnabled) this.texture.playLastHit(time, ring)
+      orgLog('endBeat:lastHit', { ring })
+    })
+    at((landing + ring) * bar, (time) => {
+      // Scheduled ahead of what is heard: wait for the ear to catch up.
+      ending.timer = setTimeout(() => {
+        if (this.ending !== ending) return
+        this.ending = null
+        whenOver(true)
+      }, Math.max(0, (time - Tone.immediate()) * 1000))
+    })
+    orgLog('endBeat', { landing, ring })
+    return true
+  }
+  private ending: Ending | null = null
+
+  /** In the last bar or the last hit: too late for another beat to start over this one. */
+  isClosing(): boolean { return this.ending?.closed ?? false }
+
+  private allParts() { return [this.drum, this.bass, this.chord, this.melody, this.texture] }
+
+  /** The ending is off, or the band has stopped. */
+  private forgetEnding(): void {
+    for (const part of this.allParts()) part.clearEnding()
+    const ending = this.ending
+    if (!ending) return
+    this.ending = null
+    for (const id of ending.events) Tone.getTransport().clear(id)
+    if (ending.timer !== null) clearTimeout(ending.timer)
+    ending.whenOver(false)
+  }
 
   /** The bar before the top: announce the first section, like any section change. */
   private beginRestart(): void {
@@ -2290,6 +2372,7 @@ export class GeneratorOrchestrator {
 
   private onFrame(physics: PhysicsState, organism: OrganismState | null): void {
     if (!organism) return
+    if (this.ending?.closed) return // the song is over: no new chords, sections or parts
 
     // ── STEADY vs REACTIVE (user-facing mode, default STEADY) ──
     // Seven places downstream change the music when a voice is detected: the

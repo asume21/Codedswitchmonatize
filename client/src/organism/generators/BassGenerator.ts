@@ -1084,6 +1084,13 @@ export class BassGenerator extends GeneratorBase {
     this.setOutputLevel(this.activityLevel, 0.02, time)
   }
 
+  /** The last hit of the beat: the home root, held. */
+  playLastHit(time: number, dur: string): void {
+    if (this._loopMode || !this.playEvent) return
+    this.applyArrangementMultiplierAt(1, time)
+    this.playEvent(time, { time: '0:0:0', note: Tone.Frequency(this.currentBassRoot(), 'midi').toNote(), dur, vel: 0.9, microShift: 0 })
+  }
+
   /** The new section's line starts at the next bar line, with the drums; waiting
    *  for the next chord to rebuild kept the old line playing for two more bars. */
   override setSectionName(name: string, variant = ''): void {

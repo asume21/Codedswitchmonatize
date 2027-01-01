@@ -13,8 +13,8 @@ import { MIX_ROLES } from './bandMix'
 import { MAX_SWING, SCALE_LABELS, SCALES, STYLE_OPTIONS, type ScaleKey } from './liveModel'
 import type { LiveSettings } from './liveSession'
 
-type Move = 'start' | 'stop' | 'new_take' | 'from_top' | 'last_beat'
-const MOVES: readonly Move[] = ['start', 'stop', 'new_take', 'from_top', 'last_beat']
+type Move = 'start' | 'stop' | 'end' | 'new_take' | 'from_top' | 'last_beat'
+const MOVES: readonly Move[] = ['start', 'stop', 'end', 'new_take', 'from_top', 'last_beat']
 
 export type BandOrder =
   | { do: Move }
@@ -129,6 +129,7 @@ export function ordersFromText(message: string, now: LiveSettings): BandOrder[] 
   if (/\b(?:last|previous) beat\b/.test(text)) return [{ do: 'last_beat' }]
   if (/^(?:run it back |take it |play it )?from the top\b/.test(text)) return [{ do: 'from_top' }]
   if (/^(?:stop|kill|cut) (?:the )?(?:band|beat|organism)\b/.test(text)) return [{ do: 'stop' }]
+  if (/^(?:end|finish|wrap up) (?:the )?(?:beat|song)\b|^(?:wrap|finish) it up\b/.test(text)) return [{ do: 'end' }]
   if (/^(?:start|wake)(?: up)? the (?:band|organism)\b/.test(text)) return [{ do: 'start' }]
   if (/^(?:new (?:beat|take)|switch (?:it|the beat)(?: up)?|(?:give me )?(?:another|a different|a new) (?:beat|one))\b/.test(text)) return [{ do: 'new_take' }]
 
@@ -170,7 +171,7 @@ export function bandBriefing(now: LiveSettings, isRunning: boolean): string {
   return `YOU RUN THE BAND. When the user wants the live beat changed, do it: end your reply with one line like
 <band>[{"do":"mute","part":"drum","on":true},{"do":"bpm","value":92}]</band>
 Orders (parts: ${MIX_ROLES.join(', ')}):
-- start, stop, new_take (a new beat), from_top, last_beat (bring back the one before)
+- start, stop (cut at once), end (finish the riff, land on the last chord, then stop), new_take (a new beat), from_top, last_beat (bring back the one before)
 - level 0-1, pan -1 to 1, low / high -12 to 12 dB, hall / echo 0-1: with "part" and "value"
 - mute: "part", "on" true or false. solo: "part", or null for everyone
 - bpm 60-180, density 0-1 (0.6 = as written), swing 0-${MAX_SWING}, mutation 0-1, reverb 0-1, delay 0-1: with "value"
@@ -187,6 +188,7 @@ export function describeOrder(o: BandOrder): string {
   switch (o.do) {
     case 'start': return 'Band playing'
     case 'stop': return 'Band stopped'
+    case 'end': return 'Ending the beat'
     case 'new_take': return 'New beat'
     case 'from_top': return 'From the top'
     case 'last_beat': return 'Last beat back on'
