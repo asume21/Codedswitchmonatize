@@ -61,7 +61,7 @@ import {
   vibratoDepthForCents,
 } from './melody/performerExpression'
 import { applyVoiceLeading } from './melody/voiceLeading'
-import { getRapStyle } from './rap/rapStyles'
+import { getBeatSet, getRapStyle, getStyleTake } from './rap/rapStyles'
 import { HarmonyTimeline, flourishIndex, leadLift, octaveShift, settleOnChord } from './melody/chordFit'
 import { applySoloistEmbellishments } from './melody/soloistEmbellishments'
 import { retirePart } from './partLifecycle'
@@ -199,10 +199,24 @@ export class MelodyGenerator extends GeneratorBase {
     this.phraseDirty = true
   }
   private riffLoops = 4
+  /** The hook has a riff of its own. Told a bar ahead, so it starts on the hook's first beat.
+   *  Mutation at 0 holds one riff all the way. */
+  setHook(isHook: boolean): void {
+    const before = this.playsHook
+    this.inHook = isHook
+    if (this.playsHook !== before) this.phraseDirty = true
+  }
+  private inHook = false
+  private get playsHook(): boolean { return this.inHook && this.riffLoops > 0 }
   isPhraseLocked(): boolean { return this.phraseLocked }
   /** A rap lead is one riff for the whole beat; only a soloist moves on from it. */
   private get holdsRiff(): boolean {
     return !this.isSoloMode && getRapStyle(getConductor().getScoreFrame().subGenre) !== null
+  }
+  /** From set 7 a melody that steps back plays fewer notes of the whole riff. Before, it
+   *  played one bar of it, over and over, for as long as the verse lasted. */
+  private get keepsWholeRiff(): boolean {
+    return this.holdsRiff && getBeatSet() >= 7 && getStyleTake() !== null
   }
   // Set by onSectionChange: bias the chorus/hook to a contrasting bank.
   private preferredMotifBankKey: string | null = null
@@ -1090,7 +1104,8 @@ export class MelodyGenerator extends GeneratorBase {
     // loops at loopEnd, so the figure simply plays twice per chord.
     // Try 16 (one bar) if two bars still reads as long.
     const HOOK_PHRASE_16THS = 32
-    let phraseLength = this.currentBehavior === MelodyBehavior.Lead
+    const wholeRiff = this.keepsWholeRiff
+    let phraseLength = wholeRiff || this.currentBehavior === MelodyBehavior.Lead
       ? (this.phraseLocked || holdsRiff
           ? HOOK_PHRASE_16THS
           : Math.max(this.isSoloMode ? 64 : 32, selectedLength))
@@ -1197,7 +1212,7 @@ export class MelodyGenerator extends GeneratorBase {
     this.part = null
 
     const phraseBars = Math.max(1, Math.ceil(phraseLength / 16))
-    const playsForm = holdsRiff && this.currentBehavior === MelodyBehavior.Lead && phraseBars === RIFF_BARS
+    const playsForm = (wholeRiff || (holdsRiff && this.currentBehavior === MelodyBehavior.Lead)) && phraseBars === RIFF_BARS
     const loopBars = playsForm ? RIFF_FORM_BARS : phraseBars
 
     this.part = this.createLivePart((time, event) => {
@@ -1549,7 +1564,8 @@ export class MelodyGenerator extends GeneratorBase {
       const conductor = getConductor()
       const score = conductor.getScoreFrame()
       const chord = score.currentChord ?? conductor.currentChord()
-      const behavior = this.currentBehavior === MelodyBehavior.Hint
+      // The hook is written while the section before it still asks for less.
+      const behavior = this.playsHook && !this.voiceActive && this.keepsWholeRiff ? 'lead' : this.currentBehavior === MelodyBehavior.Hint
         ? 'hint'
         : this.currentBehavior === MelodyBehavior.Respond ? 'respond' : 'lead'
       // The variation belongs in the MOTIF seed, not only in the rng stream.
@@ -1594,6 +1610,7 @@ export class MelodyGenerator extends GeneratorBase {
         pitchOffsetSemitones: this.pitchOffsetSemitones,
         length16ths,
         behavior,
+        secondRiff: this.playsHook,
         performerFamily: performer?.family,
         emotionalIntent: this.emotionalIntent,
       })

@@ -17,6 +17,7 @@ vi.mock('../melody/motifSelection', async (importOriginal) => {
 import { MelodyGenerator, snapNoteToScale } from '../MelodyGenerator'
 import { getMelodyBehavior } from '../patterns/MelodyPatternLibrary'
 import { getConductor } from '../../conductor/Conductor'
+import { setStyleTake, type BeatSet } from '../rap/rapStyles'
 import { selectMotifBankKey } from '../melody/motifSelection'
 import { noteToMidi } from '../../performers/InstrumentPerformerRouter'
 
@@ -502,5 +503,39 @@ describe('MelodyGenerator', () => {
       const afterSecond = (gen as any).lastPhraseEndMidi as number | null
       expect(afterSecond).not.toBeNull()
     })
+  })
+})
+
+describe('a rap melody that steps back for the rapper', () => {
+  const phrase = (set: BeatSet, hook = false) => {
+    setStyleTake(11, set)
+    getConductor().setSubGenre('trap')
+    const gen = new MelodyGenerator()
+    gen.setHook(hook)
+    gen.onSectionChange('verse', MelodyBehavior.Hint)
+    for (let i = 0; i < 3; i++) { (gen as any).lastRebuildTime = -Infinity; gen.processFrame(makePhysics(), makeOrganism({ current: OState.Flow, flowDepth: 1 })) }
+    expect((gen as any).currentBehavior).toBe(MelodyBehavior.Hint)
+    return (gen as any).part.loopEnd as string
+  }
+
+  it('plays fewer notes of the whole riff with its changes, not one bar on repeat', () => {
+    expect(phrase(7)).toBe('16m')
+    expect(phrase(6)).toBe('1m') // saved beats keep what they had
+    setStyleTake(null)
+  })
+
+  it('is at full strength when the hook is the next thing heard', () => {
+    setStyleTake(11, 7)
+    getConductor().setSubGenre('trap')
+    const gen = new MelodyGenerator() as any
+    gen.currentBehavior = MelodyBehavior.Hint
+    const count = () => gen.generatePhrase(32, makePhysics()).length
+    const thinned = count()
+    gen.setHook(true)
+    const hook = count()
+    gen.voiceActive = true // someone is rapping and the band follows them
+    expect(count()).toBeLessThan(hook)
+    expect(thinned).toBeLessThan(hook)
+    setStyleTake(null)
   })
 })

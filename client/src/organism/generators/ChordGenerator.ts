@@ -7,7 +7,7 @@
 import * as Tone from 'tone'
 import { buildFreeplayCompPlan } from './freeplay/ChordImproviser'
 import { keepWholeChord, tonesOf } from './freeplay/rapComp'
-import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey } from './freeplay/utils'
+import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey, placeOf } from './freeplay/utils'
 import { slotsToDur, compVoicingForHit } from './freeplay/score'
 import { logPart } from './partLog'
 import { shiftChord } from './shiftChord'
@@ -30,7 +30,9 @@ import type { TechniqueContext } from '../techniques/types'
 import { DEFAULT_HAT_AMOUNT } from './freeplay/hatAmount'
 import { setPartAmount, sixteenthsOf } from './freeplay/partAmount'
 import { DEFAULT_NOTE_LENGTH, setNoteLength } from './freeplay/noteLength'
-import { getLivePartStart, livePartStartOffset, quantizeGridTime } from './CompositionClock'
+import { getLivePartStart, getSongStartBar, livePartStartOffset, quantizeGridTime, ticksFromTransportTime } from './CompositionClock'
+import { getBeatSet, getStyleTake } from './rap/rapStyles'
+import { getProducerArrangementSlot } from '../state/ProducerArrangement'
 import { applyGroovePocket, buildHumanizeTemplate } from './groove'
 import { retirePart } from './partLifecycle'
 import { emitNote } from '../performance/performanceStream'
@@ -693,6 +695,8 @@ export class ChordGenerator extends GeneratorBase {
 
     /** Length of the freeplay comp figure (see the plan call below for why). */
     const compBars = this.role === 'lead' ? 2 : 4
+    const startAt = getLivePartStart(this.hasStartedPlayback)
+    const sectionBars = this.changes && getBeatSet() >= 7 && getStyleTake() !== null ? this.sectionBarsFrom(startAt, compBars) : undefined
 
     interface ChordPartEvent {
       time: string
@@ -828,6 +832,7 @@ export class ChordGenerator extends GeneratorBase {
         motifSeed: seed,
         kickTimes16ths: this.kickAnchors,
         leadBusy16ths: this.leadBusySlots,
+        sectionBars,
         // Chords-as-the-hook flip: when the composer/orchestrator puts the
         // chord seat in the lead role, the comp becomes the foreground hook
         // (foreground gestures, velocity presence, owns the space).
@@ -847,7 +852,7 @@ export class ChordGenerator extends GeneratorBase {
           ? tonesOf(midiNotes, ev.tones).map((m) => Tone.Frequency(m, 'midi').toNote())
           : ev.useNextVoicing
           ? conductor.nextVoicing().inner.map((m) => Tone.Frequency(m, 'midi').toNote())
-          : compVoicingForHit(midiNotes, compHit++).map((m) => Tone.Frequency(m, 'midi').toNote())
+          : compVoicingForHit(midiNotes, this.hitVoicing(compHit++, sectionBars?.[placeOf(ev.time).bar])).map((m) => Tone.Frequency(m, 'midi').toNote())
         events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0, microShift: ev.microShift, partial: ev.tones !== undefined && ev.tones !== 'all' })
       }
     } else {
@@ -897,7 +902,6 @@ export class ChordGenerator extends GeneratorBase {
       this.noteLength, sixteenthsOf, this.barsPerChord, true,
     ), noteStrings).map((event, hitIndex) => ({ ...event, hitIndex }))
 
-    const startAt = getLivePartStart(this.hasStartedPlayback)
 
     // Seamless handoff: keep old Part playing until the new one starts.
     const transport = Tone.getTransport()
@@ -1154,6 +1158,28 @@ export class ChordGenerator extends GeneratorBase {
     }
     }
   }
+
+  /** For each bar of a plan, the bar of the section it is first heard in. */
+  private sectionBarsFrom(startAt: Tone.Unit.Time, bars: number): number[] {
+    const lands = Math.round((ticksFromTransportTime(startAt) ?? 0) / (Tone.getTransport().PPQ * 4))
+    return Array.from({ length: bars }, (_, i) => {
+      const heardAt = lands + (((i - lands) % bars) + bars) % bars
+      return getProducerArrangementSlot(heardAt - getSongStartBar()).sectionBar
+    })
+  }
+
+  /** In the second eight of each sixteen the chord opens with its top note moved up. */
+  private hitVoicing(hit: number, sectionBar: number | undefined): number {
+    return hit === 0 && sectionBar !== undefined && sectionBar % 16 >= 8 ? 2 : hit
+  }
+
+  /** Whether the chords change a little every four bars. Off with Mutation at 0. */
+  setChanges(on: boolean): void {
+    if (on === this.changes) return
+    this.changes = on
+    this.conductorChordDirty = true
+  }
+  private changes = true
 
   private inTwoHands(voicing: { bass: number; inner: number[] }): number[] {
     const lowestInner = voicing.inner.length ? Math.min(...voicing.inner) : 60

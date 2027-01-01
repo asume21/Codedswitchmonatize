@@ -69,6 +69,49 @@ export function writeSlow(style: RapStyle, size: number, rng: () => number): Tun
     .map((n) => ({ ...n, degree: size < 5 ? n.degree % size : n.degree }))
 }
 
+/**
+ * The hook's own riff, made out of the beat's riff so the ear knows whose it is.
+ * Each way keeps something whole (the rhythm, the opening or the answer) and changes
+ * the rest. It comes home at the end.
+ */
+export function writeSecond(tune: readonly TuneNote[], size: number, rng: () => number): TuneNote[] {
+  const first = tune.filter((n) => n.bar === 0), second = tune.filter((n) => n.bar === 1)
+  if (!first.length || !second.length) return [...tune]
+  const end = tune[tune.length - 1]
+  const inReach = (d: number) => Math.max(LOW, Math.min(HIGH, d))
+  const moved = (notes: readonly TuneNote[], by: number) => notes.map((n) => ({ ...n, degree: inReach(n.degree + by) }))
+  const inBar = (notes: readonly TuneNote[], bar: 0 | 1) => notes.map((n) => ({ ...n, bar }))
+  /** The last note lands on a home note near the one before, not where the riff itself ends. */
+  const home = (line: TuneNote[]): TuneNote[] => {
+    const last = line[line.length - 1], before = line[line.length - 2] ?? last
+    const near = [LOW, 0, 2, 4, 7].filter((d) => size >= 5 || d < size).filter((d) => d !== end.degree)
+      .sort((a, b) => Math.abs(a - before.degree) - Math.abs(b - before.degree))
+    return [...line.slice(0, -1), { ...last, degree: near[0] }]
+  }
+  const top = Math.max(...tune.map((n) => n.degree))
+  const up = top + 2 <= HIGH ? 2 : top + 1 <= HIGH ? 1 : -2
+  const opening = first.slice(0, 3)
+  const ways: Array<() => TuneNote[]> = [
+    // Lifted: the same rhythm, higher.
+    () => home(moved(tune, up)),
+    // Chanted: its opening, said twice, the second time a step away.
+    () => home([...opening, ...inBar(moved(opening, rng() < 0.5 ? 1 : -1), 1)]),
+    // Turned round: the answer first, then the question, lifted.
+    () => home([...inBar(second, 0), ...inBar(moved(first, up), 1)]),
+    // Mirrored: the same rhythm, falling where it rose.
+    () => home(tune.map((n) => ({ ...n, degree: inReach(2 * first[0].degree - n.degree) }))),
+  ]
+  const said = (line: readonly TuneNote[]) => line.map((n) => `${n.bar}:${n.slot}:${n.degree}`)
+  const own = new Set(said(tune))
+  const isNew = (line: TuneNote[]) => {
+    const kept = said(line).filter((n) => own.has(n)).length
+    return kept <= line.length * 0.6 && new Set(line.map((n) => n.degree)).size >= Math.min(3, new Set(tune.map((n) => n.degree)).size)
+  }
+  const from = Math.floor(rng() * ways.length)
+  const tries = ways.map((_, i) => ways[(from + i) % ways.length]())
+  return tries.find(isNew) ?? tries[0]
+}
+
 /** In range, something in both bars, and a beat and a quarter of air somewhere. */
 function breathes(tune: TuneNote[]): boolean {
   const at = tune.map((n) => n.bar * 16 + n.slot).sort((a, b) => a - b)

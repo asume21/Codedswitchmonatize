@@ -6,7 +6,7 @@
 // folded many into one. Here a beat only draws figures that already fit its kicks,
 // and a held chord has figures of its own.
 import { compFigures } from '../rap/beatGrowth'
-import { snareSlots, type RapStyle, type Way } from '../rap/rapStyles'
+import { pocketSlot, snareSlots, type RapStyle, type Way } from '../rap/rapStyles'
 import type { CompGesture } from './types'
 import { hashString, mulberry32, placeOf } from './utils'
 
@@ -90,6 +90,58 @@ export function rapCompHits({ way, ...brief }: CompBrief & { way: Way }): readon
       return [bar(held[0]), bar(held[1])]
     }
   }
+}
+
+/** What a bar does with the beat's chords. */
+export type CompChange = 'none' | 'push' | 'turn' | 'breathe'
+
+/** Every fourth bar is the one that changes, always the same way, so the ear learns when
+ *  to expect it: a push, a new ending, a push, and a stop before the 16 comes round. */
+export const changeAt = (sectionBar: number): CompChange =>
+  sectionBar % 4 !== 3 ? 'none' : (['push', 'turn', 'push', 'breathe'] as const)[Math.floor(sectionBar / 4) % 4]
+
+/** Where the chords stop in a bar that breathes. */
+export const BREATH_AT = 12
+
+/** One bar of the beat's chords, changed a little. The start of the bar always stays. */
+export function changeComp(bar: readonly CompHit[], change: CompChange, { style, way, turn }: { style: RapStyle; way: Way; turn: number }): CompHit[] {
+  if (change === 'none' || !bar.length) return [...bar]
+  const late = bar.filter((h) => h.slot >= 8)
+  const early = bar.filter((h) => h.slot < 8)
+  if (change === 'breathe') {
+    // A bar that already ends early stops one hit sooner, so the stop is still heard.
+    return bar.slice(0, Math.max(1, late.length ? early.length : bar.length - 1))
+  }
+  if (way === 'broken') {
+    // The same count, other notes: the end of the bar climbs, or comes back down.
+    const ending = (order: number[]) => {
+      const from = Math.max(1, bar.length - order.length)
+      return bar.map((h, i) => (i < from ? h : { ...h, tones: order[i - from] }))
+    }
+    const same = (line: CompHit[]) => line.every((h, i) => h.tones === bar[i].tones)
+    const orders = change === 'push' ? [[1, 2, 3, 3], [2, 1, 2, 3]] : [[3, 2, 1, 0], [2, 3, 1, 2]]
+    return orders.map(ending).find((line) => !same(line)) ?? ending(orders[0])
+  }
+  const rng = mulberry32(hashString(`change:${change}:${turn}`))
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]
+  const tones: Tones = way === 'lowHigh' ? 'upper' : bar[bar.length - 1].tones
+  const snares = snareSlots(style)
+  const kicks = new Set([...style.kicksA, ...style.kicksB])
+  // Two steps can be pulled onto one kick. Judge a hit by where it sounds, or the change is lost.
+  const sounds = (slot: number) => (way === 'pulse' ? slot : pocketSlot(style, slot))
+  const open = [8, 10, 12, 14].filter((s) => way === 'pulse' || !snares.has(s))
+    .filter((s, i, all) => all.findIndex((t) => sounds(t) === sounds(s)) === i)
+  const clear = open.filter((s) => way === 'pulse' || !kicks.has(s))
+  const free = clear.length >= 2 ? clear : open
+  if (change === 'push') {
+    // One more hit, leaning into the next bar. A bar already full there loses its last one.
+    const room = free.filter((s) => s >= 10 && !bar.some((h) => sounds(h.slot) === sounds(s))).pop()
+    return room === undefined ? [...bar.slice(0, -1)] : [...bar, { slot: room, tones }].sort((a, b) => a.slot - b.slot)
+  }
+  const now = [...new Set(late.map((h) => sounds(h.slot)))].join()
+  const endings = [[], ...free.map((s) => [s]), ...free.flatMap((a) => free.filter((b) => b > a).map((b) => [a, b]))]
+    .filter((slots) => slots.map(sounds).join() !== now && early.length + slots.length > 0)
+  return [...early, ...pick(endings).map((slot): CompHit => ({ slot, tones }))]
 }
 
 /** The notes of a hit, from the chord's own, low to high. */

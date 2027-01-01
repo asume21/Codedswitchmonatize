@@ -7,7 +7,7 @@ import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
 import { compFigures } from '../rap/beatGrowth'
-import { isHeld, rapCompHits, type Tones } from './rapComp'
+import { BREATH_AT, changeAt, changeComp, type CompChange, isHeld, rapCompHits, type Tones } from './rapComp'
 import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, getStyleTake, getWay, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
@@ -174,9 +174,14 @@ function buildRapComp(ctx: FreeplayContext, style: RapStyle, bars: number): Comp
   const two = rapCompHits({ style, way, gesture, turn: getCompTurn(), seed: ctx.motifSeed })
   const leadBusy = new Set((ctx.leadBusy16ths ?? []).map((s) => Math.floor(s)))
 
+  // A quiet section is already a change: there the chords only hold.
+  const changes = Array.from({ length: bars }, (_, bar): CompChange =>
+    (quiet || getBeatSet() < 7 || !ctx.sectionBars ? 'none' : changeAt(ctx.sectionBars[bar] ?? 0)))
+
   const hits = Array.from({ length: bars }, (_, bar) => {
     // A count stays even: one hit of it pulled onto a kick would be the stumble.
-    const inPocket = new Map(two[bar % 2].map((h) => [steady ? h.slot : pocketSlot(style, h.slot), h.tones]))
+    const played = changeComp(two[bar % 2], changes[bar], { style, way, turn: getCompTurn() })
+    const inPocket = new Map(played.map((h) => [steady ? h.slot : pocketSlot(style, h.slot), h.tones]))
     const slots = [...inPocket.keys()].sort((a, b) => a - b)
     // Behind a lead, short hits leave the lead's own moments to it. A count or a broken
     // chord goes on: with holes in it, it is neither.
@@ -186,7 +191,8 @@ function buildRapComp(ctx: FreeplayContext, style: RapStyle, bars: number): Comp
 
   return hits.map(({ bar, slot, first, tones }, i) => {
     const next = hits[i + 1]
-    const gap = (next ? next.bar * 16 + next.slot : bars * 16) - (bar * 16 + slot)
+    const stops = changes[bar] === 'breathe' ? BREATH_AT : Infinity
+    const gap = Math.min(stops - slot, (next ? next.bar * 16 + next.slot : bars * 16) - (bar * 16 + slot))
     const level = (held ? (first ? 0.55 : 0.48) : first ? 0.58 : 0.48) - (quiet ? 0.05 : 0) - (bar % 2 ? 0.03 : 0)
     const microShift = keysPocketShiftSec(style, ctx.rng)
     return {

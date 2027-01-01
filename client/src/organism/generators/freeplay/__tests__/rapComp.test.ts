@@ -115,3 +115,44 @@ it('a new beat does not bring back the lead rhythm of the last ones, whoever the
   }
   heard.forEach((h, i) => expect(heard.slice(Math.max(0, i - 4), i), `beat ${i}`).not.toContain(h))
 })
+
+describe('the chords change a little every four bars', () => {
+  const four = (family: string, salt: number, hookMode: boolean, from: number, set: 6 | 7 = 7, energy = 0.6) => {
+    setSessionSalt(salt); setStyleTake(salt, set)
+    const plan = buildFreeplayCompPlan({
+      rootMidi: 48, chordIntervals: [0, 3, 7], bars: 4, swing: 0, subGenre: family, energy, density: 0.6, sectionName: 'verse',
+      motifSeed: hashString(`chord:verse:${family}`), kickTimes16ths: [], hookMode, rng: mulberry32(salt), sectionBars: [0, 1, 2, 3].map((i) => from + i),
+    })
+    const bars = [0, 1, 2, 3].map((bar) => plan.filter((e) => Math.floor(slotOf(e.time) / 16) === bar))
+    return { plan, bars, said: bars.map((b) => b.map((e) => `${slotOf(e.time) % 16}:${e.tones ?? 'all'}`).join()) }
+  }
+
+  it.each(TYPE_BEATS)('$label: three bars as written, and only the fourth is different', ({ family, style }) => {
+    setActiveRapStyle(style)
+    for (const salt of SALTS) for (const hook of [true, false]) {
+      const plain = four(family, salt, hook, 0, 6).said
+      let changed = 0
+      for (const from of [0, 4, 8, 12]) {
+        const { said, bars } = four(family, salt, hook, from)
+        expect(said.slice(0, 3), `${salt} ${from}`).toEqual(plain.slice(0, 3))
+        if (said[3] !== plain[3]) changed += 1
+        expect(bars[3].length, `${salt} ${from} silent`).toBeGreaterThan(0)
+        expect(new Set(bars[3].map((e) => e.time)).size).toBe(bars[3].length)
+        // The bar starts as it always does.
+        expect(said[3].split(',')[0].split(':')[0], `${salt} ${from}`).toBe(plain[3].split(',')[0].split(':')[0])
+        expect(four(family, salt, hook, from).said).toEqual(said)
+      }
+      expect(changed, `${salt} hook ${hook}`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('leaves older beats and quiet sections as they were', () => {
+    for (const { family, style } of TYPE_BEATS) {
+      setActiveRapStyle(style)
+      for (const salt of SALTS.slice(0, 20)) for (const from of [0, 4, 12]) {
+        expect(four(family, salt, true, from, 6).plan).toEqual(four(family, salt, true, 0, 6).plan)
+        expect(four(family, salt, false, from, 7, 0.3).said).toEqual(four(family, salt, false, 0, 6, 0.3).said)
+      }
+    }
+  })
+})

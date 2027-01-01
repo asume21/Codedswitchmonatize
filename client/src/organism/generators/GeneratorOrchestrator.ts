@@ -1966,6 +1966,7 @@ export class GeneratorOrchestrator {
     if (!Number.isFinite(loops) || loops <= 0) {
       this.melodyEvolveLoops = 0
       this.melody.setRiffLoops(0)
+      this.chord.setChanges(false)
       this.melody.setPhraseVariation(0)
       this.melody.setPhraseLocked(true)
       orgLog('melodyEvolve', { loops: 0, locked: true })
@@ -1973,6 +1974,7 @@ export class GeneratorOrchestrator {
     }
     this.melodyEvolveLoops = Math.max(1, Math.min(32, Math.round(loops)))
     this.melody.setRiffLoops(this.melodyEvolveLoops)
+    this.chord.setChanges(true)
     this.applyPhraseLocks()
     orgLog('melodyEvolve', { loops: this.melodyEvolveLoops })
     return this.melodyEvolveLoops
@@ -2762,6 +2764,7 @@ export class GeneratorOrchestrator {
     this.director.setArrangementEnabled(enabled)
     orgLog('arrangement:toggle', { enabled })
     if (!enabled) {
+      this.melody.setHook(false) // without sections there is no hook
       // Clear any pending scheduled break events
       const transport = Tone.getTransport()
       this.scheduledBreakEventIds.forEach(id => {
@@ -3156,8 +3159,10 @@ export class GeneratorOrchestrator {
     // on its first beat. Choosing it on the section's own bar is only the fallback
     // for the very first bar, or a bar the tab slept through.
     const onLastBar = sectionBar === section.bars - 1
+    const nextBar = getProducerArrangementSlot(barNumber + 1).slot.name
+    this.melody.setHook(/drop|hook|chorus/i.test(nextBar))
     const entersSection = onLastBar
-      ? getProducerArrangementSlot(barNumber + 1).slot.name !== section.name
+      ? nextBar !== section.name
       : section.name !== this.lastArrangementSection && this.harmonyReadyForBar !== barNumber
     if (entersSection) {
       const plan = conductor.getActivePlan()

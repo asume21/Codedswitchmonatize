@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { sketchLoop, pickBestLoop } from '../loopPicker'
+import { buildFreeplayMelodyNotes } from '../MelodyImproviser'
 import { buildFreeplayBassNotes } from '../BassImproviser'
 import { rerollSessionSalt, mulberry32, setSessionSalt } from '../utils'
 import { getRapStyle, setActiveRapStyle, setStyleTake, snareSlots, TUNE_SHAPES, tuneShapeFor, wayFor } from '../../rap/rapStyles'
@@ -56,6 +57,48 @@ describe('the bass of a rap beat', () => {
         })
         expect(bass[0].pitch, id).toBe('C2')
         for (const n of bass) expect(n.pitch, `${id} ${salt}`).toMatch(/^(C|D#|G|A#)\d$/)
+      }
+    }
+  })
+})
+
+describe('the second riff, for the hook', () => {
+  const riff = (family: string, salt: number, sectionName: string, set: 6 | 7 = 7, secondRiff = sectionName.startsWith('drop')) => {
+    setSessionSalt(salt); setStyleTake(salt, set)
+    const style = getRapStyle(family)!
+    return buildFreeplayMelodyNotes({
+      rootMidi: 36, chordIntervals: [0, 3, 7], bars: 2, swing: 0, subGenre: family, energy: 0.7, density: 0.7, sectionName, motifSeed: 0,
+      kickTimes16ths: [], scaleIntervals: style.scale, keyPitchClass: 0, chordDegrees: [], preferredDegrees: [], octave: 5, length16ths: 32,
+      behavior: 'lead', secondRiff, rng: mulberry32(salt),
+    })
+  }
+  const said = (notes: ReturnType<typeof riff>) => notes.map((n) => `${n.time}:${n.pitch}`)
+
+  it.each(TYPE_BEATS)('$label: another riff, out of the same one, and the same each time the hook comes', ({ family, style }) => {
+    setActiveRapStyle(style)
+    for (const salt of SALTS) {
+      const verse = riff(family, salt, 'verse'), hook = riff(family, salt, 'drop')
+      expect(said(hook), `${salt}`).not.toEqual(said(verse))
+      expect(said(riff(family, salt, 'drop2'))).toEqual(said(hook))
+      // Written while the breakdown is still playing, it is already whole.
+      expect(said(riff(family, salt, 'breakdown', 7, true))).toEqual(said(hook))
+      // The verse is still the beat's riff, before and after.
+      expect(said(riff(family, salt, 'build'))).toEqual(said(verse))
+      // Related: it shares most of its rhythm with the riff, in one bar or the other.
+      const slots = (notes: typeof verse) => new Set(notes.map((n) => n.time.split(':').slice(1).join(':')))
+      const own = slots(verse)
+      expect([...slots(hook)].filter((t) => own.has(t)).length / slots(hook).size, `${salt}`).toBeGreaterThanOrEqual(0.99)
+      expect(hook.some((n) => n.time.startsWith('0')) && hook.some((n) => n.time.startsWith('1'))).toBe(true)
+      expect(new Set(hook.map((n) => n.time)).size).toBe(hook.length)
+    }
+  })
+
+  it('older beats, and a band told to keep one riff, do', () => {
+    for (const { family, style } of TYPE_BEATS) {
+      setActiveRapStyle(style)
+      for (const salt of SALTS.slice(0, 20)) {
+        expect(said(riff(family, salt, 'drop', 6))).toEqual(said(riff(family, salt, 'verse', 6)))
+        expect(said(riff(family, salt, 'drop', 7, false))).toEqual(said(riff(family, salt, 'verse')))
       }
     }
   })

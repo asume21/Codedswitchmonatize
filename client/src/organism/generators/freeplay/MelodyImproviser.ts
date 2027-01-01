@@ -7,7 +7,7 @@ import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
 import { getSessionSalt, hashString, jitterVel, midiToNote, mulberry32, swungTime, sectionKind, SectionKind } from './utils'
 import { getBeatSet, getRapStyle, getTuneShape, getWay, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
-import { writeLoop, writeSlow, writeTune, type TuneNote } from './rapTune'
+import { writeLoop, writeSecond, writeSlow, writeTune, type TuneNote } from './rapTune'
 import {
   contourOffset,
   isStrongBeat,
@@ -604,14 +604,21 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
   // Two notes a bar can only make a handful of tunes, so sparse styles sometimes take a third.
   const targetPerBar = middle < 3 && maxN >= 3 && ctx.rng() < 0.6 ? 3 : middle
   // Quiet sections play fewer notes OF the idea, not another idea.
-  const sparse = kind === 'intro' || kind === 'breakdown' || behavior === 'hint'
+  // The hook is written a bar early, while a breakdown is still going: it is never thinned.
+  const sparse = (!ctx.secondRiff && (kind === 'intro' || kind === 'breakdown')) || behavior === 'hint'
 
   const shape = getTuneShape()
   if (shape) {
     const way = getWay(style)
-    if (way === 'loop') return renderRapLine(scaleCtx, style, tuneOver(writeLoop(scale.length, ctx.rng), bars, sparse), totalSlots, 3)
-    if (way === 'broken') return renderRapLine(scaleCtx, style, tuneOver(writeSlow(style, scale.length, ctx.rng), bars, false), totalSlots, 8)
-    const tune = writeTune({ shape, style, scale, accents: cellAccentSet, entersAnywhere: getBeatSet() >= 5, rng: ctx.rng })
+    // The hook answers the verse with a riff of its own. It is made from a separate
+    // stream, so the beat's first riff is the same with it or without it.
+    const isHook = ctx.secondRiff === true && getBeatSet() >= 7
+    const here = (tune: TuneNote[]) => (isHook
+      ? writeSecond(tune, scale.length, mulberry32(hashString(`second:${ctx.subGenre}`) + getSessionSalt()))
+      : tune)
+    if (way === 'loop') return renderRapLine(scaleCtx, style, tuneOver(here(writeLoop(scale.length, ctx.rng)), bars, sparse), totalSlots, 3)
+    if (way === 'broken') return renderRapLine(scaleCtx, style, tuneOver(here(writeSlow(style, scale.length, ctx.rng)), bars, false), totalSlots, 8)
+    const tune = here(writeTune({ shape, style, scale, accents: cellAccentSet, entersAnywhere: getBeatSet() >= 5, rng: ctx.rng }))
     return renderRapLine(scaleCtx, style, tuneOver(tune, bars, sparse), totalSlots, shape === 'longNotes' ? 8 : style.melody.maxHold ?? 4)
   }
 

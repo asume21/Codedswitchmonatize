@@ -349,9 +349,11 @@ export const activeTypeBeat = (subGenre: string): string | null =>
 // bass more shapes. Set 5 gives held and background chords rhythms of their own
 // (freeplay/rapComp.ts) and the lead five more shapes and more places to come in.
 // Set 6 gives the chords and lead four more ways of playing together (see WAYS).
+// Set 7 moves inside the beat: a second riff for the hook (writeSecond in rapTune.ts)
+// and chords that change a little every four bars (changeComp in rapComp.ts).
 // A new set is a new number here, never an edit.
-export type BeatSet = 1 | 2 | 3 | 4 | 5 | 6
-export const BEAT_SET: BeatSet = 6
+export type BeatSet = 1 | 2 | 3 | 4 | 5 | 6 | 7
+export const BEAT_SET: BeatSet = 7
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
