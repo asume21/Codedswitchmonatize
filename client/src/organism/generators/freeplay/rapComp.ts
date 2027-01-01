@@ -6,7 +6,7 @@
 // folded many into one. Here a beat only draws figures that already fit its kicks,
 // and a held chord has figures of its own.
 import { compFigures } from '../rap/beatGrowth'
-import { snareSlots, type RapStyle } from '../rap/rapStyles'
+import { snareSlots, type RapStyle, type Way } from '../rap/rapStyles'
 import type { CompGesture } from './types'
 import { hashString, mulberry32 } from './utils'
 
@@ -38,6 +38,66 @@ function figuresBetween(style: RapStyle, gesture: CompGesture): number[][] {
   const fits = [off([...style.kicksA, ...style.kicksB]), off(style.kicksA)].find((f) => f.length >= 8) ?? all
   const late = fits.filter((f) => f[0] === 0 && f.slice(1).every((s) => s >= 8))
   return gesture === 'call-response' && late.length >= 2 ? late : fits
+}
+
+/** What sounds on a hit: the chord, the chord without its root, or one of its notes (0 = the root). */
+export type Tones = 'all' | 'upper' | number
+export interface CompHit { slot: number; tones: Tones }
+
+// These two count steadily through the bar, backbeat included: the ear follows the
+// count, so a hit under the snare is not the stumble a single stab there would be.
+const BROKEN_STEPS = [
+  [0, 2, 4, 6, 8, 10, 12, 14], [0, 2, 4, 6, 8, 10, 12], [0, 2, 4, 6, 10, 12, 14], [0, 4, 6, 8, 12, 14], [0, 2, 6, 8, 10, 14],
+  [0, 2, 4, 8, 10, 12], [0, 6, 8, 10, 12, 14], [0, 4, 8, 12], [0, 2, 4, 6, 8], [0, 2, 4, 6],
+]
+const BROKEN_ORDERS = [
+  [0, 1, 2, 3], [0, 2, 1, 2], [0, 2, 3, 2], [0, 3, 2, 1], [0, 1, 2, 3, 2, 1], [0, 1, 3], [0, 2, 3], [0, 1, 2, 1, 3, 1], [3, 2, 1], [0, 3, 1, 2],
+]
+const PULSES = [
+  [0, 4, 8, 12], [0, 2, 4, 6, 8, 10, 12, 14], [0, 4, 6, 8, 12, 14], [0, 2, 4, 8, 10, 12], [0, 4, 8, 10, 12], [0, 4, 8, 12, 14],
+  [0, 2, 4, 6, 8, 12], [2, 6, 10, 14], [0, 4, 6, 12], [0, 2, 4, 6, 8, 10],
+]
+
+/** The beat's two bars of chords, whichever way it is played. */
+export function rapCompHits({ way, ...brief }: CompBrief & { way: Way }): readonly [CompHit[], CompHit[]] {
+  const { style, turn } = brief
+  const rng = mulberry32(hashString(`way:${turn}`))
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]
+  const twice = (bar: () => CompHit[]): readonly [CompHit[], CompHit[]] => {
+    const first = bar()
+    return [first, rng() < 0.5 ? first : bar()]
+  }
+  switch (way) {
+    case 'broken': {
+      const order = pick(BROKEN_ORDERS)
+      return twice(() => pick(BROKEN_STEPS).map((slot, i) => ({ slot, tones: order[i % order.length] })))
+    }
+    case 'pulse': {
+      const light = rng() < 0.5
+      const steps = pick(PULSES)
+      // The second bar may stop early, and leave room before the count starts again.
+      const reply = rng() < 0.5 ? steps : steps.filter((s) => s < 10)
+      const bar = (slots: number[]): CompHit[] => slots.map((slot, i) => ({ slot, tones: light && i > 0 ? 'upper' : 'all' }))
+      return [bar(steps), bar(reply)]
+    }
+    case 'lowHigh': {
+      const answers = figuresBetween(style, 'stabs').map((f) => f.filter((s) => s > 0)).filter((f) => f.length)
+      return twice(() => [{ slot: 0, tones: 0 }, ...pick(answers).map((slot): CompHit => ({ slot, tones: 'upper' }))])
+    }
+    default: {
+      const held = rapCompBars(way === 'loop' ? { ...brief, gesture: 'sustain' } : brief)
+      const bar = (slots: number[]): CompHit[] => slots.map((slot) => ({ slot, tones: 'all' }))
+      return [bar(held[0]), bar(held[1])]
+    }
+  }
+}
+
+/** The notes of a hit, from the chord's own, low to high. */
+export function tonesOf(chord: readonly number[], tones: Tones): number[] {
+  if (tones === 'all' || chord.length < 2) return [...chord]
+  const upper = chord.slice(1)
+  if (tones === 'upper') return upper
+  return [tones === 0 ? chord[0] : upper[(tones - 1) % upper.length]]
 }
 
 export const isHeld = (gesture: CompGesture): boolean => gesture === 'sustain' || gesture === 'phrase-end'

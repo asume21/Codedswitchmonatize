@@ -6,8 +6,8 @@ import type { FreeplayContext } from './types'
 import { getSectionMotif, varyMotif, SLOT_PRIORITY } from './motif'
 import { getSongCell } from './songCell'
 import { getSessionSalt, hashString, jitterVel, midiToNote, mulberry32, swungTime, sectionKind, SectionKind } from './utils'
-import { getBeatSet, getRapStyle, getTuneShape, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
-import { writeTune, type TuneNote } from './rapTune'
+import { getBeatSet, getRapStyle, getTuneShape, getWay, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { writeLoop, writeSlow, writeTune, type TuneNote } from './rapTune'
 import {
   contourOffset,
   isStrongBeat,
@@ -608,6 +608,9 @@ function buildRapRiffMelodyNotes(ctx: MelodyFreeplayContext, style: RapStyle): S
 
   const shape = getTuneShape()
   if (shape) {
+    const way = getWay(style)
+    if (way === 'loop') return renderRapLine(scaleCtx, style, tuneOver(writeLoop(scale.length, ctx.rng), bars, sparse), totalSlots, 3)
+    if (way === 'broken') return renderRapLine(scaleCtx, style, tuneOver(writeSlow(style, scale.length, ctx.rng), bars, false), totalSlots, 8)
     const tune = writeTune({ shape, style, scale, accents: cellAccentSet, entersAnywhere: getBeatSet() >= 5, rng: ctx.rng })
     return renderRapLine(scaleCtx, style, tuneOver(tune, bars, sparse), totalSlots, shape === 'longNotes' ? 8 : style.melody.maxHold ?? 4)
   }

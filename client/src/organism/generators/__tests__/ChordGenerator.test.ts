@@ -9,6 +9,8 @@ vi.mock('tone', () => createToneMock())
 import { ChordGenerator, pocketChordBelowLead } from '../ChordGenerator'
 import { getConductor, resetConductor } from '../../conductor/Conductor'
 import * as Tone from 'tone'
+import { RAP_STYLES, setStyleTake, wayFor } from '../rap/rapStyles'
+import { setSessionSalt } from '../freeplay/utils'
 
 function makePhysics(overrides: Partial<PhysicsState> = {}): PhysicsState {
   return {
@@ -80,6 +82,24 @@ describe('ChordGenerator (Phase 4 — passive Conductor reader)', () => {
     gen.triggerAnswerStab(10, 0.8)
     expect(inner.fallbackGate.isOpen).toBe(true)
     gen.dispose()
+  })
+
+  it.each(['lead', 'support'] as const)('plays a broken chord one note at a time, all the way through (%s)', (role) => {
+    const salt = Array.from({ length: 500 }, (_, i) => i).find((i) => wayFor(i, RAP_STYLES.trap) === 'broken')!
+    setSessionSalt(salt)
+    setStyleTake(salt)
+    const gen = new ChordGenerator()
+    const conductor = getConductor()
+    vi.spyOn(conductor, 'getScoreFrame').mockReturnValue({ ...conductor.getScoreFrame(), subGenre: 'trap' })
+    const live = vi.spyOn(gen as any, 'createLivePart')
+    gen.setRole(role)
+    gen.onStateTransition(OState.Flow, makePhysics())
+    const events = live.mock.lastCall![1] as Array<{ time: string; notes: string[] }>
+    expect(events.every((e) => e.notes.length === 1)).toBe(true)
+    expect(new Set(events.map((e) => e.notes[0])).size).toBeGreaterThanOrEqual(3)
+    // Behind a lead the plan is four bars: none of them may be cut off.
+    expect(new Set(events.map((e) => e.time.split(':')[0])).size).toBe(role === 'lead' ? 2 : 4)
+    setStyleTake(null)
   })
 
   it('delegates pickNewProgression to the Conductor', () => {

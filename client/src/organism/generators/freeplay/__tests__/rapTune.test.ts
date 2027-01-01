@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { sketchLoop, pickBestLoop } from '../loopPicker'
 import { buildFreeplayBassNotes } from '../BassImproviser'
 import { rerollSessionSalt, mulberry32, setSessionSalt } from '../utils'
-import { getRapStyle, setActiveRapStyle, setStyleTake, snareSlots, TUNE_SHAPES, tuneShapeFor } from '../../rap/rapStyles'
+import { getRapStyle, setActiveRapStyle, setStyleTake, snareSlots, TUNE_SHAPES, tuneShapeFor, wayFor } from '../../rap/rapStyles'
 import { TYPE_BEATS } from '../../rap/typeBeats'
 
 const SALTS = Array.from({ length: 80 }, (_, i) => i * 99991 + 7)
@@ -19,12 +19,13 @@ describe('the lead of a rap beat', () => {
       setStyleTake(null)
       const at = tune.map((n) => n.at)
       expect(new Set(at).size).toBe(at.length)
-      for (const bar of [0, 1]) expect(at.filter((t) => Math.floor(t / 16) === bar).length).toBeLessThanOrEqual(5)
+      const way = wayFor(salt, style)
+      for (const bar of [0, 1]) expect(at.filter((t) => Math.floor(t / 16) === bar).length).toBeLessThanOrEqual(way === 'loop' ? 8 : way === 'broken' ? 2 : 5)
       expect(at.some((t) => t < 16) && at.some((t) => t >= 16), `${salt}`).toBe(true)
-      for (const t of at) expect(snares.has(t % 16), `${salt} lands on the snare`).toBe(false)
+      if (way !== 'loop') for (const t of at) expect(snares.has(t % 16), `${salt} lands on the snare`).toBe(false)
       expect(Math.max(...tune.map((n) => n.midi)) - Math.min(...tune.map((n) => n.midi))).toBeLessThanOrEqual(19)
       // Somewhere in the two bars there is a breath.
-      expect(Math.max(...at.map((t, i) => (at[i + 1] ?? at[0] + 32) - t)), `${salt}`).toBeGreaterThanOrEqual(5)
+      if (way !== 'loop') expect(Math.max(...at.map((t, i) => (at[i + 1] ?? at[0] + 32) - t)), `${salt}`).toBeGreaterThanOrEqual(5)
       expect(tuneOf(family, salt)).toEqual(tune) // the same beat is the same tune
     }
   })
@@ -33,7 +34,7 @@ describe('the lead of a rap beat', () => {
     for (const { id, family, style } of TYPE_BEATS) {
       setActiveRapStyle(style)
       const rhythms = new Set(SALTS.map((s) => tuneOf(family, s).map((n) => n.at).join()))
-      expect(rhythms.size, id).toBeGreaterThan(40)
+      expect(rhythms.size, id).toBeGreaterThan(30)
     }
   })
 

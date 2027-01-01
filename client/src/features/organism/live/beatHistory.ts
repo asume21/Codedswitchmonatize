@@ -7,6 +7,7 @@
  */
 import type { PerfRole } from '../../../organism/performance/performanceStream'
 import { BAND_ROLES, LOOP_ROWS, type BeatRecipe } from '../../../organism/generators/playingBeat'
+import { BEAT_SET } from '../../../organism/generators/rap/rapStyles'
 import { readBandMix } from './bandMix'
 import { readScene, type LiveScene } from './liveModel'
 import type { LiveSettings } from './liveSession'
@@ -46,7 +47,7 @@ function read(raw: unknown): PlayedBeat | null {
   const given = (settings?.muted ?? {}) as Record<string, unknown>
   const muted: LiveSettings['muted'] = {}
   for (const role of ROLES) if (given[role] === true) muted[role] = true
-  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band, ...loops, ...(beat.set === 2 || beat.set === 3 || beat.set === 4 || beat.set === 5 ? { set: beat.set } : {}) }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
+  return { beat: { seed: beat.seed, cast: beat.cast, rolls, band, ...loops, ...(isCount(beat.set, BEAT_SET) && beat.set >= 2 ? { set: beat.set } : {}) }, settings: { ...rest, muted, mix: readBandMix(settings?.mix) } }
 }
 
 function load(): PlayedBeat[] {

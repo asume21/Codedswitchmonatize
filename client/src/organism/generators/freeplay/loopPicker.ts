@@ -13,9 +13,9 @@ import { durationToSixteenths, getSessionSalt, hashString, isSeedPinned, mulberr
 import { settleOnChord } from '../melody/chordFit'
 import {
   chordIndex, chordsFor, chordsForTake, compTurnFor, feelIndex, feelsFor, getBeatSet, getRapStyle, getStyleTake, kickIndex, kicksFor,
-  kicksForTake, setStyleTake, tuneShapeFor, tuneShapes,
+  kicksForTake, setStyleTake, tuneShapeFor, tuneShapes, WAYS, wayFor,
 } from '../rap/rapStyles'
-import { rapCompBars } from './rapComp'
+import { rapCompHits } from './rapComp'
 import { freshOnly, lastUsed, rememberUsed } from '../rap/recentBeats'
 import type { ScheduledNote } from '../types'
 
@@ -109,7 +109,8 @@ function compRhythm(subGenre: string, seed: number): string {
   setStyleTake(seed)
   const style = getRapStyle(subGenre)
   setStyleTake(before, setBefore)
-  return style ? text(rapCompBars({ style, gesture: 'stabs', turn: compTurnFor(seed), seed: 0 })[0]) : ''
+  if (!style) return ''
+  return String(hashString(text(rapCompHits({ style, way: wayFor(seed, style), gesture: 'stabs', turn: compTurnFor(seed), seed: 0 })[0])))
 }
 
 const leadRhythm = (loop: LoopSketch): string => loop.lead.filter((n) => n.at < 32).map((n) => n.at).join()
@@ -129,6 +130,7 @@ export function rememberBeat(subGenre: string): void {
   rememberUsed(`chords:${style.label}`, text(chordsForTake(style, seed)))
   rememberUsed(`comp:${style.label}`, compRhythm(subGenre, seed))
   rememberUsed(`tune:${style.label}`, tuneShapeFor(seed))
+  rememberUsed('way', wayFor(seed, style))
   // For every artist together: going from one to the next should not bring the same lead.
   const loop = sketchLoop(subGenre, seed)
   if (loop?.lead.length) rememberUsed('lead', leadRhythm(loop))
@@ -154,13 +156,18 @@ export function pickBestLoop(subGenre: string, userScale?: readonly number[] | n
   // other, the shape the score likes best would win nearly every time.
   const shapes = freshOnly(`tune:${style.label}`, tuneShapes(), String, 5)
   const shape = shapes[Math.floor(rng() * shapes.length)]
+  // Nor should the way it is played come straight back. Only ways this style has.
+  const played = WAYS.filter((way) => Array.from({ length: 60 }, (_, i) => wayFor(i, style)).includes(way))
+  const ways = new Set(freshOnly('way', played, String, 2))
+  const draws = Array.from({ length: 40 }, () => wayFor(Math.floor(rng() * 0x7fffffff), style)).filter((w) => ways.has(w))
+  const way = draws[0] ?? played[0]
   const lastComps = lastUsed(`comp:${style.label}`, 6)
   // A salt decides the whole beat, so skip the ones that land on something just played.
   const nextSalt = () => {
     for (let tries = 0; tries < 2000; tries++) {
       const salt = Math.floor(rng() * 0x7fffffff)
       if (kicks[kickIndex(kicks.length, salt)] && chords[chordIndex(chords.length, salt)]
-        && tuneShapeFor(salt) === shape
+        && wayFor(salt, style) === way && tuneShapeFor(salt) === shape
         && feels[feelIndex(feels.length, salt)]
         && !lastComps.includes(compRhythm(subGenre, salt))) return salt
     }

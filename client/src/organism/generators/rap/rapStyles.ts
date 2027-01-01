@@ -348,9 +348,10 @@ export const activeTypeBeat = (subGenre: string): string | null =>
 // together in every way that fits (beatGrowth.ts), and gives the lead and the
 // bass more shapes. Set 5 gives held and background chords rhythms of their own
 // (freeplay/rapComp.ts) and the lead five more shapes and more places to come in.
+// Set 6 gives the chords and lead four more ways of playing together (see WAYS).
 // A new set is a new number here, never an edit.
-export type BeatSet = 1 | 2 | 3 | 4 | 5
-export const BEAT_SET: BeatSet = 5
+export type BeatSet = 1 | 2 | 3 | 4 | 5 | 6
+export const BEAT_SET: BeatSet = 6
 
 const MORE_KICKS: Record<string, readonly KickPair[]> = {
   'boom-bap': [[[0, 2, 10], [0, 2, 7, 10]], [[0, 8, 10], [0, 7, 10]], [[0, 10, 11], [0, 3, 10]], [[0, 6, 10], [0, 7, 10, 14]]],
@@ -442,6 +443,39 @@ const TUNE_PART = 61
 export const tuneShapeFor = (seed: number): TuneShape => tuneShapes()[pickIndex(tuneShapes().length, TUNE_PART, seed)]
 /** Null = the lead is written the way it was before set 4. */
 export const getTuneShape = (): TuneShape | null => (take === null || set < 4 ? null : tuneShapeFor(take))
+
+/**
+ * How the chords and the lead share a beat. Up to set 5 every beat was a short tune
+ * over struck chords, so new notes still sounded like the same beat. One part is
+ * busy at a time; that is what keeps each of these one idea.
+ *   riff     a short tune over struck or held chords
+ *   loop     the lead turns over on the eighths, the chords hold
+ *   broken   the chords are played a note at a time under a slow lead
+ *   pulse    the chords repeat on a steady count
+ *   lowHigh  the root, then the rest of the chord answering it
+ */
+export const WAYS = ['riff', 'loop', 'broken', 'pulse', 'lowHigh'] as const
+export type Way = (typeof WAYS)[number]
+/** How often each comes up, in the order above. */
+const WAY_WEIGHTS: Record<string, readonly number[]> = {
+  'trap': [3, 4, 3, 1, 1],
+  'drill': [3, 3, 3, 1, 2],
+  'phonk': [2, 4, 2, 2, 1],
+  'dirty-south': [3, 3, 2, 3, 1],
+  'aftermath': [2, 2, 1, 4, 2],
+  'west-coast': [3, 1, 2, 3, 3],
+  'boom-bap': [4, 2, 3, 1, 3],
+  'lo-fi': [4, 1, 4, 1, 3],
+  'chill': [3, 1, 4, 1, 2],
+}
+const WAY_PART = 97
+export function wayFor(seed: number, style: RapStyle): Way {
+  const weights = WAY_WEIGHTS[style.id] ?? [3, 2, 2, 2, 2]
+  const bag = WAYS.flatMap((way, i) => Array<Way>(weights[i]).fill(way))
+  return bag[pickIndex(bag.length, WAY_PART, seed)]
+}
+/** Before set 6 every beat was a riff. */
+export const getWay = (style: RapStyle): Way => (take === null || set < 6 ? 'riff' : wayFor(take, style))
 
 /** Where the bass leaves the root. 0 = only where it always did. */
 export const BASS_MOVES = 6

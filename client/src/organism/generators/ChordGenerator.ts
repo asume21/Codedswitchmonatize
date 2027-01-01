@@ -6,6 +6,7 @@
 
 import * as Tone from 'tone'
 import { buildFreeplayCompPlan } from './freeplay/ChordImproviser'
+import { tonesOf } from './freeplay/rapComp'
 import { hashString, mulberry32, getSessionSalt, swungTime, sectionMotifKey } from './freeplay/utils'
 import { slotsToDur, compVoicingForHit } from './freeplay/score'
 import { logPart } from './partLog'
@@ -844,7 +845,9 @@ export class ChordGenerator extends GeneratorBase {
       // varies WITHIN the current chord's voiced tones.
       let compHit = 0
       for (const ev of plan) {
-        const notes = ev.useNextVoicing
+        const notes = ev.tones !== undefined
+          ? tonesOf(midiNotes, ev.tones).map((m) => Tone.Frequency(m, 'midi').toNote())
+          : ev.useNextVoicing
           ? conductor.nextVoicing().inner.map((m) => Tone.Frequency(m, 'midi').toNote())
           : compVoicingForHit(midiNotes, compHit++).map((m) => Tone.Frequency(m, 'midi').toNote())
         events.push({ time: ev.time, notes, dur: ev.dur, vel: ev.vel, chordIdx: 0, microShift: ev.microShift })
@@ -886,8 +889,10 @@ export class ChordGenerator extends GeneratorBase {
     // it over 4 left bars 3-4 silent, so every second chord was never heard.
     const loopBars = this.freeplayEnabled ? compBars : 1
 
-    // TANK BUILD: cap at 20 chord events — more floods the scheduler
-    const cappedEvents = events.length > 20 ? events.slice(0, 20) : events
+    // TANK BUILD: cap what the scheduler gets, 20 full chords' worth. Counted in notes:
+    // four bars of a broken chord are 32 events but only 32 notes.
+    let room = 100
+    const cappedEvents = events.filter((event) => (room -= event.notes.length) >= 0)
     const quantizedEvents = setNoteLength(setPartAmount(
       cappedEvents.map((event) => ({ ...event, time: quantizeGridTime(event.time, loopBars) })),
       this.partAmount, sixteenthsOf, true,
@@ -1003,6 +1008,7 @@ export class ChordGenerator extends GeneratorBase {
           let midi = 0
           try { midi = Tone.Frequency(f.note).toMidi() } catch { /* leave 0 */ }
           const role =
+            event.notes.length === 1 ? 1.0 :                // a broken chord is one even line
             midi === topNote + this.octaves * 12 ? 1.18 :   // the line the ear follows
             midi === leftHandRoot + this.octaves * 12 ? 1.0  :   // anchor — present, not loud
                                     0.82     // inner voices get out of the way

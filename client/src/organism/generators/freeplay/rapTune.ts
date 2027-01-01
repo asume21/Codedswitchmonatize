@@ -24,6 +24,51 @@ const MAX_PER_BAR = 5
 /** Degrees over the home chord, from the fifth below to the octave. */
 const LOW = -3, HIGH = 7
 
+const LOOP_STEPS = [
+  [0, 2, 4, 6, 8, 10, 12, 14], [0, 2, 4, 6, 8, 10, 12], [0, 2, 4, 6, 8, 10], [0, 4, 6, 8, 12, 14], [0, 2, 6, 8, 10, 14],
+  [2, 4, 6, 8, 10, 12], [0, 2, 4, 8, 10, 12], [0, 2, 6, 8, 12, 14], [0, 4, 6, 10, 12, 14], [2, 4, 6, 10, 12, 14],
+]
+/** Three or four notes that turn over. Degrees over the home chord; each has a home note to lean on. */
+const LOOP_CELLS = [
+  [4, 2, 0, 2], [0, 2, 4, 2], [7, 4, 2, 4], [0, 4, 2, 4], [4, 3, 2, 0], [0, 1, 2, 4], [7, 6, 4, 2], [2, 1, 0, -3], [4, 5, 4, 2],
+  [0, 4, 7], [7, 4, 2], [4, 2, 0], [0, 2, 3], [4, 5, 7], [0, 0, 2, 4], [7, 7, 6, 4], [4, 0, 2, 0], [0, 7, 4, 7],
+]
+
+/** A lead that keeps turning over on the eighths, bells or keys, for chords that hold.
+ *  It goes through the snare: what the ear follows is the count, not one hit. */
+export function writeLoop(size: number, rng: () => number): TuneNote[] {
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]
+  const steps = pick(LOOP_STEPS), cell = pick(LOOP_CELLS)
+  const bar = (at: 0 | 1, slots: number[], move: number): TuneNote[] =>
+    slots.map((slot, i) => ({ bar: at, slot, degree: cell[i % cell.length] + move }))
+  const first = bar(0, steps, 0)
+  // The second bar is the first one again, moved a step, or cut short to breathe.
+  const reply = pick(['same', 'moved', 'short'] as const)
+  if (reply === 'same') return first.concat(bar(1, steps, 0))
+  if (reply === 'moved') return first.concat(bar(1, steps, pick(Math.max(...cell) >= HIGH ? [-1, -2] : Math.min(...cell) <= LOW ? [1, 2] : [-1, 1])))
+  const second = bar(1, steps.filter((s) => s <= 8), 0)
+  const home = [0, 2, 4].map((d) => d % size)
+  return first.concat(second.slice(0, -1), { ...second[second.length - 1], degree: pick(home) })
+}
+
+/** One or two long notes a bar, for chords that are already moving. */
+export function writeSlow(style: RapStyle, size: number, rng: () => number): TuneNote[] {
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]
+  const snares = snareSlots(style)
+  const starts = [[0], [2], [0, 8], [0, 10], [2, 10], [6], [0, 6], [6, 14], [8], [2, 8], [0, 14]].filter((s) => s.every((x) => !snares.has(x)))
+  const ends = [-3, 0, 2, 4, 7]
+  const line = [pick([0, 2, 4, 4, 7])]
+  const [a, b] = [pick(starts), pick(starts)]
+  while (line.length < a.length + b.length - 1) {
+    const last = line[line.length - 1]
+    line.push(Math.max(LOW, Math.min(HIGH, last + pick([-3, -2, -1, -1, 1, 1, 2, 3]))))
+  }
+  const last = line[line.length - 1]
+  if (line.length < a.length + b.length) line.push(pick(ends.filter((d) => d !== last && Math.abs(d - last) <= 5)))
+  return [...a.map((slot, i): TuneNote => ({ bar: 0, slot, degree: line[i] })), ...b.map((slot, i): TuneNote => ({ bar: 1, slot, degree: line[a.length + i] }))]
+    .map((n) => ({ ...n, degree: size < 5 ? n.degree % size : n.degree }))
+}
+
 /** In range, something in both bars, and a beat and a quarter of air somewhere. */
 function breathes(tune: TuneNote[]): boolean {
   const at = tune.map((n) => n.bar * 16 + n.slot).sort((a, b) => a - b)

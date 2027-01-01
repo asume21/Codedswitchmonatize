@@ -7,8 +7,8 @@ import { swungTime, mulberry32, getSessionSalt } from './utils'
 import { getSongCell } from './songCell'
 import { slotsToDur } from './score'
 import { compFigures } from '../rap/beatGrowth'
-import { isHeld, rapCompBars } from './rapComp'
-import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, getStyleTake, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
+import { isHeld, rapCompHits, type Tones } from './rapComp'
+import { COMP_TURNS, compTurns, getBeatSet, getCompTurn, getRapStyle, getStyleTake, getWay, pocketSlot, snareSlots, type RapStyle } from '../rap/rapStyles'
 
 // ── Animator gestures (2026-07-09 reference study) ──────────────────
 // Six reference beats shared one architecture — a pad BED plus a keys
@@ -66,6 +66,8 @@ export interface CompEvent {
   /** Optional per-hit micro-timing offset in seconds (RAP_STYLES pocketMs.keys ± jitterMs). */
   microShift?: number
   useNextVoicing?: boolean
+  /** Part of the chord only (see rapComp.ts). Absent = the whole chord, as the comp voices it. */
+  tones?: Tones
 }
 
 function keysPocketShiftSec(style: RapStyle | null, rng: () => number): number | undefined {
@@ -165,27 +167,35 @@ function buildRapComp(ctx: FreeplayContext, style: RapStyle, bars: number): Comp
   const quiet = ctx.energy < (hook ? 0.25 : 0.4)
   const picked = ctx.compGesture ?? pickCompGesture(ctx.motifSeed, ctx.subGenre)
   const gesture = quiet ? 'sustain' : hook ? toHookGesture(picked, ctx.motifSeed) : picked
-  const held = isHeld(gesture)
-  const two = rapCompBars({ style, gesture, turn: getCompTurn(), seed: ctx.motifSeed })
+  // Repeated chords are too much for a quiet section: there they hold.
+  const way = quiet && getWay(style) === 'pulse' ? 'riff' : getWay(style)
+  const steady = way === 'broken' || way === 'pulse'
+  const held = way === 'loop' || (way === 'riff' && isHeld(gesture))
+  const two = rapCompHits({ style, way, gesture, turn: getCompTurn(), seed: ctx.motifSeed })
   const leadBusy = new Set((ctx.leadBusy16ths ?? []).map((s) => Math.floor(s)))
 
   const hits = Array.from({ length: bars }, (_, bar) => {
-    const slots = [...new Set(two[bar % 2].map((s) => pocketSlot(style, s)))].sort((a, b) => a - b)
-    // Behind a lead, short hits leave the lead's own moments to it.
-    const clear = hook || held ? slots : slots.filter((s) => s === 0 || !leadBusy.has(bar * 16 + s))
-    return (clear.length ? clear : slots).map((slot) => ({ bar, slot, first: slot === slots[0] }))
+    // A count stays even: one hit of it pulled onto a kick would be the stumble.
+    const inPocket = new Map(two[bar % 2].map((h) => [steady ? h.slot : pocketSlot(style, h.slot), h.tones]))
+    const slots = [...inPocket.keys()].sort((a, b) => a - b)
+    // Behind a lead, short hits leave the lead's own moments to it. A count or a broken
+    // chord goes on: with holes in it, it is neither.
+    const clear = hook || held || steady ? slots : slots.filter((s) => s === 0 || !leadBusy.has(bar * 16 + s))
+    return (clear.length ? clear : slots).map((slot) => ({ bar, slot, first: slot === slots[0], tones: inPocket.get(slot)! }))
   }).flat()
 
-  return hits.map(({ bar, slot, first }, i) => {
+  return hits.map(({ bar, slot, first, tones }, i) => {
     const next = hits[i + 1]
     const gap = (next ? next.bar * 16 + next.slot : bars * 16) - (bar * 16 + slot)
     const level = (held ? (first ? 0.55 : 0.48) : first ? 0.58 : 0.48) - (quiet ? 0.05 : 0) - (bar % 2 ? 0.03 : 0)
     const microShift = keysPocketShiftSec(style, ctx.rng)
     return {
       time: swungTime(bar, slot, ctx.swing),
-      dur: slotsToDur(Math.max(2, Math.min(16, gap))),
+      // A broken chord rings on under its next notes; a count is short.
+      dur: slotsToDur(way === 'broken' ? Math.max(4, Math.min(8, gap)) : way === 'pulse' ? Math.min(3, gap) : Math.max(2, Math.min(16, gap))),
       vel: hook ? clampHookVel(level) : clampVel(level),
       ...(microShift === undefined ? {} : { microShift }),
+      ...(tones === 'all' ? {} : { tones }),
     }
   })
 }

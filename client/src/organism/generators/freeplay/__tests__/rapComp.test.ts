@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildFreeplayCompPlan } from '../ChordImproviser'
 import { pickBestLoop, rememberBeat, sketchLoop } from '../loopPicker'
-import { rapCompBars } from '../rapComp'
+import { rapCompBars, tonesOf } from '../rapComp'
 import { getSessionSalt, hashString, mulberry32, rerollSessionSalt, setSessionSalt } from '../utils'
-import { getRapStyle, setActiveRapStyle, setStyleTake, snareSlots } from '../../rap/rapStyles'
+import { getRapStyle, setActiveRapStyle, setStyleTake, snareSlots, WAYS, wayFor } from '../../rap/rapStyles'
 import { TYPE_BEATS } from '../../rap/typeBeats'
 
 const slotOf = (time: string) => { const [bar, beat, sub] = time.split(':').map(Number); return bar * 16 + beat * 4 + Math.floor(sub) }
@@ -36,7 +36,8 @@ describe('the chord rhythm of a rap beat', () => {
       for (const salt of SALTS.slice(0, 20)) for (const hook of [true, false]) {
         const at = play(family, salt, hook).map((e) => slotOf(e.time))
         const snares = snareSlots(getRapStyle(family)!)
-        for (const t of at) expect(snares.has(t % 16), `${id} ${salt}`).toBe(false)
+        // A steady count and a broken chord go through the snare on purpose.
+        if (!['broken', 'pulse'].includes(wayFor(salt, style))) for (const t of at) expect(snares.has(t % 16), `${id} ${salt}`).toBe(false)
         expect(at.filter((t) => t >= 32).map((t) => t - 32), `${id} ${salt}`).toEqual(at.filter((t) => t < 32))
         expect(play(family, salt, hook).map((e) => slotOf(e.time))).toEqual(at)
       }
@@ -50,6 +51,43 @@ describe('the chord rhythm of a rap beat', () => {
       const at = (seed: number) => rapCompBars({ style: getRapStyle(family)!, gesture: 'stabs', turn, seed })
       expect(at(2)[0]).toEqual(at(1)[0])
       expect(at(2)[1].slice(0, 2)).toEqual(at(1)[0].slice(0, 2))
+    }
+  })
+
+  it.each(TYPE_BEATS)('$label: only one of the chords and the lead is busy', ({ family, style }) => {
+    setActiveRapStyle(style)
+    for (const salt of SALTS) {
+      const way = wayFor(salt, style)
+      const chords = play(family, salt, true).filter((e) => slotOf(e.time) < 32)
+      const lead = sketchLoop(family, salt)!.lead.filter((n) => n.at < 32)
+      if (way === 'loop') expect(chords.length, `${salt}`).toBeLessThanOrEqual(6)
+      if (way === 'broken') expect(lead.length, `${salt}`).toBeLessThanOrEqual(4)
+      if (way === 'broken' || way === 'pulse') for (const e of chords) expect(slotOf(e.time) % 2, `${salt} uneven`).toBe(0)
+      if (way === 'broken') for (const e of chords) expect(typeof e.tones).toBe('number')
+    }
+  })
+
+  it('every way of playing comes up, and not twice in a row', () => {
+    const heard: string[] = []
+    for (let i = 0; i < 60; i++) {
+      const { family, style } = TYPE_BEATS[(i * 7) % TYPE_BEATS.length]
+      setActiveRapStyle(style)
+      setSessionSalt(i * 104729 + 11)
+      pickBestLoop(family)
+      rememberBeat(family)
+      heard.push(wayFor(getSessionSalt(), style))
+    }
+    expect([...new Set(heard)].sort()).toEqual([...WAYS].sort())
+    heard.slice(1).forEach((way, i) => expect(way, `beat ${i + 1}`).not.toBe(heard[i]))
+  })
+
+  it('a hit never plays a note the chord does not have', () => {
+    for (const chord of [[40, 52, 55, 59], [40, 52, 55], [40, 52], [40], []]) {
+      for (const tones of ['all', 'upper', 0, 1, 2, 3] as const) {
+        const got = tonesOf(chord, tones)
+        for (const n of got) expect(chord).toContain(n)
+        if (chord.length) expect(got.length).toBeGreaterThan(0)
+      }
     }
   })
 
