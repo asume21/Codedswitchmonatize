@@ -18,7 +18,7 @@ import {
 import type { PhysicsState }  from '../physics/types'
 import type { OrganismState } from '../state/types'
 import { OState }             from '../state/types'
-import { createSoundfontSampler, createMultisampleSampler, type LoadableSampler } from '../instruments/SamplerUtils'
+import { createSoundfontSampler, createMultisampleSampler, createStandIn, hasStandIn, type LoadableSampler } from '../instruments/SamplerUtils'
 import { getRealInstrumentNotes } from '../instruments/realInstruments'
 import {
   applyArticulation,
@@ -759,6 +759,7 @@ export class MelodyGenerator extends GeneratorBase {
       oldSynth.volume.cancelScheduledValues(Tone.now())
       oldSynth.releaseAll()
       oldSynth.disconnect()
+      this.standIn?.releaseAll()
     } catch { /* */ }
     // Dispose the previous voice only if it is NOT a cached sampler we keep
     // alive for reuse (the initial default PolySynth is not cached → disposed).
@@ -777,6 +778,17 @@ export class MelodyGenerator extends GeneratorBase {
         ? createMultisampleSampler(realNotes, performer.envelope, targetVol)
         : createSoundfontSampler(performer.samplerPreset, performer.envelope, targetVol)
       this.samplerCache.set(voiceKey, voice)
+    }
+    this.standIn = null
+    if (realNotes && !voice.isLoaded) {
+      const standInKey = `gm:${performer.samplerPreset}`
+      const standIn = hasStandIn(performer) ? this.samplerCache.get(standInKey) ?? createStandIn(performer, this.boostLeadGainDb(performer.volume)) : null
+      if (standIn) {
+        this.samplerCache.set(standInKey, standIn)
+        standIn.disconnect()
+        standIn.connect(this.vibrato)
+        this.standIn = standIn
+      }
     }
     this.synth = voice
     this.currentVoiceKey = voiceKey
@@ -889,7 +901,7 @@ export class MelodyGenerator extends GeneratorBase {
       performerName: this.currentVoiceName,
       voiceKey: this.currentVoiceKey,
       samplerLoaded: this.isSamplerReady(),
-      source: this.isSamplerReady() ? this.currentVoiceKey : 'fm-fallback',
+      source: this.isSamplerReady() ? this.currentVoiceKey : this.standIn?.isLoaded ? 'stand-in' : 'fm-fallback',
       explicit: this.explicitPerformerId,
       featured: this.isSoloMode,
     }
@@ -1821,6 +1833,7 @@ export class MelodyGenerator extends GeneratorBase {
     try {
       this.synth.volume.cancelScheduledValues(Tone.now())
       this.synth.releaseAll()
+      this.standIn?.releaseAll()
     } catch { /* */ }
   }
 
@@ -1839,9 +1852,13 @@ export class MelodyGenerator extends GeneratorBase {
     return (this.synth as LoadableSampler).isLoaded === true
   }
 
-  /** The loaded sampler, or the backup synth plugged in for this note. */
+  /** The bundled version of the same instrument, while the real one loads. */
+  private standIn: LoadableSampler | null = null
+
+  /** The loaded sampler, its stand-in, or the backup synth plugged in for this note. */
   private getActiveVoice(): Tone.PolySynth | LoadableSampler {
     if (this.isSamplerReady()) return this.synth
+    if (this.standIn?.isLoaded) return this.standIn
     // Longer than any lead note plus its release (two bars at 60 BPM is 8 s).
     this.fallbackGate.open(Tone.now() + 12)
     return this.fallbackSynth

@@ -1,5 +1,4 @@
-import * as Tone from 'tone'
-import { warnSoundFailed } from '@/lib/soundWarnings'
+import { createMultisampleSampler, type LoadableSampler } from './SamplerUtils'
 
 // Neumann bass pack: a bass guitar from its low E, one file per semitone.
 // 0000.wav is E1 (measured 2026-12-23). It was assumed to be C1, which played
@@ -30,14 +29,6 @@ export function neumannBassUrls(): Record<string, string> {
   return Object.fromEntries(REFERENCE_MIDI_NOTES.map((midi) => [midiToNoteName(midi), `/api/neumann-bass/${fileId(midi)}`]))
 }
 
-export function createNeumannBassSampler(
-  onLoad?: () => void,
-): Tone.Sampler {
-  return new Tone.Sampler({
-    urls: neumannBassUrls(),
-    release: 1.2,
-    attack: 0.01,
-    onload: onLoad,
-    onerror: () => warnSoundFailed('The bass'),
-  })
+export function createNeumannBassSampler(onLoad?: () => void): LoadableSampler {
+  return createMultisampleSampler(neumannBassUrls(), { attack: 0.01, release: 1.2 }, 0, onLoad)
 }

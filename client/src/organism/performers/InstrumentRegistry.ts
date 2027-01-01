@@ -98,7 +98,7 @@ export const INSTRUMENT_PERFORMERS: InstrumentPerformerProfile[] = [
     preferredOctave: 2,
     polyphony: 'mono',
     envelope: { attack: 0.02, release: 0.45 },
-    volume: 0,
+    volume: 9, // measured 2026-12-31: as loud as the synth bass
     defaultTechnique: 'piano-block-chord',
     defaultLeadArticulation: 'none',
     defaultBassArticulation: 'bass-ghost-note',
@@ -116,7 +116,7 @@ export const INSTRUMENT_PERFORMERS: InstrumentPerformerProfile[] = [
     preferredOctave: 2,
     polyphony: 'mono',
     envelope: { attack: 0.05, release: 0.8 },
-    volume: 1,
+    volume: -4, // measured 2026-12-31: as loud as the synth bass
     defaultTechnique: 'piano-block-chord',
     defaultLeadArticulation: 'none',
     defaultBassArticulation: 'bass-walking-step',
@@ -178,7 +178,7 @@ export const INSTRUMENT_PERFORMERS: InstrumentPerformerProfile[] = [
   },
   {
     id: 'sax',
-    name: 'Alto Sax',
+    name: 'Tenor Sax',
     family: 'wind',
     roles: ['lead'],
     samplerPreset: 'alto_sax',

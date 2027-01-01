@@ -21,7 +21,7 @@ import { OState }             from '../state/types'
 import { type ChordEvent } from './patterns/ChordProgressionBank'
 import { getConductor } from '../conductor/Conductor'
 import { voiceChordHit } from './melody/chordFiguration'
-import { createSoundfontSampler, createMultisampleSampler, type LoadableSampler } from '../instruments/SamplerUtils'
+import { createSoundfontSampler, createMultisampleSampler, createStandIn, type LoadableSampler } from '../instruments/SamplerUtils'
 import { getRealInstrumentNotes } from '../instruments/realInstruments'
 import { getTechnique, DEFAULT_TECHNIQUE_ID, defaultTechniqueForMode } from '../techniques/library'
 import type { TechniqueContext } from '../techniques/types'
@@ -308,6 +308,7 @@ export class ChordGenerator extends GeneratorBase {
 
     this.synth = createMultisampleSampler(noteUrls, { attack: 0.01, release: 0.6 }, -8)
     this.synth.connect(this.chorus)
+    this.dropStandIn()
     this.multisampleActive = true
   }
 
@@ -1188,6 +1189,11 @@ export class ChordGenerator extends GeneratorBase {
       ? createMultisampleSampler(realNotes, performer.envelope, performer.volume + (performer.realTrimDb ?? 0))
       : createSoundfontSampler(performer.samplerPreset, performer.envelope, performer.volume)
     this.synth.connect(this.chorus)
+    this.dropStandIn()
+    if (realNotes) {
+      this.standIn = createStandIn(performer, performer.volume)
+      this.standIn?.connect(this.chorus)
+    }
     this.chorus.wet.rampTo(performer.family === 'bowed' ? 0.42 : 0.25, 0.5)
     this.reverb.decay = performer.family === 'bowed' ? 2.2 : 1.2
 
@@ -1208,6 +1214,7 @@ export class ChordGenerator extends GeneratorBase {
     try {
       this.synth.volume.cancelScheduledValues(Tone.now())
       this.synth.releaseAll()
+      this.standIn?.releaseAll()
     } catch { /* */ }
   }
 
@@ -1236,9 +1243,17 @@ export class ChordGenerator extends GeneratorBase {
     return (this.synth as LoadableSampler).isLoaded === true
   }
 
-  /** The loaded sampler, or the backup synth plugged in for this note. */
+  /** The bundled version of the same instrument, while the real one loads. */
+  private standIn: LoadableSampler | null = null
+  private dropStandIn(): void {
+    try { this.standIn?.dispose() } catch { /* */ }
+    this.standIn = null
+  }
+
+  /** The loaded sampler, its stand-in, or the backup synth plugged in for this note. */
   private getActiveVoice(): Tone.PolySynth | LoadableSampler {
     if (this.isSamplerReady()) return this.synth
+    if (this.standIn?.isLoaded) return this.standIn
     // Longer than any chord plus its 2 s release (four bars at 60 BPM is 16 s).
     this.fallbackGate.open(Tone.now() + 20)
     return this.fallbackSynth
@@ -1263,6 +1278,7 @@ export class ChordGenerator extends GeneratorBase {
       this.pendingOldSynth = null
     }
     this.synth.dispose()
+    this.dropStandIn()
     this.fallbackGate.dispose()
     this.fallbackSynth.dispose()
     this.chorus.dispose()

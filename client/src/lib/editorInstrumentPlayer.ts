@@ -311,7 +311,8 @@ export async function playEditorNote(
   const sampler = await getSampler(instrumentId)
   if (!sampler) return false
   try {
-    if (!sampler.isLoaded) await Tone.loaded()
+    if (!sampler.isLoaded) await sampler.loadedPromise
+    if (!sampler.isLoaded) return false // the caller plays the General MIDI version
     if (tooLate(when)) return true
     // The shared sampler has one output; a track's note goes out through the track's own channel.
     if (targetNode) return playRecording(sampler, `${note}${octave}`, durationSec, velocity01, targetNode, when)

@@ -273,16 +273,7 @@ export class BassGenerator extends GeneratorBase {
     this.compressor.connect(this.output)
 
     // Fallback synth — always available for instant playback while samplers load
-    this.fallbackSynth = new Tone.MonoSynth({
-      oscillator: { type: 'fatsawtooth', spread: 15, count: 2 },
-      filter:     { Q: 3, type: 'lowpass', rolloff: -24 },
-      envelope:   { attack: 0.005, decay: 0.25, sustain: 0.8, release: 0.3 },
-      filterEnvelope: {
-        attack: 0.04, decay: 0.15, sustain: 0.35, release: 0.15,
-        baseFrequency: 80, octaves: 2.0,
-      },
-    })
-    this.fallbackSynth.volume.value = -7
+    this.fallbackSynth = this.buildSynthBass()
     this.fallbackGate = new VoiceGate(this.fallbackSynth, this.filter)
 
     // Sub layer — pure sine, routed CLEAN to output (no bass filter/distortion)
@@ -484,6 +475,21 @@ export class BassGenerator extends GeneratorBase {
     this.applyBassPreset()
   }
 
+  /** The synth bass, which also covers for a recording that is still loading. */
+  private buildSynthBass(): Tone.MonoSynth {
+    const synth = new Tone.MonoSynth({
+      oscillator: { type: 'fatsawtooth', spread: 15, count: 2 },
+      filter:     { Q: 3, type: 'lowpass', rolloff: -24 },
+      envelope:   { attack: 0.005, decay: 0.25, sustain: 0.8, release: 0.3 },
+      filterEnvelope: {
+        attack: 0.04, decay: 0.15, sustain: 0.35, release: 0.15,
+        baseFrequency: 80, octaves: 2.0,
+      },
+    })
+    synth.volume.value = -7
+    return synth
+  }
+
   private applyBassPreset(): void {
     const performer = selectInstrumentPerformer({
       role: 'bass',
@@ -495,6 +501,33 @@ export class BassGenerator extends GeneratorBase {
     if (!this.articulationOverridden) {
       this.currentArticulationId = performer.defaultBassArticulation
       this.lastModeForArticulation = this.currentMode.toString()
+    }
+
+    // Use the 808 sub for trap/drill — by SUB-GENRE, not just mode. Violin/
+    // orchestral trap runs in "Glow" mode but is still trap and MUST have an 808
+    // (otherwise it falls back to the acoustic Neumann bass = the mid-range
+    // "grunt" with no sub). A tuned sine-sub IS how a real 808 is made.
+    const modeStr = this.currentMode.toString()
+    const sg = (this.currentSubGenre ?? '').toLowerCase()
+    const use808 = !this.explicitPerformerId &&
+      (modeStr === 'heat' || modeStr === 'gravel' || sg === 'trap' || sg === 'drill' || sg === 'detroit' || sg === 'dirty-south' || sg === 'bounce')
+    const realNotes = use808 ? null : getRealInstrumentNotes(performer)
+    const nextVoiceKey = use808
+      ? '808:synth'
+      : realNotes
+        ? `real:${performer.realInstrument}`
+        : performer.id === 'bass-synth' ? 'synth:bass' : `neumann:${performer.id}`
+
+    // Add sub to ANY style: 808 styles already ARE the sub (level 0 to avoid
+    // doubling/mud); every other style gets a sine sub under its bass voice.
+    this.setSubLevel(use808 ? 0 : 0.5)
+
+    // Same voice: keep it. This check used to come after the old voice was thrown
+    // away, so an upright bass or a cello died on the band's next state change.
+    if (nextVoiceKey === this.currentVoiceKey) {
+      this.distortion.wet.rampTo(performer.id === 'bass-synth' ? 0.12 : 0, 0.1)
+      if (this.isCurrentVoiceSampler) try { this.synth.volume.rampTo(performer.volume ?? 0, 0.1) } catch { /* */ }
+      return
     }
 
     if (this.pendingSynthDispose) {
@@ -524,36 +557,6 @@ export class BassGenerator extends GeneratorBase {
       this.pendingOldSynth = null
       this.pendingSynthDispose = null
     }, 100)
-
-    // Use the 808 sub for trap/drill — by SUB-GENRE, not just mode. Violin/
-    // orchestral trap runs in "Glow" mode but is still trap and MUST have an 808
-    // (otherwise it falls back to the acoustic Neumann bass = the mid-range
-    // "grunt" with no sub). A tuned sine-sub IS how a real 808 is made.
-    const modeStr = this.currentMode.toString()
-    const sg = (this.currentSubGenre ?? '').toLowerCase()
-    const use808 = !this.explicitPerformerId &&
-      (modeStr === 'heat' || modeStr === 'gravel' || sg === 'trap' || sg === 'drill' || sg === 'detroit' || sg === 'dirty-south' || sg === 'bounce')
-    const realNotes = use808 ? null : getRealInstrumentNotes(performer)
-    const nextVoiceKey = use808
-      ? '808:synth'
-      : realNotes
-        ? `real:${performer.realInstrument}`
-        : `neumann:${performer.id}`
-
-    // Add sub to ANY style: 808 styles already ARE the sub (level 0 to avoid
-    // doubling/mud); every other style gets a sine sub under its bass voice.
-    this.setSubLevel(use808 ? 0 : 0.5)
-
-    // Same voice already active: keep the current sampler/synth alive and only
-    // retune the lightweight state around it. This avoids dropping back to the
-    // fallback synth just because the organism re-entered the same mode/state.
-    if (nextVoiceKey === this.currentVoiceKey) {
-      this.use808Active = use808
-      this.isCurrentVoiceSampler = !use808
-      this.distortion.wet.rampTo(performer.id === 'bass-synth' ? 0.12 : 0, 0.1)
-      try { this.synth.volume.rampTo(performer.volume ?? 0, 0.1) } catch { /* */ }
-      return
-    }
 
     // Each actual voice switch invalidates any in-flight async 808 load.
     this.voiceGeneration++
@@ -620,13 +623,17 @@ export class BassGenerator extends GeneratorBase {
       const multisampleSynth = createMultisampleSampler(realNotes, performer.envelope, performer.volume ?? 0)
       multisampleSynth.connect(this.compressor)
       this.synth = multisampleSynth
+    } else if (performer.id === 'bass-synth') {
+      this.synth = this.buildSynthBass()
+      this.synth.connect(this.filter)
+      this.isCurrentVoiceSampler = false
     } else {
       // Use Neumann bass samples for bass performers without a mapped real
       // multisample catalog entry — still a better fallback than thin GM bass.
       const neumannSynth = createNeumannBassSampler()
       neumannSynth.volume.value = performer.volume ?? 0
       neumannSynth.connect(this.compressor)
-      this.synth = neumannSynth as unknown as LoadableSampler
+      this.synth = neumannSynth
     }
     this.currentVoiceKey = nextVoiceKey
     this.distortion.wet.rampTo(performer.id === 'bass-synth' ? 0.12 : 0, 0.1)

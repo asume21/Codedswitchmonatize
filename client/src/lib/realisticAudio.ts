@@ -1,5 +1,6 @@
 import Soundfont from 'soundfont-player';
 import { getAudioContext } from './audioContext';
+import { warnSoundFailed } from './soundWarnings';
 import { exportNoteToBridge, exportDrumToBridge } from './bridgeExporter';
 
 /**
@@ -13,7 +14,7 @@ function defaultDestination(): AudioNode {
   return getAudioContext().destination;
 }
 
-const INSTRUMENT_LIBRARY = {
+export const INSTRUMENT_LIBRARY = {
   // Direct General MIDI mappings (self-referencing for direct use)
   acoustic_grand_piano: 'acoustic_grand_piano',
   electric_piano_1: 'electric_piano_1',
@@ -52,7 +53,7 @@ const INSTRUMENT_LIBRARY = {
   agogo: 'agogo',
   tinkle_bell: 'tinkle_bell',
   steel_drums: 'steel_drums',
-  synth_voice: 'synth_voice',
+  synth_voice: 'synth_choir',
   choir_aahs: 'choir_aahs',
   orchestral_harp: 'orchestral_harp',
   
@@ -75,7 +76,7 @@ const INSTRUMENT_LIBRARY = {
   'horns-trumpet': 'trumpet',
   'horns-trombone': 'trombone',
   'horns-french': 'french_horn',
-  'synth-analog': 'electric_piano_1',
+  'synth-analog': 'synth_brass_1',
   'synth-digital': 'electric_piano_2',
   'synth-fm': 'electric_piano_1',
   'bass-electric': 'electric_bass_finger',
@@ -86,8 +87,8 @@ const INSTRUMENT_LIBRARY = {
   'neumann_punch_bass': 'electric_bass_finger',
   'neumann_grit_bass': 'synth_bass_2',
   'pads-warm': 'pad_2_warm',
-  'pads-strings': 'string_ensemble_1',
-  'pads-choir': 'choir_aahs',
+  'pads-strings': 'synth_strings_1',
+  'pads-choir': 'pad_4_choir',
   'leads-square': 'lead_1_square',
   'leads-saw': 'lead_2_sawtooth',
   'leads-pluck': 'lead_6_voice',
@@ -459,7 +460,7 @@ export class RealisticAudioEngine {
         this.instruments[key] = instrument;
         return instrument;
       } catch (error) {
-        // Failed to load instrument
+        warnSoundFailed(key.replace(/_/g, ' '));
         delete this.instrumentLoadPromises[key];
         throw error;
       }

@@ -131,5 +131,23 @@ describe('BassGenerator — real instrument routing', () => {
 
     expect(mockCreateMultisampleSampler).toHaveBeenCalledTimes(1)
     expect((gen as unknown as { currentVoiceKey: string | null }).currentVoiceKey).toBe('real:SSO_Basses')
+    // Kept means still plugged in: it used to be unplugged and thrown away here.
+    expect(fakeMultisample.disconnect).not.toHaveBeenCalled()
+    expect(fakeMultisample.dispose).not.toHaveBeenCalled()
+  })
+
+  it('electric bass and synth bass are two different sounds', () => {
+    mockGetRealInstrumentNotes.mockReturnValue(null)
+    const recorded = makeFakeSampler()
+    mockCreateNeumannBassSampler.mockReturnValue(recorded)
+    const pick = (id: string) => {
+      mockSelectInstrumentPerformer.mockReturnValue({ id, name: id, roles: ['bass'], envelope: { attack: 0, release: 1 }, volume: 0, defaultBassArticulation: 'bass-walking-step' })
+      const gen = new BassGenerator()
+      gen.setInstrumentPerformer(id as never)
+      return (gen as unknown as { getActiveVoice(): unknown }).getActiveVoice()
+    }
+    expect(pick('bass-electric')).toBe(recorded)
+    expect(pick('bass-synth')).not.toBe(recorded)
+    expect(mockCreateNeumannBassSampler).toHaveBeenCalledTimes(1)
   })
 })

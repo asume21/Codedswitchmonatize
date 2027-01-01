@@ -75,29 +75,76 @@ export function softenSampleEnd(channels: Float32Array[], sampleRate: number): n
   return end / sampleRate;
 }
 
-/** Tone.Sampler keeps its recordings private; both factories own their sampler. */
-function softenSampler(sampler: LoadableSampler): void {
-  const buffers = (sampler as unknown as {
-    _buffers?: { has(midi: number): boolean; get(midi: number): Tone.ToneAudioBuffer };
-  })._buffers;
-  if (!buffers) return;
+/** Waits before each try. After the last one it keeps trying at that pace. */
+const RETRY_MS = [0, 1_000, 4_000, 15_000];
+/** From this try on, an instrument plays with the recordings it has. */
+const SETTLE_TRY = 2;
+/** An hour of trying: by then the page has bigger problems. */
+const MAX_TRIES = 240;
+/** Spread over the keys, half the recordings still sound like the instrument. */
+const ENOUGH = 0.5;
+
+/**
+ * Fill a sampler with its recordings, trying again when one will not load.
+ *
+ * Tone loads all or nothing: one dropped download out of 14 left the instrument
+ * unloaded until the page was reloaded, so violin, harp and trumpet all played on
+ * the same backup synth (reported 2026-12-31).
+ */
+async function fillSampler(
+  sampler: LoadableSampler, urls: Record<string, string>, what: string, settled: () => void, onLoad?: () => void,
+): Promise<void> {
+  const total = Object.keys(urls).length;
+  let missing = Object.entries(urls);
   let shortest = Infinity;
-  for (let midi = 0; midi < 128; midi++) {
-    if (!buffers.has(midi)) continue;
-    const audio = buffers.get(midi).get();
-    if (!audio) continue;
-    const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c));
-    shortest = Math.min(shortest, softenSampleEnd(channels, audio.sampleRate));
+  for (let attempt = 0; missing.length > 0 && attempt < MAX_TRIES && !sampler.disposed; attempt++) {
+    const wait = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)];
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (sampler.disposed) break;
+    const failed: typeof missing = [];
+    await Promise.all(missing.map(async ([note, url]) => {
+      try {
+        const audio = await Tone.ToneAudioBuffer.load(url);
+        if (sampler.disposed) return;
+        const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c));
+        shortest = Math.min(shortest, softenSampleEnd(channels, audio.sampleRate));
+        sampler.add(note as Tone.Unit.Note, new Tone.ToneAudioBuffer(audio));
+      } catch {
+        failed.push([note, url]);
+      }
+    }));
+    if (sampler.disposed) break;
+    missing = failed;
+    // A note between recordings plays the nearest one up to 2 semitones faster.
+    if (Number.isFinite(shortest)) sampler.ringSec = shortest / 2 ** (2 / 12);
+    const enough = missing.length === 0 || (attempt >= SETTLE_TRY && missing.length <= total * (1 - ENOUGH));
+    if (enough && !sampler.isLoaded) {
+      sampler.isLoaded = true;
+      onLoad?.();
+    } else if (attempt === SETTLE_TRY && !sampler.isLoaded) {
+      console.error(`💥 ${what}: ${missing.length} of ${total} recordings would not load, still trying`);
+      warnSoundFailed(what);
+    }
+    if (sampler.isLoaded || attempt >= SETTLE_TRY) settled();
   }
-  // A note between recordings plays the nearest one up to 2 semitones faster.
-  if (Number.isFinite(shortest)) sampler.ringSec = shortest / 2 ** (2 / 12);
+  settled();
+}
+
+function createSampler(
+  urls: Record<string, string>, envelope: { attack: number; release: number }, volume: number, what: string, onLoad?: () => void,
+): LoadableSampler {
+  const sampler = new Tone.Sampler({ urls: {}, attack: envelope.attack, release: envelope.release, volume }) as LoadableSampler;
+  sampler.isLoaded = false;
+  sampler.loadedPromise = new Promise<void>((resolve) => { void fillSampler(sampler, urls, what, resolve, onLoad); });
+  return sampler;
 }
 
 /**
  * Creates a Tone.Sampler loaded with general MIDI soundfont files.
  * The returned sampler has two extra properties:
  *   - `isLoaded: boolean` — true once all samples have been fetched
- *   - `loadedPromise: Promise<void>` — resolves when loading completes
+ *   - `loadedPromise: Promise<void>` — resolves when loading completes, or when it has
+ *     failed a few times (it goes on trying; check `isLoaded`)
  *
  * Generators MUST check `isLoaded` before calling triggerAttackRelease.
  * Tone.Sampler silently produces no audio when samples aren't ready.
@@ -133,34 +180,7 @@ export function createSoundfontSampler(
     }
   }
 
-  let resolveLoaded: () => void;
-  const loadedPromise = new Promise<void>((resolve) => { resolveLoaded = resolve; });
-
-  const sampler = new Tone.Sampler({
-    urls: noteMap,
-    attack: envelope.attack,
-    release: envelope.release,
-    volume,
-    onload: () => {
-      console.log(`🎵 Sampler loaded: ${instrumentName}`, {
-        source: resolvedInstrument,
-      });
-      softenSampler(sampler);
-      (sampler as LoadableSampler).isLoaded = true;
-      resolveLoaded!();
-      if (onLoad) onLoad();
-    },
-    onerror: (err) => {
-      console.error(`💥 Failed to load sampler: ${instrumentName}`, err);
-      warnSoundFailed(resolvedInstrument.replace(/_/g, ' '));
-      resolveLoaded!();
-    }
-  }) as LoadableSampler;
-
-  sampler.isLoaded = false;
-  sampler.loadedPromise = loadedPromise;
-
-  return sampler;
+  return createSampler(noteMap, envelope, volume, resolvedInstrument.replace(/_/g, ' '), onLoad);
 }
 
 /**
@@ -175,29 +195,19 @@ export function createMultisampleSampler(
   volume: number = -10,
   onLoad?: () => void,
 ): LoadableSampler {
-  let resolveLoaded: () => void;
-  const loadedPromise = new Promise<void>((resolve) => { resolveLoaded = resolve; });
+  return createSampler(noteUrls, envelope, volume, 'an instrument', onLoad);
+}
 
-  const sampler = new Tone.Sampler({
-    urls: noteUrls,
-    attack: envelope.attack,
-    release: envelope.release,
-    volume,
-    onload: () => {
-      softenSampler(sampler);
-      (sampler as LoadableSampler).isLoaded = true;
-      resolveLoaded!();
-      if (onLoad) onLoad();
-    },
-    onerror: (err) => {
-      console.error('💥 Failed to load multisample sampler', err);
-      warnSoundFailed('An instrument');
-      resolveLoaded!();
-    },
-  }) as LoadableSampler;
+/** The organ's bundled preset is a piano, so it has no version of itself. */
+export const hasStandIn = (performer: { realInstrument?: string }): boolean => performer.realInstrument !== 'SK_Organ01';
 
-  sampler.isLoaded = false;
-  sampler.loadedPromise = loadedPromise;
-
-  return sampler;
+/**
+ * The small bundled version of an instrument, to play while its real recordings
+ * (up to 23 MB) download. Null for one with no bundled version of itself.
+ */
+export function createStandIn(
+  performer: { samplerPreset: string; realInstrument?: string; envelope: { attack: number; release: number } }, volume: number,
+): LoadableSampler | null {
+  if (!hasStandIn(performer)) return null;
+  return createSoundfontSampler(performer.samplerPreset, performer.envelope, volume);
 }

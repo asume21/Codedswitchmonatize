@@ -25,7 +25,7 @@ let loadPromise: Promise<void> | null = null
 export function loadRealInstruments(): Promise<void> {
   if (loadPromise) return loadPromise
   loadPromise = fetch('/api/loops/instruments')
-    .then((r) => (r.ok ? r.json() : { instruments: [] }))
+    .then((r) => { if (!r.ok) throw new Error(`catalog ${r.status}`); return r.json() })
     .then((d) => {
       const list: CatalogInstrument[] = Array.isArray(d.instruments) ? d.instruments : []
       notesByInstrumentId = new Map(list.map((i) => [i.id, i.notes]))
@@ -35,7 +35,7 @@ export function loadRealInstruments(): Promise<void> {
     })
     .catch((err) => {
       console.warn('[realInstruments] catalog load failed', err)
-      notesByInstrumentId = new Map()
+      loadPromise = null // the next beat asks again
     })
   return loadPromise
 }
