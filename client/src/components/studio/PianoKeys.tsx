@@ -14,6 +14,8 @@ interface PianoKeysProps {
   onPlayNote?: (note: string, octave: number) => void;
   onPlayNoteOff?: (note: string, octave: number) => void;
   arpEnabled?: boolean;
+  /** A phone: just wide enough for the name. */
+  narrow?: boolean;
 }
 
 const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
@@ -27,7 +29,8 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
   scrollRef,
   onPlayNote,
   onPlayNoteOff,
-  arpEnabled = false
+  arpEnabled = false,
+  narrow = false,
 }, ref) => {
   const isMouseDownRef = useRef(false);
   const lastPressedKeyRef = useRef<number | null>(null);
@@ -151,7 +154,7 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
       return (
         <button
           key={key.key}
-          className="w-full text-xs font-semibold relative select-none"
+          className={`w-full font-semibold relative select-none !p-0 ${narrow ? 'text-[9px]' : 'text-xs'}`}
           style={key.isBlack ? blackKeyStyle : whiteKeyStyle}
           onClick={() => {
             // Prevent duplicate playback from click after mouse down/up sequence
@@ -194,12 +197,12 @@ const PianoKeysComponent = forwardRef<HTMLDivElement, PianoKeysProps>(({
         </button>
       );
     });
-  }, [pianoKeys, keyHeight, activeKeys, arpEnabled, handleKeyDown, handleMouseDownKey, handleMouseEnterKey, handleMouseRelease]);
+  }, [pianoKeys, keyHeight, activeKeys, arpEnabled, handleKeyDown, handleMouseDownKey, handleMouseEnterKey, handleMouseRelease, narrow]);
 
   return (
     <div 
       ref={scrollRef || ref}
-      className="w-28 flex-shrink-0 min-h-0 bg-black border-r border-cyan-500/30 shadow-2xl overflow-y-auto astutely-scrollbar"
+      className={`${narrow ? 'w-10 scrollbar-none' : 'w-28'} flex-shrink-0 min-h-0 bg-black border-r border-cyan-500/30 shadow-2xl overflow-y-auto astutely-scrollbar`}
       onScroll={onScroll}
       style={{ borderTop: 'none' }}
     >

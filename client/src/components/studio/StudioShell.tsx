@@ -140,7 +140,7 @@ export default function StudioShell() {
       className={cn(
         'studio-content flex flex-col bg-background text-foreground',
         // MIX is a fixed screen whose views scroll inside it; the others are pages.
-        surface === 'mix' && !isMobile ? 'h-full overflow-hidden' : 'min-h-screen',
+        surface === 'mix' ? 'h-full overflow-hidden' : 'min-h-screen',
       )}
     >
       {!isMobile && (
@@ -156,7 +156,7 @@ export default function StudioShell() {
           'flex-1 min-h-0',
           // On MAKE the page itself scrolls, so the booth can stay in view.
           surface === 'make' ? '' : 'overflow-auto',
-          isMobile ? 'pb-16' : ''
+          isMobile ? 'pb-16 [@media(max-height:500px)]:pb-10' : ''
         )}
       >
         <ErrorBoundary>
@@ -273,7 +273,7 @@ function MobileSurfaceTabs({
   return (
     <nav
       data-testid="studio-shell-tabs-mobile"
-      className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 h-16"
+      className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 h-16 [@media(max-height:500px)]:h-10"
     >
       {SURFACES.map((s) => (
         <SurfaceButton
@@ -310,14 +310,14 @@ function SurfaceButton({
         aria-current={active ? 'page' : undefined}
         data-testid={`studio-shell-surface-${surface}`}
         className={cn(
-          'flex flex-col items-center justify-center gap-1 text-[10px] uppercase tracking-wider transition-colors',
+          'flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 text-[10px] uppercase tracking-wider transition-colors min-w-0',
           active
             ? 'text-foreground'
             : 'text-muted-foreground hover:text-foreground'
         )}
       >
-        <Icon className="w-5 h-5" />
-        <span>{meta.label}</span>
+        <Icon className="w-5 h-5 flex-shrink-0" />
+        <span className="!text-[10px] truncate max-w-full">{meta.label}</span>
       </button>
     );
   }

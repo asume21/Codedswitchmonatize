@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, forwardRef, CSSProperties, useS
 import { Note, Track, PianoKey } from './types/pianoRollTypes';
 import type { TimeSignature } from '@/contexts/TransportContext';
 import { cn } from "@/lib/utils";
+import { onPinch } from '@/lib/pinchZoom';
 import { readSlide } from '@/organism/performance/noteSound';
 
 const KEY_COLUMN_WIDTH = 112; // Matches PianoKeys w-28
@@ -135,6 +136,8 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
 
   const startNoteDrag = (e: React.PointerEvent, note: Note) => {
     if (e.button !== 0 || tool === 'erase') return;
+    // A finger on a note may be scrolling: a tap selects it, and only then does it drag.
+    if (e.pointerType === 'touch' && !selectedNoteIds?.has(note.id)) return;
     e.stopPropagation();
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
       const next = new Set(selectedNoteIds);
@@ -181,6 +184,8 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
 
   const startNoteResize = (e: React.PointerEvent, note: Note) => {
     if (e.button !== 0 || tool === 'erase') return;
+    // On a short note a finger always lands on this edge: move it instead, and zoom in to stretch it.
+    if (e.pointerType === 'touch' && (!selectedNoteIds?.has(note.id) || (note.length || 1) * cellWidth < 40)) return;
     e.stopPropagation();
     const held = grab(note);
     const gesture = `resize-${crypto.randomUUID()}`;
@@ -335,13 +340,15 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
       onZoomRef.current(Math.exp(-clamp(e.deltaY, -100, 100) * 0.004), e.clientX);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    // A pinch also ends whatever the first finger was dragging.
+    const stopPinch = onPinch(el, (factor, x) => onZoomRef.current?.(factor, x), () => window.dispatchEvent(new PointerEvent('pointercancel')));
+    return () => { stopPinch(); el.removeEventListener('wheel', onWheel); };
   }, []);
 
   return (
     <div 
       ref={setScroller}
-      className="flex-1 min-w-0 min-h-0 overflow-auto astutely-scrollbar"
+      className="flex-1 min-w-0 min-h-0 overflow-auto astutely-scrollbar touch-pan-x touch-pan-y"
       onScroll={(e) => { measureVisible(); onScroll?.(e); }}
     >
       <div className="relative bg-black" style={{...gridBackdropStyle, borderTop: 'none', width: `${steps * stepWidth * zoom}px`}}>
@@ -437,13 +444,14 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                       width: `${Math.max(4, (note.length || 1) * stepWidth * zoom - 2)}px`,
                       height: `${keyHeight - 6}px`,
                       top: '3px',
-                      touchAction: 'none',
+                      touchAction: isSelected ? 'none' : undefined,
                     }}
                     data-note={note.id}
                     title={`${note.note}${note.octave} vel:${note.velocity ?? 100}${slide ? ' · slides here' : ''}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (tool === 'erase') onNoteRemove(note.id);
+                      else if (!selectedNoteIds?.has(note.id) && !justDraggedRef.current) onSelectNotes(new Set([note.id]));
                     }}
                     onPointerDown={(e) => startNoteDrag(e, note)}
                   >
@@ -463,7 +471,7 @@ const StepGridComponent = forwardRef<HTMLDivElement, StepGridProps>(({
                     
                     <div
                       className="absolute right-0 top-0 bottom-0 bg-white/40 hover:bg-white/80 opacity-60 group-hover:opacity-100 rounded-r-sm border-r-2 border-white/60"
-                      style={{ cursor: 'ew-resize', zIndex: 50, touchAction: 'none', width: Math.min(8, ((note.length || 1) * cellWidth) / 3) }}
+                      style={{ cursor: 'ew-resize', zIndex: 50, touchAction: isSelected ? 'none' : undefined, width: Math.min(8, ((note.length || 1) * cellWidth) / 3) }}
                       onPointerDown={(e) => startNoteResize(e, note)}
                     />
                   </div>

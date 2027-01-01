@@ -12,6 +12,7 @@ import { Arpeggiator } from "./Arpeggiator";
 import { realisticAudio } from "@/lib/realisticAudio";
 import { professionalAudio } from "@/lib/professionalAudio";
 import { useToast } from "@/hooks/use-toast";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSongWorkSession } from "@/contexts/SongWorkSessionContext";
 import { useTransport } from "@/contexts/TransportContext";
 import { useTracks } from "@/hooks/useTracks";
@@ -181,6 +182,8 @@ interface VerticalPianoRollProps {
   canRedo?: boolean;
   /** One pane among others: it takes the keyboard only once clicked. */
   embedded?: boolean;
+  /** A phone: the notes get the screen, and the extras wait behind a button. */
+  compact?: boolean;
   /** The parent owns the selection; the track list asks it to change. */
   onSelectTrack?: (trackId: string) => void;
   onAddRecording?: (trackId: string, take: { name: string; url: string; startBeat: number; beats: number }) => void;
@@ -200,9 +203,13 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   canUndo,
   canRedo,
   embedded,
+  compact = false,
   onSelectTrack,
   onAddRecording
 }) => {
+  const keyHeight = compact ? 15 : KEY_HEIGHT;
+  const [showMore, setShowMore] = useState(!compact);
+  const sideways = useMediaQuery('(orientation: landscape)');
   useRenderCounter('VerticalPianoRoll');
   // Get transport state from context for sync with floating transport
   const { isPlaying: transportIsPlaying, tempo: transportTempo, play: playTransport, pause: pauseTransport, stop: stopTransportCtx, seek, setTempo, timeSignature } = useTransport();
@@ -304,7 +311,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
     if (added.length && !inProject.size) onSelectTrack?.(added[0].id);
   };
 
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(compact ? 0.4 : 1);
   const currentKey = useStudioStore((s) => s.key);
   const storeSetKey = useStudioStore((s) => s.setKey);
   const setCurrentKey = useCallback((k: string) => storeSetKey(k as MusicalKey), [storeSetKey]);
@@ -327,8 +334,8 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   // MIDI takes — each recording session is saved as a take
   const [midiTakes, setMidiTakes] = useState<Array<{ id: string; name: string; notes: any[]; createdAt: number }>>([]);
   const [showTakes, setShowTakes] = useState(false);
-  const [showVelocityEditor, setShowVelocityEditor] = useState(true);
-  const [showTrackOverview, setShowTrackOverview] = useState(true);
+  const [showVelocityEditor, setShowVelocityEditor] = useState(!compact);
+  const [showTrackOverview, setShowTrackOverview] = useState(!compact);
   const [clipboard, setClipboard] = useState<Note[]>([]);
   const [pianoRollTool, setPianoRollTool] = useState<'draw' | 'select' | 'erase' | 'slice'>('draw');
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
@@ -341,7 +348,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
 
   const [showMidiPanel, setShowMidiPanel] = useState(false);
   // The notes come first where there is little height.
-  const [showChords, setShowChords] = useState(() => !embedded && window.innerHeight >= 850);
+  const [showChords, setShowChords] = useState(() => !embedded && !compact && window.innerHeight >= 850);
   const [midiChannel, setMidiChannel] = useState<number>(0); // 0 = all channels
   
   // ─── Per-track record arm ───────────────────────────────────────────────────
@@ -520,14 +527,16 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   const openedTrackRef = useRef<string | null>(null);
   useEffect(() => {
     const grid = gridRef.current;
-    if (!grid?.clientHeight || !selectedTrack?.notes?.length || openedTrackRef.current === selectedTrack.id) return;
-    openedTrackRef.current = selectedTrack.id;
+    // A phone that is turned shows the notes again.
+    const opened = selectedTrack ? `${selectedTrack.id}${compact && sideways ? ' sideways' : ''}` : null;
+    if (!grid?.clientHeight || !selectedTrack?.notes?.length || openedTrackRef.current === opened) return;
+    openedTrackRef.current = opened;
     const rows = selectedTrack.notes
       .map((n: Note) => PIANO_KEYS.findIndex((k) => k.note === n.note && k.octave === n.octave))
       .filter((row: number) => row >= 0)
       .sort((a: number, b: number) => a - b);
     if (!rows.length) return;
-    grid.scrollTop = Math.max(0, rows[Math.floor(rows.length / 2)] * KEY_HEIGHT - grid.clientHeight / 2);
+    grid.scrollTop = Math.max(0, rows[Math.floor(rows.length / 2)] * keyHeight - grid.clientHeight / 2);
     if (pianoKeysRef.current) pianoKeysRef.current.scrollTop = grid.scrollTop;
   });
 
@@ -667,7 +676,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
       const left = step * STEP_WIDTH * zoom;
       const row = PIANO_KEYS.findIndex((k) => k.note === pitches[0].note && k.octave === pitches[0].octave);
       if (left < grid.scrollLeft || left >= grid.scrollLeft + grid.clientWidth) grid.scrollLeft = left;
-      const top = row * KEY_HEIGHT;
+      const top = row * keyHeight;
       if (top < grid.scrollTop || top >= grid.scrollTop + grid.clientHeight) grid.scrollTop = Math.max(0, top - grid.clientHeight / 2);
     }
   };
@@ -1198,9 +1207,9 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
   );
 
   return (
-    <div ref={rootRef} className="flex flex-col h-full bg-black/90 text-cyan-500 font-mono overflow-x-hidden overflow-y-auto astutely-panel rounded-none">
+    <div ref={rootRef} className="flex flex-col h-full bg-black/90 text-cyan-500 font-mono overflow-x-hidden overflow-y-auto astutely-panel rounded-none phone-dense">
       {/* Top Professional DAW Toolbar — transport now lives in the persistent studio chrome (App.tsx StudioProviders) */}
-      <div className="flex flex-col gap-2 p-2 border-b border-cyan-500/30 astutely-header flex-shrink-0">
+      {showMore && <div className={cn("flex flex-col gap-2 border-b border-cyan-500/30 astutely-header flex-shrink-0 phone-bar", compact ? "px-2 py-1" : "p-2")}>
         <div className={cn("flex items-center justify-between gap-3 overflow-x-auto whitespace-nowrap", embedded && "pr-20")}>
           <div className="flex items-center gap-4">
             {embedded ? (
@@ -1208,7 +1217,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
                 <Piano className="w-4 h-4 text-cyan-400" />
                 <span className="text-xs font-black tracking-widest uppercase">Piano Roll</span>
               </div>
-            ) : <div className="w-16 sm:w-40 flex-shrink-0" /> /* the Back to Studio button floats here */}
+            ) : !compact && <div className="w-16 sm:w-40 flex-shrink-0" /> /* the Back to Studio button floats here */}
             <div className="h-6 w-px bg-cyan-500/20" />
             <div className="flex items-center gap-1">
               <Button
@@ -1393,7 +1402,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
             </Button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* ─────────────────────────────────────────────────────────────────────
           MIDI TAKES PANEL — appears when showTakes is true
@@ -1523,8 +1532,27 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
       )}
 
       {/* Edit bar: everything the shortcuts do, where a finger can reach it */}
-      {selectedTrack && (selectedTrack as { type?: string }).type !== 'audio' && (
-        <div className="flex items-center gap-1 px-2 py-1 border-b border-cyan-500/20 bg-black/60 overflow-x-auto flex-shrink-0">
+      {selectedTrack && (compact || (selectedTrack as { type?: string }).type !== 'audio') && (
+        <div className="flex items-center gap-1 px-2 py-1 border-b border-cyan-500/20 bg-black/60 overflow-x-auto flex-shrink-0 phone-bar">
+          {compact && (
+            <>
+              <select value={selectedTrackIndex} aria-label="Track" onChange={(e) => handleTrackSelect(Number(e.target.value))}
+                className="h-9 !py-0 w-32 flex-shrink-0 bg-black/60 border border-cyan-500/30 text-cyan-100 px-1 rounded-none">
+                {tracks.map((t, i) => <option key={t.id} value={i}>{t.name}</option>)}
+              </select>
+              {([['draw', 'Draw', Pencil], ['select', 'Select', MousePointer2], ['erase', 'Erase', Eraser]] as const).map(([tool, label, Icon]) => (
+                <button key={tool} type="button" aria-label={label} aria-pressed={pianoRollTool === tool} onClick={() => setPianoRollTool(tool)}
+                  className={cn('h-9 w-9 flex-shrink-0 flex items-center justify-center', pianoRollTool === tool ? 'bg-cyan-500 text-white' : 'text-cyan-400')}>
+                  <Icon className="w-4 h-4" />
+                </button>
+              ))}
+              <button type="button" onClick={() => setShowMore((on) => !on)} aria-expanded={showMore}
+                className={cn('h-9 px-2 flex-shrink-0 text-[10px] font-black', showMore ? 'bg-cyan-500/30 text-white' : 'text-cyan-400')}>
+                MORE
+              </button>
+            </>
+          )}
+          {(selectedTrack as { type?: string }).type !== 'audio' && (<>
           {([
             ['Undo (Ctrl+Z)', Undo2, onUndo, !canUndo],
             ['Redo (Ctrl+Y)', Redo2, onRedo, !canRedo],
@@ -1602,6 +1630,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
             </label>
           )}
           {pickedNotes.length > 0 && <span className="flex-shrink-0 text-[10px] text-cyan-300 ml-2">{pickedNotes.length} selected</span>}
+          </>)}
         </div>
       )}
 
@@ -1614,7 +1643,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
         </div>
       )}
 
-      <div className="flex flex-1 min-h-[220px] min-w-0 overflow-hidden relative">
+      <div className={cn("flex flex-1 min-w-0 overflow-hidden relative", compact ? "min-h-0" : "min-h-[220px]")}>
         {showAILoopGenerator && (
           <div className="absolute inset-0 z-[200] bg-black/70">
             <div className="absolute right-4 top-4 bottom-4 w-[min(760px,calc(100%-2rem))] overflow-y-auto">
@@ -1736,7 +1765,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
           <PianoKeys
             pianoKeys={PIANO_KEYS}
             selectedTrack={selectedTrack}
-            keyHeight={KEY_HEIGHT}
+            keyHeight={keyHeight}
             chordMode={chordMode}
             activeKeys={activeKeys}
             onActiveKeysChange={setActiveKeys}
@@ -1745,6 +1774,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
             onPlayNote={handlePianoKeyPlay}
             onPlayNoteOff={handleNoteOff}
             arpEnabled={liveArpEnabled}
+            narrow={compact}
           />
           <StepGrid 
             steps={patternSteps}
@@ -1752,7 +1782,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
             selectedTrack={selectedTrack}
             currentStep={currentStep}
             stepWidth={STEP_WIDTH}
-            keyHeight={KEY_HEIGHT}
+            keyHeight={keyHeight}
             zoom={zoom}
             onStepClick={addNote}
             onChordAdd={addChordToGrid}
@@ -1776,7 +1806,7 @@ export const VerticalPianoRoll: React.FC<VerticalPianoRollProps> = ({
           </div>
           {/* ── Velocity lane ─────────────────────────────────────────────── */}
           {showVelocityEditor && selectedTrack && (
-            <div ref={velocityLaneRef} className="ml-28 shrink-0 overflow-hidden">
+            <div ref={velocityLaneRef} className={cn(compact ? "ml-10" : "ml-28", "shrink-0 overflow-hidden")}>
             <VelocityLane
               notes={selectedTrack.notes ?? []}
               steps={patternSteps}

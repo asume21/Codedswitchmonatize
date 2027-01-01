@@ -38,6 +38,7 @@ import type { AutoPoint } from '@/lib/mixAutomation';
 import { exportStemsZip } from '@/lib/exportStems';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { onPinch } from '@/lib/pinchZoom';
 import type { ArrangementClip } from '@/types/studioTracks';
 import UndoRedoControls from './UndoRedoControls';
 import { Scissors, Copy, ClipboardPaste, Trash, CopyPlus } from 'lucide-react';
@@ -45,8 +46,11 @@ import { useRenderCounter } from '@/lib/perf/useRenderCounter';
 import { giveFile } from '@/lib/giveFile';
 
 // ── Layout ────────────────────────────────────────────────────────────────────
-const HEADER_W    = 260;      // widened from 212 so track names aren't truncated
-const ROW_H       = 78;      // collapsed track height
+const FULL_HEADER_W = 260;   // widened from 212 so track names aren't truncated
+const FULL_ROW_H  = 78;      // collapsed track height
+/** On a phone: the name, mute, solo and open. Everything else waits for the wide header. */
+const SLIM_HEADER_W = 96;
+const SLIM_ROW_H  = 52;
 const FX_H        = 84;      // extra height when FX strip is open
 const RULER_H     = 32;
 const BASE_PX_BAR = 112;
@@ -189,6 +193,8 @@ interface DragState {
 export type TimelineZoom = (how: 'in' | 'out' | 'fit') => void;
 export interface DawArrangementViewProps {
   /** MIX's selected track: its menus act on the one highlighted here. */
+  /** A phone: slim track headers, and the whole song in view. */
+  compact?: boolean;
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
   /** Filled while the timeline is on screen, for the View menu. */
@@ -213,7 +219,7 @@ export interface DawArrangementViewProps {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 export function DawArrangementView({
-  selectedTrackId: selectedId, onSelectTrack: setSelectedId, zoomRef: menuZoomRef, grid,
+  compact = false, selectedTrackId: selectedId, onSelectTrack: setSelectedId, zoomRef: menuZoomRef, grid,
   onOpenEditor, onAddTrack, onEditTrack, onMoveTrack, onImportFiles, importing, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
 }: DawArrangementViewProps) {
   useRenderCounter('DawArrangementView');
@@ -275,6 +281,10 @@ export function DawArrangementView({
   const colorInputRef = useRef<HTMLInputElement>(null);
   const colorTargetId = useRef<string | null>(null);
 
+  const [slim, setSlim] = useState(compact);
+  const HEADER_W = slim ? SLIM_HEADER_W : FULL_HEADER_W;
+  const ROW_H = slim ? SLIM_ROW_H : FULL_ROW_H;
+
   const outerRef = useRef<HTMLDivElement>(null);
   const pxPerBar = BASE_PX_BAR * zoom;
   const pxPerBeat = pxPerBar / BEATS_PER_BAR;
@@ -307,7 +317,7 @@ export function DawArrangementView({
       anchorRef.current = { beat: (el.scrollLeft + x) / pxPerBeat, x };
     }
     setZoom(clamped);
-  }, [pxPerBeat]);
+  }, [pxPerBeat, HEADER_W]);
   useLayoutEffect(() => {
     const el = outerRef.current;
     const anchor = anchorRef.current;
@@ -333,7 +343,9 @@ export function DawArrangementView({
       zoomToRef.current(zoomRef.current * Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.004), e.clientX);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    const stopPinch = onPinch(el, (factor, x) => zoomToRef.current(zoomRef.current * factor, x),
+      () => { dragRef.current = null; setLocalPos({}); });
+    return () => { stopPinch(); el.removeEventListener('wheel', onWheel); };
   }, []);
 
   // ── Stems export ──────────────────────────────────────────────────────────
@@ -407,7 +419,15 @@ export function DawArrangementView({
       requestAnimationFrame(() => { if (outerRef.current) outerRef.current.scrollLeft = 0; });
     };
     return () => { menuZoomRef.current = null; };
-  }, [menuZoomRef, zoomTo, zoom, songBars]);
+  }, [menuZoomRef, zoomTo, zoom, songBars, HEADER_W]);
+
+  // A phone opens on the whole song, once there is one.
+  const fittedRef = useRef(!compact);
+  useEffect(() => {
+    if (fittedRef.current || !songBars) return;
+    fittedRef.current = true;
+    menuZoomRef.current?.('fit');
+  }, [songBars, menuZoomRef]);
 
   const totalW = totalBars * pxPerBar;
 
@@ -593,7 +613,13 @@ export function DawArrangementView({
   }, [updateTrack]);
 
   // ── Open editor ─────────────────────────────────────────────────────────────
+  const trackBtn = slim ? 'w-7 h-6' : 'w-5 h-5';
   const openEditor = useCallback((track: StudioTrack) => {
+    if (compact && onOpenEditor) { // no room for two panes
+      const kind = (track as { kind?: string }).kind;
+      onOpenEditor(track.id, kind === 'beat' ? 'beat-lab' : kind === 'vocal' ? 'lyrics' : 'piano-roll');
+      return;
+    }
     const kind = (track as any).kind as string;
     // Beat and vocal tracks still open in their dedicated tabs
     if (kind === 'beat' || kind === 'vocal') {
@@ -603,7 +629,7 @@ export function DawArrangementView({
     // MIDI/piano tracks open inline in the Ableton-style bottom pane
     setEditorTrackId(track.id);
     setSelectedId(track.id);
-  }, [onOpenEditor, setSelectedId]);
+  }, [compact, onOpenEditor, setSelectedId]);
 
   // ── Ruler: only what is on screen, with finer lines the closer you are ───────
   const rulerMarks = useMemo(() => {
@@ -642,14 +668,14 @@ export function DawArrangementView({
   const playheadLeft = HEADER_W + playheadBar * pxPerBar;
 
   return (
-    <div ref={containerRef} className="flex flex-col h-full bg-[#06080f] overflow-hidden">
+    <div ref={containerRef} className="flex flex-col h-full bg-[#06080f] overflow-hidden phone-dense">
 
       {/* ── Arrangement pane (top) ──────────────────────────────────────────── */}
       <div className="flex flex-col overflow-hidden min-h-0" style={{ flex: editorTrackId ? `0 0 ${splitPercent}%` : '1 1 100%' }}>
 
       {/* ── Toolbar ───────────────────────────────────────────────────────────── */}
-      <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-white/[0.06]">
-        <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-cyan-500/40">Timeline</span>
+      <div className={cn('flex-shrink-0 flex items-center gap-2 px-3 border-b border-white/[0.06]', compact ? 'py-1 overflow-x-auto whitespace-nowrap phone-bar [&>*]:flex-shrink-0' : 'py-1.5')}>
+        {!compact && <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-cyan-500/40">Timeline</span>}
 
         <div className="flex items-center gap-1">
           <button onClick={() => zoomTo(zoom / ZOOM_STEP)}
@@ -718,7 +744,7 @@ export function DawArrangementView({
       <input ref={colorInputRef} type="color" aria-label="Track colour" className="sr-only" onChange={onColorChange} />
 
       {/* ── Main scrollable viewport ──────────────────────────────────────────── */}
-      <div ref={outerRef} className="flex-1 overflow-auto relative" onScroll={measureView}
+      <div ref={outerRef} className="flex-1 overflow-auto relative touch-pan-x touch-pan-y" onScroll={measureView}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
         onDrop={e => {
           if (!e.dataTransfer.files.length) return;
@@ -732,7 +758,12 @@ export function DawArrangementView({
           <div className="sticky top-0 z-30 flex flex-shrink-0" style={{ height: RULER_H }}>
             <div className="sticky left-0 z-10 flex-shrink-0 flex items-end pb-1 px-3 border-r border-b border-white/[0.06]"
               style={{ width: HEADER_W, backgroundColor: '#06080f' }}>
-              <span className="text-[9px] font-mono text-gray-800 uppercase tracking-widest">Bars</span>
+              {compact ? (
+                <button type="button" onClick={() => setSlim((on) => !on)} aria-expanded={!slim}
+                  className="text-[10px] font-semibold text-cyan-300 w-full text-left">
+                  {slim ? 'Tracks ▸' : '◂ Less'}
+                </button>
+              ) : <span className="text-[9px] font-mono text-gray-800 uppercase tracking-widest">Bars</span>}
             </div>
             <div className="relative flex-1 border-b border-white/[0.06] overflow-hidden"
               style={{ width: totalW, backgroundColor: '#07090e', cursor: 'crosshair' }}
@@ -822,7 +853,7 @@ export function DawArrangementView({
                   style={{ width: HEADER_W, height: rh, borderRight: '1px solid rgba(255,255,255,0.06)' }}
                 >
                   {/* ── Main header row (ROW_H tall) ─────────────────────────── */}
-                  <div className="flex items-center gap-1.5 px-2 relative" style={{ height: ROW_H }}>
+                  <div className={cn('flex relative px-2', slim ? 'flex-col justify-center gap-1' : 'items-center gap-1.5')} style={{ height: ROW_H }}>
                     {/* Track color strip — click to change color */}
                     <button
                       className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full hover:w-[5px] transition-all"
@@ -832,7 +863,7 @@ export function DawArrangementView({
                     />
 
                     {/* Kind icon */}
-                    <div className="ml-2 w-6 h-6 rounded flex items-center justify-center flex-shrink-0 cursor-grab active:cursor-grabbing"
+                    {!slim && <div className="ml-2 w-6 h-6 rounded flex items-center justify-center flex-shrink-0 cursor-grab active:cursor-grabbing"
                       style={{ backgroundColor: color.dim, border: `1px solid ${color.base}45`, color: color.base }}
                       role="button" tabIndex={0} draggable
                       aria-label={`Move ${track.name}: up and down arrow keys`}
@@ -850,10 +881,10 @@ export function DawArrangementView({
                         onMoveTrack(track.id, target.id);
                       }}>
                       <KindIcon kind={(track as any).kind ?? 'midi'} />
-                    </div>
+                    </div>}
 
                     {/* Name (editable) */}
-                    <div className="flex-1 min-w-0">
+                    <div className={slim ? 'w-full min-w-0' : 'flex-1 min-w-0'}>
                       {editingId === track.id ? (
                         <input
                           autoFocus
@@ -876,10 +907,10 @@ export function DawArrangementView({
                           {track.name}
                         </div>
                       )}
-                      {(track as any).instrument && (
+                      {!slim && (track as any).instrument && (
                         <div className="text-[10px] text-gray-500 truncate">{(track as any).instrument}</div>
                       )}
-                      {groupOf(track) && (
+                      {!slim && groupOf(track) && (
                         <div className="text-[10px] font-semibold truncate" style={{ color: groupOf(track)!.color }} title="Mute, solo and volume move this whole group">
                           ● {groupOf(track)!.name}
                         </div>
@@ -887,41 +918,43 @@ export function DawArrangementView({
                     </div>
 
                     {/* Control buttons (visible on hover) */}
-                    <div className={cn("flex items-center gap-0.5 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex-shrink-0", track.muted || track.solo ? "opacity-100" : "opacity-0")}>
+                    <div className={cn("flex items-center gap-0.5 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex-shrink-0", track.muted || track.solo ? "opacity-100" : "opacity-0", compact && 'opacity-100')}>
                       <button
                         onClick={e => { e.stopPropagation(); updateTrack(track.id, { muted: !(track as any).muted } as any); }}
-                        className={cn('w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center transition-colors',
+                        className={cn(trackBtn, 'rounded text-[9px] font-bold flex items-center justify-center transition-colors',
                           (track as any).muted ? 'bg-red-600 text-white' : 'bg-white/10 text-gray-500 hover:text-white')}
                         title="Mute"
                       >M</button>
                       <button
                         onClick={e => { e.stopPropagation(); updateTrack(track.id, { solo: !(track as any).solo } as any); }}
-                        className={cn('w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center transition-colors',
+                        className={cn(trackBtn, 'rounded text-[9px] font-bold flex items-center justify-center transition-colors',
                           (track as any).solo ? 'bg-yellow-400 text-black' : 'bg-white/10 text-gray-500 hover:text-white')}
                         title="Solo"
                       >S</button>
                       <button
                         onClick={e => { e.stopPropagation(); openEditor(track); }}
-                        className="w-5 h-5 rounded bg-white/10 text-gray-500 hover:text-cyan-400 flex items-center justify-center transition-colors"
+                        className={cn(trackBtn, "rounded bg-white/10 text-gray-500 hover:text-cyan-400 flex items-center justify-center transition-colors")}
                         title="Open in editor"
                       ><ChevronRight className="w-3 h-3" /></button>
+                      {!slim && <>
                       <button
                         onClick={e => { e.stopPropagation(); setExpandedFx(s => { const n = new Set(s); n.has(track.id) ? n.delete(track.id) : n.add(track.id); return n; }); }}
-                        className={cn('w-5 h-5 rounded flex items-center justify-center transition-colors',
+                        className={cn(trackBtn, 'rounded flex items-center justify-center transition-colors',
                           isFxOpen ? 'bg-cyan-500/30 text-cyan-300' : 'bg-white/10 text-gray-500 hover:text-cyan-400')}
                         title="FX / EQ strip"
                       ><Sliders className="w-2.5 h-2.5" /></button>
                       <button
                         onClick={e => { e.stopPropagation(); setShowAutoIds(s => { const n = new Set(s); n.has(track.id) ? n.delete(track.id) : n.add(track.id); return n; }); }}
-                        className={cn('w-5 h-5 rounded flex items-center justify-center transition-colors text-[8px] font-black',
+                        className={cn(trackBtn, 'rounded flex items-center justify-center transition-colors text-[8px] font-black',
                           isAutoOpen ? 'bg-amber-500/30 text-amber-300' : 'bg-white/10 text-gray-500 hover:text-amber-400')}
                         title="Automation lane"
                       >A</button>
                       <button
                         onClick={e => { e.stopPropagation(); removeTrack(track.id); }}
-                        className="w-5 h-5 rounded bg-white/10 text-gray-600 hover:text-red-400 flex items-center justify-center transition-colors"
+                        className={cn(trackBtn, "rounded bg-white/10 text-gray-600 hover:text-red-400 flex items-center justify-center transition-colors")}
                         title="Delete"
                       ><Trash2 className="w-2.5 h-2.5" /></button>
+                      </>}
                     </div>
                   </div>
 
@@ -1013,7 +1046,7 @@ export function DawArrangementView({
                       // While the left edge is dragged, the notes stay where they are.
                       const noteShift = dragRef.current?.type === 'trim' ? (clip.startBeat - startBeat) * pxPerBeat : 0;
                       const drags = (type: DragState['type']) => ({
-                        onPointerDown: (e: React.PointerEvent) => { setSelectedClipIds(new Set([clip.id])); startDrag(e, type, track, clip); },
+                        onPointerDown: (e: React.PointerEvent) => { if (e.pointerType === 'touch' && !selectedClipIds.has(clip.id)) return; setSelectedClipIds(new Set([clip.id])); startDrag(e, type, track, clip); },
                         onPointerMove: (e: React.PointerEvent) => { e.stopPropagation(); onDragMove(e, clip); },
                         onPointerUp: (e: React.PointerEvent) => { e.stopPropagation(); onDragEnd(track, clip); },
                       });
@@ -1024,7 +1057,7 @@ export function DawArrangementView({
                         <div
                           key={clip.id}
                           data-clip={clip.id}
-                          className={cn('group/clip absolute rounded overflow-hidden touch-none select-none hover:brightness-110 active:cursor-grabbing')}
+                          className={cn('group/clip absolute rounded overflow-hidden select-none hover:brightness-110 active:cursor-grabbing', selectedClipIds.has(clip.id) && 'touch-none')}
                           style={{
                             left,
                             width:           cW,
@@ -1046,9 +1079,12 @@ export function DawArrangementView({
                               });
                               return;
                             }
+                            // A finger may be scrolling: a tap selects the clip, and only then does it drag.
+                            if (e.pointerType === 'touch' && !selectedClipIds.has(clip.id)) return;
                             setSelectedClipIds(new Set([clip.id]));
                             startDrag(e, 'move', track, clip);
                           }}
+                          onClick={() => { if (!selectedClipIds.has(clip.id)) setSelectedClipIds(new Set([clip.id])); }}
                           onPointerMove={e => onDragMove(e, clip)}
                           onPointerUp={() => onDragEnd(track, clip)}
                           onPointerCancel={() => { dragRef.current = null; setLocalPos({}); }}

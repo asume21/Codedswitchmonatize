@@ -1910,7 +1910,7 @@ export default function UnifiedStudioWorkspace() {
     />
   );
 
-  const renderPianoRoll = (trackId: string | null, embedded = false) => (
+  const renderPianoRoll = (trackId: string | null, embedded = false, compact = false) => (
     <VerticalPianoRoll
       tracks={tracks as any}
       selectedTrack={trackId || undefined}
@@ -1925,6 +1925,7 @@ export default function UnifiedStudioWorkspace() {
       onSelectTrack={setSelectedTrack}
       onAddRecording={addRecording}
       embedded={embedded}
+      compact={compact}
     />
   );
 
@@ -2736,116 +2737,9 @@ export default function UnifiedStudioWorkspace() {
     setShowLyricsFocus(false);
   };
 
-  // Mobile Layout - Simplified UI for touch devices
-  if (isMobile) {
-    const mobileTabMap: Record<string, typeof activeView> = {
-      'home': 'arrangement',
-      'piano': 'piano-roll',
-      'beats': 'beat-lab',
-      'lyrics': 'lyrics',
-      'ai': 'ai-studio',
-      'upload': 'song-uploader',
-      'more': 'mixer',
-    };
-    
-    const handleMobileTabChange = (tab: string) => {
-      const view = mobileTabMap[tab];
-      if (view) setActiveView(view);
-    };
-    
-    const getMobileTab = (): 'home' | 'piano' | 'beats' | 'lyrics' | 'ai' | 'upload' | 'more' => {
-      switch (activeView) {
-        case 'piano-roll': return 'piano';
-        case 'beat-lab': return 'beats';
-        case 'lyrics': return 'lyrics';
-        case 'ai-studio': return 'ai';
-        case 'song-uploader': return 'upload';
-        case 'mixer': return 'more';
-        default: return 'home';
-      }
-    };
-    
-    return (
-      <MobileStudioLayout
-        activeTab={getMobileTab()}
-        onTabChange={handleMobileTabChange}
-        isPlaying={transportPlaying}
-        onPlay={() => transportPlaying ? pauseTransport() : startTransport()}
-        onStop={stopTransport}
-        bpm={tempo}
-        currentKey={currentKey}
-      >
-        {/* Mobile Content Views */}
-        <div className="h-full overflow-auto">
-          {activeView === 'piano-roll' && (
-            renderPianoRoll(selectedTrack)
-          )}
-          {activeView === 'beat-lab' && renderBeatLab()}
-          {activeView === 'lyrics' && <LyricLab />}
-          {activeView === 'ai-studio' && (
-            <div className="p-4">
-              <div className="h-full min-h-[520px]"><AstutelyChatbot embedded /></div>
-            </div>
-          )}
-          {activeView === 'song-uploader' && <SongUploader />}
-          {/* These two views had no mobile branch → blank screen (review M11). */}
-          {activeView === 'audio-tools' && (
-            <React.Suspense fallback={<TabLoadingFallback />}><AudioToolsPage /></React.Suspense>
-          )}
-          {activeView === 'mixer' && <ProfessionalMixer />}
-          {activeView === 'arrangement' && (
-            <div className="p-4 space-y-4">
-              <h2 className="text-xl font-bold">Welcome to Studio</h2>
-              <p className="text-gray-400 text-sm">Select a tab below to get started</p>
-              <div className="grid grid-cols-2 gap-3">
-                <button onClick={() => setActiveView('piano-roll')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-cyan-500/30 hover:border-cyan-400/60 hover:shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-                  <Piano className="w-8 h-8 text-cyan-400" />
-                  <span className="text-sm font-medium">Piano Roll</span>
-                </button>
-                <button onClick={() => setActiveView('beat-lab')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-cyan-500/30 hover:border-cyan-400/60 hover:shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-                  <Layers className="w-8 h-8 text-cyan-400" />
-                  <span className="text-sm font-medium">Beat Lab</span>
-                </button>
-                <button onClick={() => setActiveView('lyrics')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-green-500/30 hover:border-green-400/60 hover:shadow-[0_0_15px_rgba(34,197,94,0.2)]">
-                  <FileText className="w-8 h-8 text-green-400" />
-                  <span className="text-sm font-medium">Lyrics</span>
-                </button>
-                <button onClick={() => navigate('/studio/ai')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-yellow-500/30 hover:border-yellow-400/60 hover:shadow-[0_0_15px_rgba(234,179,8,0.2)]">
-                  <Wand2 className="w-8 h-8 text-yellow-400" />
-                  <span className="text-sm font-medium">AI Studio</span>
-                </button>
-                <button onClick={() => setActiveView('audio-tools')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-orange-500/30 hover:border-orange-400/60 hover:shadow-[0_0_15px_rgba(249,115,22,0.2)]">
-                  <Wrench className="w-8 h-8 text-orange-400" />
-                  <span className="text-sm font-medium">Tools</span>
-                </button>
-                <button onClick={() => setActiveView('mixer')} className="p-4 bg-gray-800 rounded-xl flex flex-col items-center gap-2 active:scale-95 transition-transform border border-fuchsia-500/30 hover:border-fuchsia-400/60 hover:shadow-[0_0_15px_rgba(217,70,239,0.2)]">
-                  <Sliders className="w-8 h-8 text-fuchsia-400" />
-                  <span className="text-sm font-medium">Mixer</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </MobileStudioLayout>
-    );
-  }
-
-  // Desktop Layout - Full featured UI
-  return (
-    <WindowManagerProvider>
-    <div className="h-full w-full flex flex-col bg-black astutely-app astutely-scanlines astutely-grid-bg astutely-scrollbar overflow-visible isolate">
-      {/* Floating Window Renderer — renders all open draggable windows */}
-      <React.Suspense fallback={null}>
-        <StudioWindowRenderer
-          getProjectData={buildProjectData}
-          onProjectLoaded={(data) => { applyProjectData(data); pushProjectCheckpoint('restore'); }}
-          slicerBpm={tempo}
-          freezeTracks={tracks as StudioTrack[]}
-          freezeBusy={trackBusy}
-          onFreezeTrack={(id) => void handleFreezeTrack(id)}
-          onBounceTrack={(id) => void handleBounceToAudio(id)}
-        />
-      </React.Suspense>
+  // Until the recovery question is answered nothing is autosaved, so a phone has to ask it too.
+  const projectDialogs = (
+    <>
       {recovery && (
         <RecoveryDialog
           versions={recovery.versions}
@@ -2876,6 +2770,85 @@ export default function UnifiedStudioWorkspace() {
           </React.Suspense>
         </DialogContent>
       </Dialog>
+    </>
+  );
+
+  const hasMusic = (tracks as StudioTrack[]).some(t => t.audioUrl || t.notes?.length);
+  const renderTimeline = (compact = false) => (
+    <DawArrangementView
+      compact={compact}
+      selectedTrackId={selectedTrack}
+      onSelectTrack={setSelectedTrack}
+      zoomRef={timelineZoomRef}
+      onOpenEditor={(trackId, view) => {
+        setSelectedTrack(trackId);
+        setActiveView(view ?? 'piano-roll');
+      }}
+      onAddTrack={(name, type) => addTrack(name, type as 'midi' | 'audio' | 'beat' | 'vocal')}
+      onEditTrack={editClips}
+      onMoveTrack={moveTrackTo}
+      onImportFiles={(files) => void importFiles(files)}
+      importing={importingAudio}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
+      canUndo={trackHistory.length > 0}
+      canRedo={trackFuture.length > 0}
+      snap={snapToGridEnabled}
+      grid={grid}
+      renderEditor={(trackId) => renderPianoRoll(trackId, true)}
+    />
+  );
+
+  if (isMobile) {
+    return (
+      <MobileStudioLayout
+        view={activeView}
+        onView={setActiveView}
+        isPlaying={transportPlaying}
+        onPlay={() => transportPlaying ? pauseTransport() : startTransport()}
+        onStop={stopTransport}
+        bpm={tempo}
+        onSaveBeat={hasMusic ? () => void saveBeatMix() : undefined}
+        saving={isBouncing}
+      >
+        {projectDialogs}
+        {activeView === 'arrangement' && renderTimeline(true)}
+        {activeView === 'piano-roll' && renderPianoRoll(selectedTrack, false, true)}
+        {activeView !== 'arrangement' && activeView !== 'piano-roll' && (
+          <div className="h-full overflow-auto">
+            {activeView === 'beat-lab' && renderBeatLab()}
+            {activeView === 'lyrics' && <LyricLab />}
+            {activeView === 'ai-studio' && (
+              <div className="h-full min-h-[520px] p-4"><AstutelyChatbot embedded /></div>
+            )}
+            {activeView === 'song-uploader' && <SongUploader />}
+            {activeView === 'audio-tools' && (
+              <React.Suspense fallback={<TabLoadingFallback />}><AudioToolsPage /></React.Suspense>
+            )}
+            {activeView === 'mixer' && <ProfessionalMixer />}
+          </div>
+        )}
+      </MobileStudioLayout>
+    );
+  }
+
+  // Desktop Layout - Full featured UI
+  return (
+    <WindowManagerProvider>
+    <div className="h-full w-full flex flex-col bg-black astutely-app astutely-scanlines astutely-grid-bg astutely-scrollbar overflow-visible isolate">
+      {/* Floating Window Renderer — renders all open draggable windows */}
+      <React.Suspense fallback={null}>
+        <StudioWindowRenderer
+          getProjectData={buildProjectData}
+          onProjectLoaded={(data) => { applyProjectData(data); pushProjectCheckpoint('restore'); }}
+          slicerBpm={tempo}
+          freezeTracks={tracks as StudioTrack[]}
+          freezeBusy={trackBusy}
+          onFreezeTrack={(id) => void handleFreezeTrack(id)}
+          onBounceTrack={(id) => void handleBounceToAudio(id)}
+        />
+      </React.Suspense>
+      {projectDialogs}
       {/* Top Bar */}
       <div className="min-h-14 bg-black/80 border-b border-cyan-500/30 backdrop-blur-md flex items-center gap-x-2 gap-y-1 flex-wrap px-2 sm:px-4 py-1 justify-between flex-shrink-0 astutely-header relative z-[1000]">
         <div className="flex items-center gap-x-2 sm:gap-x-4 gap-y-1 flex-wrap min-w-0">
@@ -3606,7 +3579,7 @@ export default function UnifiedStudioWorkspace() {
           {/* ARRANGEMENT VIEW — CodedSwitch DAW Timeline */}
           {activeView === 'arrangement' && (
             <div className="flex-1 overflow-hidden pt-14 relative">
-              {(tracks as StudioTrack[]).some(t => t.audioUrl || t.notes?.length) && (
+              {hasMusic && (
                 <div className="absolute top-0 right-3 z-20 flex items-center gap-2">
                   <Button
                     size="sm"
@@ -3621,27 +3594,7 @@ export default function UnifiedStudioWorkspace() {
                   </Button>
                 </div>
               )}
-              <DawArrangementView
-                selectedTrackId={selectedTrack}
-                onSelectTrack={setSelectedTrack}
-                zoomRef={timelineZoomRef}
-                onOpenEditor={(trackId, view) => {
-                  setSelectedTrack(trackId);
-                  setActiveView(view ?? 'piano-roll');
-                }}
-                onAddTrack={(name, type) => addTrack(name, type as 'midi' | 'audio' | 'beat' | 'vocal')}
-                onEditTrack={editClips}
-                onMoveTrack={moveTrackTo}
-                onImportFiles={(files) => void importFiles(files)}
-                importing={importingAudio}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                canUndo={trackHistory.length > 0}
-                canRedo={trackFuture.length > 0}
-                snap={snapToGridEnabled}
-                grid={grid}
-                renderEditor={(trackId) => renderPianoRoll(trackId, true)}
-              />
+              {renderTimeline()}
             </div>
           )}
 

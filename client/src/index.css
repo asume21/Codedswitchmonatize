@@ -269,6 +269,22 @@
     min-width: 40px !important;
   }
 
+  /* The timeline and piano roll: a 15 px key or a track button must keep its size.
+     Their toolbars (.phone-bar) stay easy to hit. */
+  .phone-dense button:not(.no-touch-expand),
+  .phone-dense [role="button"] {
+    min-height: 0;
+    min-width: 0;
+  }
+  .phone-dense .h-6, .phone-dense .h-7, .phone-dense .w-6, .phone-dense .w-7 {
+    min-height: 0 !important;
+    min-width: 0 !important;
+  }
+  .phone-dense .phone-bar button:not(.no-touch-expand) {
+    min-height: 36px !important;
+    min-width: 36px !important;
+  }
+
   /* Piano roll buttons need touch-friendly sizing */
   .piano-roll-toolbar button {
     min-height: 44px;
@@ -291,6 +307,9 @@
   /* Mobile studio layout */
   .studio-content {
     padding: 1rem !important;
+  }
+  .studio-content[data-surface="mix"] {
+    padding: 0 !important; /* the timeline and notes need every pixel */
   }
 
   /* Hide sidebar on mobile, show as bottom tabs instead */

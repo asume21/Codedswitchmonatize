@@ -26,8 +26,9 @@ export function useMediaQuery(query: string): boolean {
 }
 
 // Preset breakpoints matching Tailwind
+/** A phone either way up: held sideways it is wider than 768 but has almost no height. */
 export function useIsMobile(): boolean {
-  return useMediaQuery('(max-width: 768px)');
+  return useMediaQuery('(max-width: 768px), (max-height: 500px) and (pointer: coarse)');
 }
 
 export function useIsTablet(): boolean {
