@@ -2,15 +2,13 @@ import { callAI } from "../services/aiGateway";
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { getAIProviderStatus, makeAICall } from "../services/grok";
-import { readConsultInput } from "../services/conductorBrain";
-import { aceEngine } from "../services/aceEngine";
 import { generateChordProgression } from "../services/chordEngine";
 import { aiProviderManager } from "../services/aiProviderManager";
 import { isReplicateConfigured } from "../services/replicateService";
 import { isServerlessConfigured } from "../services/runpodServerlessService";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
-import { aiLimiter, sectionLimiter } from "./common";
+import { aiLimiter } from "./common";
 import { normalizeChatInput } from "../utils/chatInput";
 
 const router = Router();
@@ -35,28 +33,6 @@ export function createAIRoutes() {
       res.status(500).json({ error: 'AI generation failed' });
     }
   });
-
-  // ============================================
-  // AI PRODUCER — real-time beat section director
-  // Called by the client AIDirector pipeline when a section starts.
-  // No auth required — runs for guest users too (organism demo).
-  // ============================================
-  router.post("/next-section", sectionLimiter, async (req: Request, res: Response) => {
-    try {
-      const input = readConsultInput(req.body);
-      if (!input) {
-        return res.status(400).json({ error: 'section or nextSection is required' })
-      }
-
-      // Rules only: a beat is free and needs no account, so playing one never
-      // calls a paid AI (user decision, 2026-12-31).
-      const aceResult = await aceEngine.generateNextSection(input);
-      return res.json(aceResult);
-    } catch (error) {
-      console.error("❌ [ACE COMPOSITION FAILURE] Local engine error:", error);
-      return res.status(500).json({ error: "Local composition engine failed" });
-    }
-  })
 
   // ============================================
   // CHAT ENDPOINT - Generic AI chat

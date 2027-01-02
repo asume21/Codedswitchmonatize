@@ -62,9 +62,9 @@ export async function composeForPreset(
     // Use the project's apiRequest wrapper so the Bearer token from
     // localStorage and credentials are included — otherwise this endpoint
     // returns 401 and we fall to jam mode.
-    const res = await apiRequest('POST', '/api/ai-music/compose', body)
+    const res = await apiRequest('POST', '/api/organism/song-plan', body)
     if (!res.ok) {
-      console.warn('[composer] /api/ai-music/compose returned', res.status)
+      console.warn('[composer] /api/organism/song-plan returned', res.status)
       return null
     }
     const json = await res.json()

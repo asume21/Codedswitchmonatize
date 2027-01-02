@@ -1,10 +1,18 @@
 import { Router } from "express";
+import { composeDeterministic, readComposerInput } from "../services/composer";
 import { listOrganismKits, pickBestOrganismKit } from "../services/organismKitLibrary";
+import { songPlanLimiter } from "./common";
 
 const router = Router();
 
 const sampleUrl = (kitId: string, relativePath: string) =>
   `/api/organism/kits/${encodeURIComponent(kitId)}/samples/${relativePath.split("/").map(encodeURIComponent).join("/")}`;
+
+// PUBLIC: the sections, chords and key of a song, by rules only. Starting a beat
+// never calls a paid AI (user decision, 2026-12-31).
+router.post("/song-plan", songPlanLimiter, (req, res) => {
+  res.json({ plan: composeDeterministic(readComposerInput(req.body)) });
+});
 
 // PUBLIC: these are shared static instrument samples (drum kits + 808 bass),
 // not user data — like /api/loops and /api/neumann-bass. They MUST be public:

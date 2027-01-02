@@ -76,17 +76,17 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   "/signup": {
     title: "Sign Up Free | CodedSwitch",
     description:
-      "Create a free CodedSwitch account and start making studio-quality beats, melodies, and full songs with AI. No credit card required to begin.",
+      "Create a free CodedSwitch account and start making studio-quality beats, melodies, and full songs. No credit card required to begin.",
   },
   "/login": {
     title: "Log In | CodedSwitch",
     description:
-      "Log in to CodedSwitch to access your AI music studio, saved projects, beats, and credits.",
+      "Log in to CodedSwitch to access your music studio, saved projects, beats, and credits.",
   },
   "/sitemap": {
     title: "Site Map | CodedSwitch",
     description:
-      "Browse every public page on CodedSwitch — the AI music studio, live Organism demo, pricing, developer API, and blog.",
+      "Browse every public page on CodedSwitch — the music studio, live Organism demo, pricing, developer API, and blog.",
   },
 };
 

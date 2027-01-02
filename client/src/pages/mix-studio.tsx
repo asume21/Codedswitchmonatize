@@ -22,7 +22,7 @@ export default function MixStudioLanding() {
           Mix Tracks in Your Browser. No Install Needed.
         </h1>
         <p className="text-xl text-white/60 mb-10 max-w-2xl mx-auto">
-          Professional multi-track mixer with EQ, compression, reverb, and AI mastering — all running in your browser. Mix hip-hop beats, stems, and samples without touching a DAW.
+          Professional multi-track mixer with EQ, compression, reverb, and mastering — all running in your browser. Mix hip-hop beats, stems, and samples without touching a DAW.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/signup">

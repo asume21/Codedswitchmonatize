@@ -514,7 +514,7 @@ export default function RecordingBooth() {
 
   const handleOrganismPreset = async (presetId: string) => {
     if (!organism) {
-      toast({ title: 'Organism unavailable', description: 'The AI beat engine is still initializing.', variant: 'destructive' })
+      toast({ title: 'Organism unavailable', description: 'The band is still loading. Try again in a moment.', variant: 'destructive' })
       return
     }
     if (isOrganismStarting) return
@@ -601,13 +601,13 @@ export default function RecordingBooth() {
     e.target.value = ''
   }, [uploadedBeatUrl, playUploadedBeat])
 
-  const generateAiBeatFromReference = async (beat: QuickBeat) => {
+  const playBeatLike = async (beat: QuickBeat) => {
     if (isRecording) return
     await stopQuickBeat()
     stopSong()
     setSelectedBeat(beat)
     setBeatSource('organism')
-    toast({ title: 'Generating AI beat', description: `${beat.name} lane, no loop.` })
+    toast({ title: 'The band is starting', description: `A new beat in the style of ${beat.name}.` })
     await handleOrganismPreset(beat.organismPresetId)
   }
 
@@ -910,7 +910,7 @@ export default function RecordingBooth() {
             {([
               { src: 'quick-beats' as const, label: 'Quick Beats', icon: Zap },
               { src: 'my-songs'    as const, label: 'My Songs',    icon: Music },
-              { src: 'organism'    as const, label: 'Organism AI', icon: Radio },
+              { src: 'organism'    as const, label: 'Organism', icon: Radio },
               { src: 'upload'      as const, label: 'Upload Beat', icon: AudioLines },
             ]).map(({ src, label, icon: Icon }) => (
               <button key={src} onClick={() => switchSource(src)}
@@ -957,10 +957,10 @@ export default function RecordingBooth() {
                   <div className="min-w-0">
                     <div className="text-[10px] font-black uppercase tracking-widest text-cyan-300/80">Reference Locked</div>
                     <div className="truncate text-sm font-black text-white">{selectedBeat.name}</div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/40">{selectedBeat.bpm} BPM · Original AI generation target</div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/40">{selectedBeat.bpm} BPM · the band can play one like it</div>
                   </div>
                   <Button
-                    onClick={() => generateAiBeatFromReference(selectedBeat)}
+                    onClick={() => playBeatLike(selectedBeat)}
                     disabled={isRecording}
                     className="shrink-0 border border-cyan-400/30 bg-cyan-400/15 px-3 text-[10px] font-black uppercase tracking-widest text-cyan-100 hover:bg-cyan-400/25"
                   >
@@ -1002,20 +1002,20 @@ export default function RecordingBooth() {
             </div>
           )}
 
-          {/* Organism AI */}
+          {/* Organism */}
           {beatSource === 'organism' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2">
                   <Radio className={`h-4 w-4 text-cyan-400 ${isOrganismRunning ? 'animate-pulse' : ''}`} />
-                  <span className="text-xs font-black uppercase tracking-widest text-cyan-400">Live AI Beat</span>
+                  <span className="text-xs font-black uppercase tracking-widest text-cyan-400">Live band</span>
                 </div>
                 {isOrganismStarting && <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30 text-[10px] animate-pulse">Starting…</Badge>}
                 {isOrganismRunning && !isOrganismStarting && <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-[10px]">Playing</Badge>}
                 {!organism && <Badge className="bg-white/10 text-white/40 border-white/10 text-[10px]">Booting…</Badge>}
               </div>
               <p className="text-[11px] text-white/40 px-1">
-                Pick a style — AI generates drums, bass &amp; melody in real time. No loops, all live.
+                Pick a style and the band plays drums, bass, chords &amp; melody live. Made by rules, not AI.
               </p>
               {organism?.error && (
                 <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-[11px] text-red-300 font-mono">

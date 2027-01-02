@@ -25,7 +25,7 @@ import { GeneratorOrchestrator }  from '../../organism/generators/GeneratorOrche
 import { ReactiveBehaviorEngine } from '../../organism/reactive/ReactiveBehaviorEngine'
 import { MixEngine }              from '../../organism/mix/MixEngine'
 import { CaptureEngine }          from '../../organism/session/CaptureEngine'
-import { AIDirector }             from '../../organism/AIDirector'
+import { SectionPlanner }         from '../../organism/SectionPlanner'
 
 import { MidiInputSource }       from '../../organism/input/MidiInputSource'
 import { AudioFileSource }       from '../../organism/input/AudioFileSource'
@@ -736,7 +736,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     mix.wire(orchestr)
 
     // Wire AI Director — pre-generates next section directive while current plays
-    const aiDirector = new AIDirector(orchestr)
+    const sectionPlanner = new SectionPlanner(orchestr)
     const unregisterAudioDebugSource = registerAudioDebugSource({
       connect: (destination) => {
         mix.connectMasterOutput(destination)
@@ -914,7 +914,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       unsubChord()
       unregisterAudioDebugSource()
 
-      aiDirector.dispose()
+      sectionPlanner.dispose()
       controller.dispose()
       stemLayerRef.current = null
       controllerRef.current = null
@@ -1626,7 +1626,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     melodicLoopRef.current?.stop()
     mixRef.current?.setBandSilenced(false)
     orchestrRef.current?.setGrooveLocked(false)
-    orchestrRef.current?.clearAIDirectives()
+    orchestrRef.current?.clearSectionDirectives()
     orchestrRef.current?.stop()
     transcriberRef.current?.stop()
     resetWow()

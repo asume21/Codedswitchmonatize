@@ -408,7 +408,7 @@ app.use((req, res, next) => {
     "/api/neumann-bass",      // 159 shared chromatic bass multisamples (static instrument, not user data; like /api/loops). Tone.Player media fetches can't attach a bearer token, so this MUST be public or the bass collapses to the synth fallback.
     "/api/sample-profiles",   // DSP fingerprints for drum/bass WAVs — public read-only, no user data
     "/api/organism/kits",     // shared drum kits + 808 bass samples (static instruments, not user data). Raw fetch / Tone.Sampler media fetches can't attach a bearer token, so this MUST be public or the kit collapses to the synth fallback.
-    "/api/ai-music/compose",  // song plan — rules only, no user data; guests make beats too
+    "/api/organism/song-plan", // rules only, no user data; guests make beats too
     "/api/code-to-music",     // Codebeat public hook — deterministic, no AI, no user data; guests try it before signup
     "/api/demo",              // public AI Perception demo endpoint (audio analyze, no credits).
                               // Was dev-only by accident: the guest demo worked on localhost and
@@ -420,7 +420,6 @@ app.use((req, res, next) => {
                               // redundancy, not a real gap — both entrypoints mount
                               // express.static for them (search "reference-beats" in each entrypoint) BEFORE
                               // requireAuthExcept runs, so the static handler answers either way.
-    "/api/ai/next-section",   // conductor consult (Ollama → aceEngine) — no user data; the /organism guest demo's AIDirector calls it every section
     "/api/webear/",           // MCP SSE relay — self-authenticates via wbr_ bearer keys
     "/api/webeye/",           // WebEye browser capture relay
     "/api/websense/",         // WebSense performance telemetry relay

@@ -197,9 +197,9 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <HeroCard
             href={isAuthenticated ? "/studio/make" : "/organism"}
-            label="Live AI"
+            label="Live band"
             title="Organism"
-            desc="Speak a rhythm — the AI generates drums, bass, chords, and melody in real time."
+            desc="A live band for rappers: drums, bass, chords and melody, made by rules, not AI."
             icon={Radio}
             cta="Open Organism"
             accent={{

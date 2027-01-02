@@ -5,18 +5,18 @@
 // Seat assignment: GEMINI conducts, as it leads every AI seat — one small JSON
 // decision per section boundary. Ollama is the backup where it is installed.
 //
-// Relay shape mirrors composer.ts: the deterministic aceEngine directive is
+// Relay shape mirrors composer.ts: the rules' directive is
 // built FIRST as the scaffold, the brain is asked to refine it, and every field
 // of the answer is clamped/validated against the scaffold. Late, malformed,
 // or unreachable brain → the scaffold ships unchanged. "Never worse than
 // today" is the floor: with every brain down this endpoint behaves byte-for-byte
-// like the old aceEngine-only route.
+// like the old rules-only route.
 //
-// Timing: the client AIDirector prefetches this one full section ahead and
+// Timing: when it was live, the client prefetched this one full section ahead and
 // aborts at 8s. The Ollama budget here is 6s so a slow model loses the race
 // server-side and the deterministic directive still answers in time.
 
-import { aceEngine, type AceSectionDirective } from './aceEngine'
+import { rulesForSection, type SectionDirective } from '../../shared/sectionRules'
 import { anotherGeminiModelMayAnswer, geminiTextModels, geminiThinking } from './geminiModels'
 
 // One consult, whichever brain can answer: Gemini, then Ollama. A brain that fails goes cold for 10min instead of
@@ -76,12 +76,12 @@ import { localAI } from './localAI'
 // Ollama ABORT the model load ("client connection closed before llama-server finished
 // loading"), so it could never warm up and every call paid full cold-start forever.
 //
-// The real deadline is not a fixed number: AIDirector prefetches section N+1 the
+// The real deadline is not a fixed number: the client prefetched section N+1 the
 // moment section N starts, so the budget is one section's duration — ~10.7s for 4
 // bars at 90 BPM, ~21s for 8. 12s fits the warm case with wide margin and lets a
 // cold load finish instead of being killed halfway.
 //
-// MUST stay below AIDirector's FETCH_TIMEOUT_MS (15s) so the server returns the
+// MUST stay below the client's FETCH_TIMEOUT_MS (15s) so the server returns the
 // deterministic scaffold itself rather than the client aborting blind.
 const OLLAMA_CONSULT_TIMEOUT_MS = Number(process.env.OLLAMA_CONSULT_TIMEOUT_MS) || 12000
 
@@ -134,7 +134,7 @@ function pickEnum<T extends string>(v: unknown, allowed: readonly T[], fallback:
     : fallback
 }
 
-function buildConsultPrompt(scaffold: AceSectionDirective, input: ConsultInput): string {
+function buildConsultPrompt(scaffold: SectionDirective, input: ConsultInput): string {
   return `You are the live CONDUCTOR of a five-player hip-hop band (drums, bass, chords, melody, texture). At each section boundary you make ONE small mix/feel decision for the NEXT section. You are refining a rules-based directive, not inventing a new format.
 
 Rules:
@@ -158,11 +158,11 @@ ${JSON.stringify(scaffold)}`
 export const conductorBrain = {
   /**
    * Directive for the next section: refined by the brain when it
-   * answers in time, deterministic aceEngine directive otherwise.
+   * answers in time, rules' directive otherwise.
    * Never throws — the caller always gets a playable directive.
    */
-  async nextSectionDirective(input: ConsultInput): Promise<AceSectionDirective> {
-    const scaffold = await aceEngine.generateNextSection(input)
+  async nextSectionDirective(input: ConsultInput): Promise<SectionDirective> {
+    const scaffold = rulesForSection(input)
 
     if (process.env.CONDUCTOR_BRAIN === 'deterministic') return scaffold
 
@@ -173,7 +173,7 @@ export const conductorBrain = {
     try {
       // ONE deadline for the whole consult, shared by every brain — not one budget
       // each. Two brains that each get the full 12s can take 24s in sequence, which
-      // blows past AIDirector's 15s abort: the client gives up while the server is
+      // blows past the client's 15s abort: the client gives up while the server is
       // still computing an answer nobody will ever read. (Measured in production
       // before this fix: 16.3s.)
       const deadline = Date.now() + OLLAMA_CONSULT_TIMEOUT_MS
@@ -208,15 +208,15 @@ export const conductorBrain = {
       }
       // No brain answered: the deterministic scaffold IS the floor, by design.
       if (!raw) return scaffold
-      const parsed = JSON.parse(raw) as Partial<AceSectionDirective> & {
-        drums?: Partial<AceSectionDirective['drums']>
-        bass?: Partial<AceSectionDirective['bass']>
-        melody?: Partial<AceSectionDirective['melody']>
+      const parsed = JSON.parse(raw) as Partial<SectionDirective> & {
+        drums?: Partial<SectionDirective['drums']>
+        bass?: Partial<SectionDirective['bass']>
+        melody?: Partial<SectionDirective['melody']>
       }
 
       // No brain is trusted: every field is clamped to range / menu, falling
       // back per-field to the deterministic scaffold.
-      const directive: AceSectionDirective = {
+      const directive: SectionDirective = {
         section: scaffold.section, // the section is the caller's, never the model's
         energy: clamp01(parsed.energy, scaffold.energy),
         subGenre: pickEnum(parsed.subGenre, SUB_GENRES, scaffold.subGenre),

@@ -39,7 +39,7 @@ export default function TermsPage() {
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white uppercase tracking-wider border-l-2 border-cyan-500 pl-3">2. Description of Services</h2>
             <p>
-              CodedSwitch provides an online browser-based digital audio workstation (DAW) powered by generative music modules ("Organism AI"), audio/MIDI editors, audio visualization features, and project cloud synchronization. We reserve the right to modify, suspend, or discontinue any feature, preset, or service component at our discretion without prior notice.
+              CodedSwitch provides an online browser-based digital audio workstation (DAW) with a rule-based live band ("the Organism"), optional AI tools, audio/MIDI editors, audio visualization features, and project cloud synchronization. We reserve the right to modify, suspend, or discontinue any feature, preset, or service component at our discretion without prior notice.
             </p>
           </section>
 

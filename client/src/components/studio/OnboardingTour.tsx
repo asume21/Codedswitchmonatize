@@ -31,7 +31,7 @@ const SLIDES: Slide[] = [
     body: (
       <>
         <p>
-          A full music studio with an AI collaborator living inside it.
+          A full music studio with a live band inside it.
           The workflow is four moves:{" "}
           <strong className="text-cyan-300">
             beat → melody → arrangement → export
@@ -69,8 +69,8 @@ const SLIDES: Slide[] = [
         <p>
           Switch to <strong className="text-violet-300">Piano Roll</strong>{" "}
           (<Kbd>2</Kbd>). Draw notes by clicking, or press{" "}
-          <Kbd>O</Kbd> to wake the Organism — our AI collaborator that
-          freestyles melody over your beat in real time.
+          <Kbd>O</Kbd> to wake the Organism — a live band that
+          plays drums, bass, chords and melody with you.
         </p>
         <p className="text-gray-400 mt-3 text-sm">
           The Organism has five moods (Heat, Ice, Smoke, Gravel, Glow) —

@@ -320,7 +320,7 @@ export class GeneratorOrchestrator {
   private introLead: IntroRole = 'drums'
 
   // AI Director overrides — keyed by section name, applied next time that section starts
-  private aiDirectiveOverrides: Map<string, {
+  private sectionDirectives: Map<string, {
     drumsArrangement: number; bassVolume: number; melodyVolume: number; melodyBehavior?: MelodyBehavior; chordTechnique: string
     hatDensity: number; kickPunch: number; energy: number; subGenre: HipHopSubGenre; groove: string
   }> = new Map()
@@ -453,7 +453,7 @@ export class GeneratorOrchestrator {
       // runs on this frame. Prime the incoming slot's density now so the first
       // bar of a drop is actually built as a drop, rather than borrowing the
       // outgoing section's sparse pattern for one full loop.
-      const enteringDirective = this.aiDirectiveOverrides.get(section)
+      const enteringDirective = this.sectionDirectives.get(section)
       const enteringDrumDensity = enteringDirective?.drumsArrangement ?? slot.drums
       this.sectionDensityLevel = Math.max(0, Math.min(1, enteringDrumDensity))
       this.drum.setSectionDensity(enteringDrumDensity, false)
@@ -1143,7 +1143,7 @@ export class GeneratorOrchestrator {
   private beginRestart(): void {
     this.restartPending = false
     this.clearScheduledBreaks()
-    this.clearAIDirectives() // written for the song before
+    this.clearSectionDirectives() // written for the song before
     this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier) // a cleared break may have owned the settle
     this.sectionEntryCounts.clear()
     this.currentSectionOccurrence = 0
@@ -2858,7 +2858,7 @@ export class GeneratorOrchestrator {
     // two bars of dead air, so the old beat carries to the next downbeat, where
     // every generator hands off on the same tick (see getLivePartStart).
     if (!this.stylePinned || !this.running) this.cutActivePartsForSwap()
-    this.clearAIDirectives()   // written for the outgoing style
+    this.clearSectionDirectives()   // written for the outgoing style
     const newRules = this.playTypeBeat(this.stylePinned ? typeBeat : null)
     // Harmony, song cell and cast switch WITH the drums. With Song Mode on they
     // used to wait for the next section, so a new style played the old chords.
@@ -3115,13 +3115,13 @@ export class GeneratorOrchestrator {
     }
 
     // Merge AI directive if one was buffered for this section
-    const aiOverride = this.aiDirectiveOverrides.get(section.name)
+    const sectionRules = this.sectionDirectives.get(section.name)
     const musicalState = this.director.getState()
     // A style the performer picked outranks the AI's: otherwise drums played the
     // pick while chords and melody played whatever the AI had named.
-    const aiStyle = this.stylePinned ? undefined : aiOverride
+    const aiStyle = this.stylePinned ? undefined : sectionRules
     const scoreSubGenre = aiStyle?.subGenre ?? musicalState.subGenre
-    const scoreEnergy = aiOverride?.energy ?? musicalState.energy
+    const scoreEnergy = sectionRules?.energy ?? musicalState.energy
     const scoreGroove = aiStyle?.groove ?? scoreSubGenre
 
     const conductor = getConductor()
@@ -3187,13 +3187,13 @@ export class GeneratorOrchestrator {
 
     const opening = this.openingAt(barNumber)
     const drumsMultiplier = opening?.drums ?? featuredArrangementMultiplier(
-      this.featuredPerformance, 'drums', aiOverride ? aiOverride.drumsArrangement : section.drums,
+      this.featuredPerformance, 'drums', sectionRules ? sectionRules.drumsArrangement : section.drums,
     )
     const bassMultiplier = opening?.bass ?? featuredArrangementMultiplier(
-      this.featuredPerformance, 'bass', aiOverride ? aiOverride.bassVolume : section.bass,
+      this.featuredPerformance, 'bass', sectionRules ? sectionRules.bassVolume : section.bass,
     )
     const melodyMultiplier = featuredArrangementMultiplier(
-      this.featuredPerformance, 'melody', aiOverride ? aiOverride.melodyVolume : section.melody,
+      this.featuredPerformance, 'melody', sectionRules ? sectionRules.melodyVolume : section.melody,
     )
     const textureMultiplier = featuredArrangementMultiplier(
       this.featuredPerformance, 'texture', section.texture,
@@ -3254,13 +3254,13 @@ export class GeneratorOrchestrator {
     // is exactly the old inverted arrangement.
     const chordLeadsBand = (orch?.chord ?? 'lead') === 'lead' && (orch?.melody ?? 'support') !== 'lead'
 
-    if (aiOverride) {
-      this.hatArcMultiplier = aiOverride.hatDensity
+    if (sectionRules) {
+      this.hatArcMultiplier = sectionRules.hatDensity
       this.drum.setHatDensityMultiplier(this.hatDensityMultiplier * this.hatArcMultiplier)
-      this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier * aiOverride.kickPunch)
+      this.drum.setKickVelocityMultiplier(this.kickVelocityMultiplier * sectionRules.kickPunch)
     }
 
-    if (!aiOverride) {
+    if (!sectionRules) {
       if (section.name === 'build') {
         // Build section ramp: hats climb 1x → 1.8x over the build bars for
         // the classic pre-drop tension squeeze.
@@ -3288,7 +3288,7 @@ export class GeneratorOrchestrator {
         drums: drumsMultiplier,
         bass: bassMultiplier,
         melody: melodyMultiplier,
-        aiDirected: Boolean(aiOverride),
+        byRules: Boolean(sectionRules),
       })
 
       // Shift melody density and chord technique per section.
@@ -3298,8 +3298,8 @@ export class GeneratorOrchestrator {
           this.melody.onSectionChange(section.name, 'lead' as MelodyBehavior)
         } else if (this.featuredPerformance === 'chord' || this.featuredPerformance === 'texture') {
           this.melody.onSectionChange(section.name, 'hint' as MelodyBehavior)
-        } else if (aiOverride?.melodyBehavior) {
-          this.melody.onSectionChange(section.name, aiOverride.melodyBehavior as any)
+        } else if (sectionRules?.melodyBehavior) {
+          this.melody.onSectionChange(section.name, sectionRules.melodyBehavior as any)
         } else if (chordLeadsBand && this.voiceReactive) {
           // Chord hook leads → melody answers sparsely instead of noodling.
           //
@@ -3324,8 +3324,8 @@ export class GeneratorOrchestrator {
         }
       }, 80)
       this.later(() => {
-        if (aiOverride?.chordTechnique) {
-          this.chord.onSectionChange(section.name, aiOverride.chordTechnique)
+        if (sectionRules?.chordTechnique) {
+          this.chord.onSectionChange(section.name, sectionRules.chordTechnique)
         } else {
           this.chord.onSectionChange(section.name)
         }
@@ -3365,7 +3365,7 @@ export class GeneratorOrchestrator {
           barInCycle: cycleBar,
           barInSection: sectionBar,
           totalBars:  this.arrangementTotalBars,
-          aiDirected: Boolean(aiOverride),
+          byRules: Boolean(sectionRules),
         },
       }))
     }
@@ -3373,12 +3373,12 @@ export class GeneratorOrchestrator {
 
   /**
    * Buffer an AI-produced directive for a named section.
-   * Called by AIDirector after a successful /api/ai/next-section response.
+   * Called by SectionPlanner as that section begins.
    * The values are applied the next time applyArrangement() enters that section.
    */
-  setNextSectionDirective(directive: import('../AIDirector').AIBeatDirective): void {
-    const subGenre = this.normalizeAceSubGenre(directive.subGenre)
-    this.aiDirectiveOverrides.set(directive.section, {
+  setNextSectionDirective(directive: import('@shared/sectionRules').SectionDirective): void {
+    const subGenre = this.bandSubGenre(directive.subGenre)
+    this.sectionDirectives.set(directive.section, {
       drumsArrangement: directive.drums.arrangement,
       bassVolume:       directive.bass.volume,
       melodyVolume:     directive.melody.volume,
@@ -3392,7 +3392,7 @@ export class GeneratorOrchestrator {
     })
   }
 
-  private normalizeAceSubGenre(subGenre: import('../AIDirector').AIBeatDirective['subGenre']): HipHopSubGenre {
+  private bandSubGenre(subGenre: import('@shared/sectionRules').SectionDirective['subGenre']): HipHopSubGenre {
     if (subGenre === 'afrobeats') return 'afrobeat'
     if (subGenre === 'r&b-soul') return 'chill'
     return subGenre
@@ -3400,8 +3400,8 @@ export class GeneratorOrchestrator {
 
   /** Discard all buffered AI section directives (call on stop/reset so stale overrides
    *  from a previous session don't silence generators in the next session). */
-  clearAIDirectives(): void {
-    this.aiDirectiveOverrides.clear()
+  clearSectionDirectives(): void {
+    this.sectionDirectives.clear()
   }
 
   /**

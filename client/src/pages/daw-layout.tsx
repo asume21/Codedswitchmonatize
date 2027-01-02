@@ -60,7 +60,7 @@ export default function DawLayoutLanding() {
             {
               icon: Cpu,
               title: "AI-Powered Composition",
-              desc: "The Organism AI agent generates drums, bass, chords, and melody in real time, adapting to your genre, mood, and BPM preferences.",
+              desc: "The Organism plays drums, bass, chords, and melody live in the style, mood, and BPM you pick. It follows rules, not AI.",
             },
           ].map(({ icon: Icon, title, desc }) => (
             <div key={title} className="rounded-2xl border border-white/10 bg-white/5 p-6">

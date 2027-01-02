@@ -445,8 +445,7 @@ app.use((req, res, next) => {
     "/api/webshield/",        // WebShield security scan relay
     "/api/weblog/",           // WebLog console & state snapshot relay
     "/api/mcp",               // legacy REST gateway (validate-key/analyze/describe) — self-authed
-    "/api/ai-music/compose",  // song plan — rules only, no user data; guests make beats too
-    "/api/ai/next-section",   // conductor consult (Ollama → aceEngine) — no user data; the /organism guest demo's AIDirector calls it every section
+    "/api/organism/song-plan", // rules only, no user data; guests make beats too
     "/api/demo",              // public AI Perception demo endpoint (audio analyze, no credits)
     "/api/code-to-music",     // Codebeat public hook — deterministic, no AI, no user data; guests try it before signup
     // Dev-only: audio-debug bridge is gated by NODE_ENV !== 'production' at

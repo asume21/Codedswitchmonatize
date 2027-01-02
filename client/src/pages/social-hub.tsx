@@ -1344,7 +1344,7 @@ export default function SocialHub() {
             <div className="max-w-2xl mx-auto flex items-center justify-between gap-4">
               <div>
                 <div className="text-white font-bold text-sm">Create your own →</div>
-                <div className="text-cyan-400/60 text-xs">Try the AI Organism for free. No account needed.</div>
+                <div className="text-cyan-400/60 text-xs">Try the Organism, our live band, for free. No account needed.</div>
               </div>
               <Link href="/organism">
                 <Button className="bg-gradient-to-r from-cyan-600 to-purple-600 hover:from-cyan-500 hover:to-purple-500 text-white font-bold text-sm border-0 shrink-0">

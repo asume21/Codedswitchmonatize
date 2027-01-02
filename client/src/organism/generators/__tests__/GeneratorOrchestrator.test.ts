@@ -291,7 +291,7 @@ describe('GeneratorOrchestrator', () => {
       drums: { arrangement: 0.8, hat: 1, kick: 1 },
       bass: { volume: 1 },
       melody: { volume: 1, behavior: 'lead', chordTechnique: 'pad' },
-    }) as unknown as import('../../AIDirector').AIBeatDirective
+    }) as unknown as import('@shared/sectionRules').SectionDirective
 
     const playIntroWithAiSayingTrap = async (pinned: boolean) => {
       const tone = await import('tone')
@@ -479,7 +479,7 @@ describe('GeneratorOrchestrator', () => {
         melody: { volume: 0.43, behavior: 'hint', chordTechnique: 'pad' },
       } as any)
       ;(orchestrator as any).beginRestart()
-      expect((orchestrator as any).aiDirectiveOverrides.size).toBe(0)
+      expect((orchestrator as any).sectionDirectives.size).toBe(0)
       expect(await levelsAt(0)).toEqual({ drum: 0, bass: 0, chord: 1 })
     })
   })

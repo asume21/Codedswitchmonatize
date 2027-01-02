@@ -1,13 +1,15 @@
-type AceSubGenre = 'trap' | 'boom-bap' | 'drill' | 'r&b-soul' | 'afrobeats'
-type AceGroove = 'straight' | 'swing' | 'triplet'
+/** How each section of a song is played, per style: fixed numbers, looked up. */
+
+type SectionSubGenre = 'trap' | 'boom-bap' | 'drill' | 'r&b-soul' | 'afrobeats'
+type SectionGroove = 'straight' | 'swing' | 'triplet'
 type MelodyBehavior = 'lead' | 'hint' | 'rest'
 type ChordTechnique = 'pad' | 'rolled' | 'stab'
 
-export interface AceSectionDirective {
+export interface SectionDirective {
   section: string
   energy: number
-  subGenre: AceSubGenre
-  groove: AceGroove
+  subGenre: SectionSubGenre
+  groove: SectionGroove
   drums: { kick: number; hat: number; arrangement: number }
   bass: { volume: number }
   melody: {
@@ -18,7 +20,7 @@ export interface AceSectionDirective {
   reasoning: string
 }
 
-interface GenerateNextSectionInput {
+export interface SectionRulesInput {
   currentSection: string
   energy?: number
   subGenre?: string
@@ -28,7 +30,7 @@ interface GenerateNextSectionInput {
   cycleCount?: number
 }
 
-const SECTION_BLUEPRINTS: Record<string, Partial<AceSectionDirective>> = {
+const SECTION_BLUEPRINTS: Record<string, Partial<SectionDirective>> = {
   intro:     { energy: 0.30, drums: { kick: 0.55, hat: 0.32, arrangement: 0.55 }, bass: { volume: 0.65 }, melody: { volume: 0.45, behavior: 'hint', chordTechnique: 'pad' } },
   verse:     { energy: 0.50, drums: { kick: 0.75, hat: 0.60, arrangement: 0.75 }, bass: { volume: 0.92 }, melody: { volume: 0.50, behavior: 'hint', chordTechnique: 'rolled' } },
   build:     { energy: 0.75, drums: { kick: 0.88, hat: 0.80, arrangement: 0.88 }, bass: { volume: 0.95 }, melody: { volume: 0.82, behavior: 'hint', chordTechnique: 'rolled' } },
@@ -38,7 +40,7 @@ const SECTION_BLUEPRINTS: Record<string, Partial<AceSectionDirective>> = {
   breakdown: { energy: 0.35, drums: { kick: 0.42, hat: 0.28, arrangement: 0.42 }, bass: { volume: 0.68 }, melody: { volume: 0.42, behavior: 'hint', chordTechnique: 'pad' } },
 }
 
-const SUBGENRE_GROOVE: Record<AceSubGenre, AceGroove> = {
+const SUBGENRE_GROOVE: Record<SectionSubGenre, SectionGroove> = {
   trap: 'triplet',
   'boom-bap': 'swing',
   drill: 'triplet',
@@ -46,7 +48,7 @@ const SUBGENRE_GROOVE: Record<AceSubGenre, AceGroove> = {
   afrobeats: 'straight',
 }
 
-const SUBGENRE_ADJUSTMENTS: Record<AceSubGenre, {
+const SUBGENRE_ADJUSTMENTS: Record<SectionSubGenre, {
   kick: number
   hat: number
   bass: number
@@ -65,13 +67,13 @@ function clamp(v: unknown, def: number): number {
     : def
 }
 
-function normalizeSubGenre(value: string | undefined): AceSubGenre {
+function normalizeSubGenre(value: string | undefined): SectionSubGenre {
   const normalized = String(value ?? 'trap').trim().toLowerCase()
   if (normalized === 'boom bap') return 'boom-bap'
   if (normalized === 'rnb' || normalized === 'r&b' || normalized === 'soul') return 'r&b-soul'
   if (normalized === 'afrobeat') return 'afrobeats'
   if (['trap', 'boom-bap', 'drill', 'r&b-soul', 'afrobeats'].includes(normalized)) {
-    return normalized as AceSubGenre
+    return normalized as SectionSubGenre
   }
   return 'trap'
 }
@@ -85,38 +87,36 @@ function withAdjustment(value: number | undefined, adjustment: number, fallback:
   return clamp((value ?? fallback) + adjustment, fallback)
 }
 
-export const aceEngine = {
-  async generateNextSection(input: GenerateNextSectionInput): Promise<AceSectionDirective> {
-    const section = normalizeSection(input.currentSection)
-    const subGenre = normalizeSubGenre(input.subGenre)
-    const blueprint = SECTION_BLUEPRINTS[section] ?? SECTION_BLUEPRINTS.verse
-    const adjustments = SUBGENRE_ADJUSTMENTS[subGenre]
-    const baseEnergy = clamp(blueprint.energy, 0.7)
-    const requestedEnergy = clamp(input.energy, baseEnergy)
-    const energy = clamp((baseEnergy * 0.7) + (requestedEnergy * 0.3), baseEnergy)
-    const drums = blueprint.drums ?? SECTION_BLUEPRINTS.verse.drums!
-    const bass = blueprint.bass ?? SECTION_BLUEPRINTS.verse.bass!
-    const melody = blueprint.melody ?? SECTION_BLUEPRINTS.verse.melody!
+export function rulesForSection(input: SectionRulesInput): SectionDirective {
+  const section = normalizeSection(input.currentSection)
+  const subGenre = normalizeSubGenre(input.subGenre)
+  const blueprint = SECTION_BLUEPRINTS[section] ?? SECTION_BLUEPRINTS.verse
+  const adjustments = SUBGENRE_ADJUSTMENTS[subGenre]
+  const baseEnergy = clamp(blueprint.energy, 0.7)
+  const requestedEnergy = clamp(input.energy, baseEnergy)
+  const energy = clamp((baseEnergy * 0.7) + (requestedEnergy * 0.3), baseEnergy)
+  const drums = blueprint.drums ?? SECTION_BLUEPRINTS.verse.drums!
+  const bass = blueprint.bass ?? SECTION_BLUEPRINTS.verse.bass!
+  const melody = blueprint.melody ?? SECTION_BLUEPRINTS.verse.melody!
 
-    return {
-      section,
-      energy,
-      subGenre,
-      groove: SUBGENRE_GROOVE[subGenre],
-      drums: {
-        kick: withAdjustment(drums.kick, adjustments.kick, 0.75),
-        hat: withAdjustment(drums.hat, adjustments.hat, 0.65),
-        arrangement: clamp(drums.arrangement, energy),
-      },
-      bass: {
-        volume: withAdjustment(bass.volume, adjustments.bass, 0.8),
-      },
-      melody: {
-        volume: withAdjustment(melody.volume, adjustments.melody, 0.6),
-        behavior: melody.behavior ?? 'hint',
-        chordTechnique: melody.chordTechnique ?? 'rolled',
-      },
-      reasoning: `ACE local composition selected ${section} energy for ${subGenre}.`,
-    }
-  },
+  return {
+    section,
+    energy,
+    subGenre,
+    groove: SUBGENRE_GROOVE[subGenre],
+    drums: {
+      kick: withAdjustment(drums.kick, adjustments.kick, 0.75),
+      hat: withAdjustment(drums.hat, adjustments.hat, 0.65),
+      arrangement: clamp(drums.arrangement, energy),
+    },
+    bass: {
+      volume: withAdjustment(bass.volume, adjustments.bass, 0.8),
+    },
+    melody: {
+      volume: withAdjustment(melody.volume, adjustments.melody, 0.6),
+      behavior: melody.behavior ?? 'hint',
+      chordTechnique: melody.chordTechnique ?? 'rolled',
+    },
+    reasoning: `Rules for ${section}, ${subGenre}.`,
+  }
 }

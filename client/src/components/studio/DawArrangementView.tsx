@@ -1232,7 +1232,7 @@ export function DawArrangementView({
                 </button>
               </div>
               <p className="text-[10px] text-cyan-200/30 text-center">
-                Tip: generate with AI in the Organism or Astutely tab — output also lands here.
+                Tip: play a beat with the Organism on MAKE and press Beat to MIX, or ask Astutely. It lands here.
               </p>
             </div>
           )}

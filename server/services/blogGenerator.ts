@@ -32,13 +32,13 @@ Structure:
 5. FAQ section with 5-10 common questions
 6. Strong conclusion with CTA
 
-Focus on CodedSwitch as the solution - it's a free online AI-powered music production platform with:
-- AI beat generation
-- AI lyrics writing
+Focus on CodedSwitch as the solution - it's an online music studio for rappers with:
+- A live band that makes beats by rules, not AI (never call it AI)
+- Optional AI tools, such as lyrics, paid with credits
 - Professional mixing tools
 - Real-time collaboration
 - No downloads required
-- Completely free
+- Making beats, recording, mixing and mastering are free
 
 Write the blog post now:`;
 

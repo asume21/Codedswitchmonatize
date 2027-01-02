@@ -57,8 +57,8 @@ export const publicApiLimiter = rateLimit({
   handler: jsonHandler('Too many requests, please try again later.'),
 });
 
-/** One request per song section: 4 bars at 140 BPM is about 130 in 15 minutes. Past it the band plays by its rules. */
-export const sectionLimiter = rateLimit({
+/** One request per beat started. Past it the band plays its usual song form. */
+export const songPlanLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 200,
   standardHeaders: true,

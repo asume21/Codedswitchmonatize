@@ -44,7 +44,7 @@ const SURFACE_META: Record<Surface, {
 }> = {
   make:    { label: 'MAKE',    icon: Mic,        hint: 'Live performance & voice' },
   mix:     { label: 'MIX',     icon: Music,      hint: 'Beat maker, piano roll, mixer' },
-  ai:      { label: 'ASTUTELY', icon: Brain,  hint: 'AI mastering, stems, arranging, and assistant cockpit' },
+  ai:      { label: 'ASTUTELY', icon: Brain,  hint: 'Mastering, stems, arranging, and assistant cockpit' },
   library: { label: 'LIBRARY', icon: FolderOpen, hint: 'Samples & saved beats' },
   share:   { label: 'SHARE',   icon: Users,      hint: 'Social hub & profiles' },
 };

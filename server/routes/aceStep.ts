@@ -2,7 +2,6 @@
  * ACE-Step routes — text-to-music generation
  *
  * GET  /api/ai-music/status          — ACE-Step worker health check
- * POST /api/ai-music/compose         — Composer → ArrangementPlan (Phase 5)
  * POST /api/ai-music/generate        — Ollama/local prompt tags → ACE-Step job
  * GET  /api/ai-music/job/:jobId      — poll job status
  * GET  /api/ai-music/audio/:filename — serve generated WAV
@@ -20,9 +19,6 @@ import { ensureWorkerReady, jobCompleted } from '../services/runpodService'
 import { isServerlessConfigured, getServerlessEndpointId } from '../services/runpodServerlessService'
 import { GENERATED_AUDIO_DIR } from '../services/generatedAudioStore'
 import { localAI } from '../services/localAI'
-import { composeDeterministic, readComposerInput } from '../services/composer'
-import { aiLimiter } from './common'
-import type { ArrangementPlan } from '../../shared/arrangement'
 
 // One shared constant with every writer (ACE via Replicate, RunPod Serverless,
 // and the sample-pack looper), so this route can never look somewhere the
@@ -201,25 +197,6 @@ export function createAceStepRoutes(): Router {
       directHealth,
       healthDetail,
     })
-  })
-
-  // Compose an ArrangementPlan — the artifact ACE-Step renders and the
-  // live engine performs from. Single source of truth: when the client
-  // both renders this plan AND hands it to the live engine, the audio
-  // preview and the live performance share the same key/progressions
-  // /section structure. Rules only: starting a beat never calls a
-  // paid AI (user decision, 2026-12-31) (mirrors /generate's prompt-builder fallback).
-  router.post('/compose', aiLimiter, async (req: Request, res: Response) => {
-    try {
-      const plan: ArrangementPlan = composeDeterministic(readComposerInput(req.body))
-      res.json({ plan })
-    } catch (err: any) {
-      // composer.compose never throws (deterministic fallback is always
-      // available), but defensively wrap so an unexpected fault doesn't
-      // bring down the worker process.
-      console.error('[aceStep] /compose error:', err)
-      res.status(500).json({ error: err?.message ?? 'compose failed' })
-    }
   })
 
   // Submit generation job

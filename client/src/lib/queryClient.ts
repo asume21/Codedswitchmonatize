@@ -179,7 +179,7 @@ async function fetchWithRetry(
 // ── Main API request function ────────────────────────────────────────────────
 
 /** Rule-based, no user data: open on the server too (requireAuthExcept). */
-const GUEST_POSTS = new Set(['/api/ai-music/compose', '/api/code-to-music']);
+const GUEST_POSTS = new Set(['/api/organism/song-plan', '/api/code-to-music']);
 
 export async function apiRequest(
   method: string,
