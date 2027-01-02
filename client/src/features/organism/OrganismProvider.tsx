@@ -1581,6 +1581,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     label: orchestrRef.current?.getBeatName(),
     mutedParts: mixRef.current?.getMutedRoles(),
     mix: mixForProject(getLiveSettings()),
+    rangOut: dna.rangOut,
   }) !== null, [])
 
   const sendBeatToMix = useCallback(async (): Promise<boolean> => {
@@ -2308,7 +2309,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
   const recordingTicketRef = useRef(takeTicket())
   const vocalStartedRef = useRef<number | null>(null)
   const beatDelayRef = useRef(0)
-  const startRecording = useCallback(async (externalMicStream?: MediaStream) => {
+  const startRecording = useCallback(async (externalMicStream?: MediaStream | null) => {
     if (isRecording) return
     recordingOwnerRef.current = personRef.current
     recordingTicketRef.current = takeTicket()
@@ -2323,12 +2324,16 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
     vocalChunksRef.current = []
     beatChunksRef.current = []
     beatDelayRef.current = 0
+    // Also without a voice, or the beat would be placed by the take before.
+    takeStartStepRef.current = null
+    vocalStartedRef.current = null
 
     // 1. Vocal recording — prefer to reuse an external stream (e.g. Recording
     //    Booth already opened one) or the AudioAnalysisEngine's open mic stream
     //    so we avoid opening a competing audio session (Windows drops one of the
     //    streams under contention, which makes the beat "just stop" mid-freestyle).
-    try {
+    //    Null is a beat on its own: the mic is never opened.
+    if (externalMicStream !== null) try {
       let micStream: MediaStream | null = externalMicStream ?? null
 
       if (!micStream) {
@@ -2355,8 +2360,6 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       }
 
       vocalStreamRef.current = micStream
-      takeStartStepRef.current = null
-      vocalStartedRef.current = null
       const vocalRecorder = new MediaRecorder(micStream, recorderFormat())
       vocalRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) vocalChunksRef.current.push(e.data)

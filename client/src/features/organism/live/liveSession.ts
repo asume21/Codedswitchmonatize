@@ -248,7 +248,9 @@ export function startNewTake(organism: LiveOrganism): void {
 export function endBeat(organism: LiveOrganism): void {
   const ending = organism.orchestrator?.endBeat?.((rangOut) => {
     useLiveSession.setState({ ending: false })
-    if (rangOut) organism.stop()
+    if (!rangOut) return
+    organism.captureEngine?.beatRangOut()
+    organism.stop()
   })
   if (ending) useLiveSession.setState({ ending: true })
 }

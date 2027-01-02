@@ -1,5 +1,6 @@
 /** The vocal booth beside the band: the one place to record, play and keep takes. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { useOrganismSafe } from '@/features/organism/GlobalOrganismWrapper';
 import { LiveMicSign } from '@/features/organism/live/LiveMicSign';
 import { RecordClock } from '@/features/organism/live/RecordClock';
@@ -15,6 +16,12 @@ import { BAND_BOOTH, keepBandTake } from './boothTake';
 import { FixClock, FixSign } from './FixSign';
 import StudioVocalRecorder from './StudioVocalRecorder';
 
+/**
+ * Outside the booth, which is rebuilt as the page settles: a choice made before
+ * that was lost, and the mic opened. Not saved: forgotten, it would cost a voice.
+ */
+export const useBoothTakes = create(() => ({ beatOnly: false }));
+
 const small = 'h-6 px-2 text-[10px] font-bold rounded border border-white/20 text-white/70 hover:border-white/50 disabled:opacity-50';
 
 export function BandBooth({ bpm }: { bpm: number }) {
@@ -22,6 +29,7 @@ export function BandBooth({ bpm }: { bpm: number }) {
   const wake = useLiveWake();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
+  const beatOnly = useBoothTakes((s) => s.beatOnly);
   const [fix, setFix] = useState<TakeFix | null>(null);
   const fixRef = useRef<TakeFix | null>(null);
   const here = useRef(true);
@@ -44,12 +52,12 @@ export function BandBooth({ bpm }: { bpm: number }) {
       } else {
         // Wake first, or the recorder would start the band on random settings.
         await wake();
-        await organism.startRecording();
+        await organism.startRecording(beatOnly ? null : undefined);
       }
     } finally {
       setBusy(false);
     }
-  }, [organism, busy, wake]);
+  }, [organism, busy, wake, beatOnly]);
 
   const fixFrom = async (session: SavedSession, seconds: number) => {
     if (busy || fixRef.current || organism?.isRecording) return;
@@ -110,6 +118,23 @@ export function BandBooth({ bpm }: { bpm: number }) {
           recording: Boolean(organism?.isRecording || fix),
           busy: busy || !organism,
           onRecord: () => void record(),
+          takes: (
+            <div role="radiogroup" aria-label="What to record" className="flex flex-shrink-0 flex-wrap items-center gap-4 border-b border-white/10 px-3 py-1.5 text-xs text-white/80">
+              {([['Voice and beat', false], ['Beat only, mic off', true]] as const).map(([label, value]) => (
+                <label key={label} className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="booth-takes"
+                    className="h-4 w-4 accent-cyan-400"
+                    checked={beatOnly === value}
+                    disabled={busy || Boolean(organism?.isRecording || fix)}
+                    onChange={() => useBoothTakes.setState({ beatOnly: value })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          ),
           clock: fix ? <FixClock fix={fix} /> : <RecordClock />,
           sign: fix ? <FixSign fix={fix} /> : <LiveMicSign mic={organism?.recordingMic ?? null} />,
           onSendToMix: sendToMix,

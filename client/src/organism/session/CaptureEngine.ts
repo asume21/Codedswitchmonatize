@@ -59,6 +59,11 @@ export class CaptureEngine {
     this.recorder.endRun()
   }
 
+  /** The beat was ended, not cut off: its last bars belong to it. */
+  beatRangOut(): void {
+    this.recorder.beatRangOut()
+  }
+
   // ── Capture trigger ───────────────────────────────────────────────
 
   async capture(): Promise<SessionDNA> {

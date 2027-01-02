@@ -79,8 +79,9 @@ function cutBars(played: PlacedEvent[], firstBar: number, bars: number): BeatCut
   }
 }
 
-/** The whole beat that was playing at the end, in whole phrases so it loops. */
-function wholeBeat(played: PlacedEvent[]): BeatCut {
+/** The whole beat that was playing at the end: in whole phrases so it loops, or,
+ *  when it was ended, up to where its last chord has rung out. */
+function wholeBeat(played: PlacedEvent[], rangOut = false): BeatCut {
   if (!played.length) return NOTHING
   const bpm = played[played.length - 1].bpm
   let from = 0
@@ -93,6 +94,10 @@ function wholeBeat(played: PlacedEvent[]): BeatCut {
   let first = Infinity, last = 0
   for (const e of beat) { first = Math.min(first, e.step); last = Math.max(last, e.step) }
   const firstBar = barOf(first)
+  if (rangOut) {
+    const silentAt = beat.reduce((end, e) => Math.max(end, e.step + (e.lengthSteps ?? 1)), 0)
+    return cutBars(beat, firstBar, Math.max(barOf(last) + 1, Math.round(silentAt / STEPS_PER_BAR)) - firstBar)
+  }
   // The bar being played at the end is unfinished, unless it is all there is.
   const whole = Math.max(1, barOf(last) - firstBar)
   return cutBars(beat, firstBar, whole >= PHRASE_BARS ? whole - (whole % PHRASE_BARS) : whole)
@@ -143,12 +148,12 @@ function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars
  */
 export function bridgeOrganismToStore(
   generatorEvents: GeneratorEvent[],
-  beat: Partial<Pick<OrganismSnapshot, 'runId' | 'label' | 'mutedParts' | 'mix' | 'key' | 'keyMode'>> = {},
+  { rangOut, ...beat }: Partial<Pick<OrganismSnapshot, 'runId' | 'label' | 'mutedParts' | 'mix' | 'key' | 'keyMode'>> & { rangOut?: boolean } = {},
   take?: TakeSpan,
 ): OrganismSnapshot | null {
   const played = generatorEvents.filter((e): e is PlacedEvent =>
     e.eventType === 'note_on' && e.pitch !== undefined && e.step !== undefined)
-  const { notes, startStep, bars, bpm } = take ? takeBeat(played, take) : wholeBeat(played)
+  const { notes, startStep, bars, bpm } = take ? takeBeat(played, take) : wholeBeat(played, rangOut)
   if (!notes.length) return null
 
   const store = useStudioStore.getState()

@@ -103,6 +103,8 @@ export interface SessionDNA {
   generatorEvents:    GeneratorEvent[]
   /** Which wake-to-sleep run the events belong to. */
   runId?:             string
+  /** The run finished with End beat, so its last chord is part of it. */
+  rangOut?:           boolean
 }
 
 // ── Capture config ────────────────────────────────────────────────────
@@ -121,7 +123,7 @@ export interface CaptureConfig {
   timelineSampleRate:   number    // default 10 (every 10 frames = ~4.3 per second)
 
   // Max generator events to store in memory
-  maxGeneratorEvents:   number    // default 10000
+  maxGeneratorEvents:   number    // default 40000, well over half an hour of a busy band
 
   // Audio stem recording
   enableStemRecording:  boolean   // default false (high memory cost)
@@ -133,7 +135,7 @@ export const DEFAULT_CAPTURE_CONFIG: CaptureConfig = {
   captureBars:          8,
   autoSnapshotMinutes:  10,
   timelineSampleRate:   10,
-  maxGeneratorEvents:   10000,
+  maxGeneratorEvents:   40000,
   enableStemRecording:  false,
   stemSampleRate:       44100,
 }

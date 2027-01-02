@@ -19,6 +19,7 @@ export function buildSessionDNA(
     sessionStartMs:   number
     currentMs:        number
     runId?:           string
+    rangOut?:         boolean
   }
 ): SessionDNA {
   const {
@@ -104,6 +105,7 @@ export function buildSessionDNA(
     transitions,
     generatorEvents,
     runId: data.runId,
+    rangOut: data.rangOut,
   }
 }
 

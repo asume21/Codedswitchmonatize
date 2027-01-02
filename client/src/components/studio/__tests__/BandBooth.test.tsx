@@ -18,7 +18,7 @@ vi.mock('@/lib/audioContext', () => ({ getAudioContext: () => ({ decodeAudioData
 vi.mock('@/lib/micLeak', () => ({ openLiveMic: vi.fn(), hearsTheBeat: () => false, onMicLeak: () => () => {}, matchSound: vi.fn() }));
 vi.mock('@/lib/micMonitor', () => ({ startMicMonitor: vi.fn(), stopMicMonitor: vi.fn() }));
 
-import { BandBooth } from '../BandBooth';
+import { BandBooth, useBoothTakes } from '../BandBooth';
 import { keepBandTake } from '../boothTake';
 import { clearBoothTakes } from '../boothTakesStore';
 import { setHasAccount, useAccountGate } from '@/lib/accountGate';
@@ -36,6 +36,7 @@ beforeEach(() => {
   swapTakeRowsForTest({ all: async () => [], put: async () => {}, remove: async () => {} });
   setTakeOwner('ann');
   clearBoothTakes();
+  useBoothTakes.setState({ beatOnly: false });
   setHasAccount(true);
   Object.assign(h.band, { isRunning: true, isRecording: false });
   vi.clearAllMocks();
@@ -55,7 +56,7 @@ describe('the booth plays every recording of the band', () => {
   ])('%s, one sound at a time, and says what it holds', async (_name, recording, label, url) => {
     await keep(recording); // before the booth is even on screen
     render(<BandBooth bpm={90} />);
-    expect(screen.getByText(new RegExp(label))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${label} ·`))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Play take 1' }));
     expect(h.band.stop).toHaveBeenCalledTimes(1);
     expect(play).toHaveBeenCalledTimes(1);
@@ -76,6 +77,18 @@ describe('the booth plays every recording of the band', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop recording' })); });
     expect(h.band.stopRecording).toHaveBeenCalledTimes(1);
     expect(h.band.startRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it('Beat only leaves the mic off, also when the booth is rebuilt before Record', async () => {
+    const { unmount } = render(<BandBooth bpm={90} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Beat only, mic off' }));
+    unmount();
+    render(<BandBooth bpm={90} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record' })); });
+    expect(h.band.startRecording).toHaveBeenLastCalledWith(null);
+    fireEvent.click(screen.getByRole('radio', { name: 'Voice and beat' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record' })); });
+    expect(h.band.startRecording).toHaveBeenLastCalledWith(undefined);
   });
 
   it('every take sends, downloads and shares its own beat, voice and MIDI, not the newest one', async () => {

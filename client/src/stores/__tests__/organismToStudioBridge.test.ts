@@ -27,6 +27,13 @@ describe('sending an Organism beat to MIX', () => {
     expect(snap.tracks.drum).toHaveLength(68 * 4);
   });
 
+  it('keeps the last chord of a beat that was ended, for as long as it rings', () => {
+    const snap = bridgeOrganismToStore([...kicks(0, 6), ...play('chord', 96, { dur: 4 }), ...play('melody', 96, { dur: 4.8 })], { rangOut: true })!;
+    expect(snap.bars).toBe(8);
+    expect(snap.tracks.chord[0]).toMatchObject({ step: 96, length: 32 });
+    expect(snap).not.toHaveProperty('rangOut');
+  });
+
   it('an early downbeat belongs to the bar it leads into', () => {
     const snap = bridgeOrganismToStore([...play('bass', 31.9), ...kicks(2, 7)])!;
     expect(snap.bars).toBe(4);

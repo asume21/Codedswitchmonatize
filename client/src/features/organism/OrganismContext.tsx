@@ -209,7 +209,8 @@ export interface OrganismContextValue {
   isRecording:       boolean
   /** The mic of the recording under way; null when only the beat is recorded. */
   recordingMic:      MediaStream | null
-  startRecording:    (externalMicStream?: MediaStream) => Promise<void>
+  /** Null records the beat on its own, without opening a mic. */
+  startRecording:    (externalMicStream?: MediaStream | null) => Promise<void>
   stopRecording:     () => Promise<SavedSession | null>
   downloadSession:   (session: SavedSession) => void
 

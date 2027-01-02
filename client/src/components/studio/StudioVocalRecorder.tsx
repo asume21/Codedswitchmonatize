@@ -49,6 +49,8 @@ export interface BandRecorder {
   busy: boolean;
   onRecord: () => void;
   clock: React.ReactNode;
+  /** What the next recording takes. */
+  takes: React.ReactNode;
   /** Is the mic on, and is it too loud. */
   sign: React.ReactNode;
   /** A band take has its beat, MIDI and lyrics: MIX and Download take them all. */
@@ -796,6 +798,8 @@ export const StudioVocalRecorder: React.FC<Props> = ({
           </>)}
         </div>
       )}
+
+      {band?.takes}
 
       {/* ── Main area ── */}
       <div className="flex flex-1 overflow-hidden" style={{ minHeight: 0 }}>

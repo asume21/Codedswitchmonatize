@@ -19,6 +19,7 @@ export class SessionRecorder {
   private runId = 0
   private runEnded = true
   private furthestStep = 0
+  private rangOut = false
 
   private sessionStartMs:   number = -1
   private frameCounter:     number = 0
@@ -98,12 +99,17 @@ export class SessionRecorder {
     this.runEnded = true
   }
 
+  beatRangOut(): void {
+    this.rangOut = true
+  }
+
   recordGeneratorEvent(event: GeneratorEvent): void {
     // The Transport going back more than a bar is a restart too.
     const step = event.step ?? this.furthestStep
     if (this.runEnded || step < this.furthestStep - 16) {
       this.generatorEvents = []
       this.runEnded = false
+      this.rangOut = false
       this.runId++
       this.furthestStep = step
     }
@@ -122,6 +128,7 @@ export class SessionRecorder {
     sessionStartMs:   number
     currentMs:        number
     runId:            string
+    rangOut:          boolean
   } {
     const currentMs = performance.now()
     return {
@@ -133,6 +140,7 @@ export class SessionRecorder {
       sessionStartMs:   this.sessionStartMs,
       currentMs,
       runId:            `${Math.round(this.sessionStartMs)}-${this.runId}`,
+      rangOut:          this.rangOut,
     }
   }
 
@@ -149,5 +157,6 @@ export class SessionRecorder {
     this.sessionStartMs   = -1
     this.frameCounter     = 0
     this.runEnded         = true
+    this.rangOut          = false
   }
 }
