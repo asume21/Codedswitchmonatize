@@ -73,6 +73,41 @@ describe('sending an Organism beat to MIX', () => {
   });
 });
 
+describe('the sections of the song', () => {
+  const inSection = (name: string, from: number, to: number) =>
+    kicks(from, to).map((e) => ({ ...e, section: { name, startStep: from * 16 } }));
+
+  it('start where the song had them, counted from the first bar sent', () => {
+    const song = [...inSection('verse', 8, 24), ...inSection('drop', 24, 33)];
+    expect(bridgeOrganismToStore(song)!.sections).toEqual([{ name: 'verse', startBar: 0 }, { name: 'drop', startBar: 16 }]);
+    const take = bridgeOrganismToStore(song, {}, { startStep: 20 * 16, endStep: 30 * 16 })!;
+    expect(take.sections).toEqual([{ name: 'verse', startBar: 0 }, { name: 'drop', startBar: 4 }]);
+  });
+
+  it('the first hit of a section goes with it, even when it was played a hair early', () => {
+    const early = { ...play('bass', 127.9)[0], section: { name: 'drop', startStep: 128 } };
+    const midBar = { ...play('bass', 79.9)[0], section: { name: 'verse', startStep: 0 } };
+    const snap = bridgeOrganismToStore([...inSection('verse', 0, 8), midBar, early, ...inSection('drop', 8, 13)])!;
+    expect(snap.tracks.bass.map((n) => n.step)).toEqual([79.9, 128]);
+  });
+
+  it('the last chord is its own ending, and no section begins under it', () => {
+    const last = kicks(8, 9).slice(0, 1).map((e) => ({ ...e, section: { name: 'drop', startStep: 128 } }));
+    expect(bridgeOrganismToStore([...inSection('verse', 0, 8), ...last], { rangOut: true })!.sections)
+      .toEqual([{ name: 'verse', startBar: 0 }, { name: 'ending', startBar: 8 }]);
+  });
+
+  it('a form swapped mid-song counts from where it was heard', () => {
+    const swapped = kicks(6, 13).map((e) => ({ ...e, section: { name: 'drop', startStep: 32 } }));
+    expect(bridgeOrganismToStore([...inSection('verse', 0, 6), ...swapped])!.sections)
+      .toEqual([{ name: 'verse', startBar: 0 }, { name: 'drop', startBar: 6 }]);
+  });
+
+  it('there are none with Song Mode off', () => {
+    expect(bridgeOrganismToStore(kicks(0, 5))).not.toHaveProperty('sections');
+  });
+});
+
 describe('sending a take', () => {
   it('covers every bar the recording touches, and says where bar 1 was', () => {
     const snap = bridgeOrganismToStore(kicks(0, 20), {}, { startStep: 70, endStep: 170 })!;

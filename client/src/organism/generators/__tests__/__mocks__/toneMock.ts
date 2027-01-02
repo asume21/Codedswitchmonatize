@@ -181,6 +181,7 @@ export function createToneMock() {
     LFO: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Object.assign(this, {
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         start: vi.fn().mockReturnThis(),
         stop: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
@@ -242,6 +243,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         wet: audioParam(0),
         feedback: audioParam(0),
@@ -251,6 +253,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         start: vi.fn(),
         wet: audioParam(0),
@@ -260,6 +263,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         frequency: audioParam(5),
         depth: audioParam(0),
@@ -270,6 +274,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         frequency: audioParam(400, mockFilterFreqRampTo),
       })
@@ -277,6 +282,7 @@ export function createToneMock() {
     BiquadFilter: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Object.assign(this, {
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         frequency: audioParam(400),
       })
@@ -285,6 +291,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         wet: audioParam(0.5, mockReverbWetRampTo),
       })
@@ -293,6 +300,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         width: audioParam(0.65),
       })
@@ -300,6 +308,7 @@ export function createToneMock() {
     Noise: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Object.assign(this, {
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         start: mockNoiseStart,
       })
@@ -308,6 +317,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         gain: audioParam(0, mockGainRampTo),
       })
@@ -316,6 +326,7 @@ export function createToneMock() {
       return Object.assign(this, {
         toDestination: vi.fn().mockReturnThis(),
         connect: vi.fn().mockReturnThis(),
+        disconnect: vi.fn().mockReturnThis(),
         dispose: vi.fn(),
         volume: audioParam(0),
       })

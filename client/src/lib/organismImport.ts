@@ -1,6 +1,7 @@
 import type { StudioTrack } from '@/hooks/useTracks';
-import { createTrackPayload, type TrackNote } from '@/types/studioTracks';
-import type { GeneratorType, OrganismSnapshot } from '@/stores/useStudioStore';
+import { createArrangementClip, createTrackPayload, type ArrangementClip, type TrackNote } from '@/types/studioTracks';
+import type { GeneratorType, OrganismSnapshot, SectionMarker } from '@/stores/useStudioStore';
+import { nameSections } from './songSections';
 
 /**
  * Puts an Organism beat into the MIX project as its own set of tracks.
@@ -43,6 +44,36 @@ export interface OrganismImport {
   mutedBeats: boolean;
 }
 
+const BEATS_PER_BAR = 4;
+const STEPS_PER_BEAT = 4;
+const barsOf = (snapshot: OrganismSnapshot, notes: TrackNote[]) =>
+  snapshot.bars ?? Math.max(1, Math.ceil(Math.max(...notes.map((n) => (n.step ?? 0) + (n.length ?? 1))) / 16));
+
+function namedSections(snapshot: OrganismSnapshot) {
+  const sections = snapshot.sections ?? [];
+  const names = nameSections(sections.map((s) => s.name));
+  return sections.map(({ startBar }, i) => ({ ...names[i], startBeat: startBar * BEATS_PER_BAR, endBar: sections[i + 1]?.startBar }));
+}
+
+/** One block for each section the part plays in; none where it is silent. */
+function sectionClips(snapshot: OrganismSnapshot, name: string, notes: TrackNote[]): ArrangementClip[] {
+  const starts = notes.map((n) => (n.step ?? 0) / STEPS_PER_BEAT);
+  return namedSections(snapshot).flatMap(({ label, startBeat, endBar }) => {
+    const endBeat = (endBar ?? barsOf(snapshot, notes)) * BEATS_PER_BAR;
+    return starts.some((beat) => beat >= startBeat && beat < endBeat)
+      ? [createArrangementClip({ name, section: label, type: 'midi', startBeat, endBeat })] : [];
+  });
+}
+
+/** The labels on the ruler with this beat in the project: its own, and the ones you made. */
+export function sectionMarkersFor(snapshot: OrganismSnapshot, markers: SectionMarker[]): SectionMarker[] {
+  return [
+    ...markers.filter((m) => !m.fromBeat),
+    ...namedSections(snapshot).map(({ label, color, startBeat }): SectionMarker =>
+      ({ id: crypto.randomUUID(), label, color, beat: startBeat, type: 'section', fromBeat: true })),
+  ];
+}
+
 export function importOrganismBeat(project: StudioTrack[], snapshot: OrganismSnapshot): OrganismImport {
   const runId = snapshot.runId ?? snapshot.id;
   const parts = PARTS.filter(({ role }) => snapshot.tracks[role]?.length);
@@ -77,7 +108,8 @@ export function importOrganismBeat(project: StudioTrack[], snapshot: OrganismSna
       pan: 0,
       muted: snapshot.mutedParts?.includes(role) ?? false,
       solo: false,
-      lengthBars: snapshot.bars ?? Math.max(1, Math.ceil(Math.max(...notes.map((n) => (n.step ?? 0) + (n.length ?? 1))) / 16)),
+      lengthBars: barsOf(snapshot, notes),
+      ...(snapshot.sections?.length ? { clips: sectionClips(snapshot, name, notes) } : {}),
       startBar: 0,
       source: 'organism',
       bpm: snapshot.bpm,

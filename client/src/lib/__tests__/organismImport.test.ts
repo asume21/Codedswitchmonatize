@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { StudioTrack } from '@/hooks/useTracks';
 import type { OrganismSnapshot } from '@/stores/useStudioStore';
-import { importOrganismBeat, takeRunId } from '../organismImport';
+import { importOrganismBeat, sectionMarkersFor, takeRunId } from '../organismImport';
+import { nameSections } from '../songSections';
+import { editMarkerTime, editTrackTime, readMarkers } from '../trackCommands';
 
 const note = (id: string, step = 0) => ({ id, note: 'C', octave: 3, step, length: 1, velocity: 90 });
 let n = 0;
@@ -11,6 +13,39 @@ const snap = (runId: string, extra: Partial<OrganismSnapshot> = {}): OrganismSna
 });
 const edit = (tracks: StudioTrack[], name: string) =>
   tracks.map((t) => (t.name === name ? { ...t, notes: [...t.notes, note('mine', 8)] } : t));
+
+describe('a beat with sections', () => {
+  const song = snap('song', {
+    bars: 12, sections: [{ name: 'intro', startBar: 0 }, { name: 'drop', startBar: 4 }, { name: 'drop2', startBar: 8 }],
+    tracks: { drum: [note('a', 64), note('b', 128)], bass: [], melody: [], texture: [], chord: [note('c'), note('d', 70), note('e', 130)] },
+  });
+  const blocks = (t: StudioTrack) => t.clips!.map((c) => [c.section, c.startBeat, c.endBeat]);
+
+  it('arrives in one block per section, and none where a part is silent', () => {
+    const [drums, chords] = importOrganismBeat([], song).tracks;
+    expect(blocks(drums)).toEqual([['Drop 1', 16, 32], ['Drop 2', 32, 48]]);
+    expect(blocks(chords)).toEqual([['Intro', 0, 16], ['Drop 1', 16, 32], ['Drop 2', 32, 48]]);
+  });
+
+  it('a repeated section takes its notes and its label along', () => {
+    const drums = editTrackTime(importOrganismBeat([], song).tracks[0], 'duplicate', 16, 16, {})!;
+    expect(drums.notes.map((n) => n.step)).toEqual([64, 128, 192]);
+    const labels = editMarkerTime(sectionMarkersFor(song, []), 'duplicate', 16, 16);
+    expect(labels.map((m) => [m.label, m.beat]).sort((a, b) => Number(a[1]) - Number(b[1])))
+      .toEqual([['Intro', 0], ['Drop 1', 16], ['Drop 1', 32], ['Drop 2', 48]]);
+  });
+
+  it("the next beat's labels replace this one's, also after saving, and keep yours", () => {
+    const mine = { id: 'm', label: 'My spot', beat: 2, color: '#06b6d4', type: 'section' as const };
+    const saved = readMarkers(JSON.parse(JSON.stringify(sectionMarkersFor(song, [mine]))));
+    expect(sectionMarkersFor(snap('next'), saved)).toEqual([mine]);
+  });
+
+  it('numbers a section only when it comes back', () => {
+    expect(nameSections(['intro', 'verse', 'drop', 'verse', 'x'.repeat(99)]).map((s) => s.label.slice(0, 41)))
+      .toEqual(['Intro', 'Verse 1', 'Drop', 'Verse 2', 'X' + 'x'.repeat(39)]);
+  });
+});
 
 describe('importOrganismBeat', () => {
   it('adds a named track per part that played, with muted parts still muted', () => {

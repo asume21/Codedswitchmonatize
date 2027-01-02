@@ -32,7 +32,7 @@ import {
   Layers, Music2, Drum, Trash2, Settings2, GripVertical, Sliders, Repeat, Download,
   X, Maximize2, Upload, Blend,
 } from 'lucide-react';
-import { SectionMarkers } from './SectionMarkers';
+import { SectionMarkers, type SectionEdit } from './SectionMarkers';
 import { AutomationLane, AUTO_LANE_H, EFFECT_AUTO_PARAMS, type AutoParam } from './AutomationLane';
 import type { AutoPoint } from '@/lib/mixAutomation';
 import { exportStemsZip } from '@/lib/exportStems';
@@ -204,6 +204,8 @@ export interface DawArrangementViewProps {
   onAddTrack?: (name: string, type: string) => void;
   /** Goes through MIX's one undo history. */
   onEditTrack: (trackId: string, edit: TrackEdit) => void;
+  /** From one label on the ruler to the next, on every track. */
+  onEditSection: SectionEdit;
   /** Puts a track where another one is. */
   onMoveTrack: (trackId: string, targetId: string) => void;
   onImportFiles: (files: File[]) => void;
@@ -220,7 +222,7 @@ export interface DawArrangementViewProps {
 // ── Component ─────────────────────────────────────────────────────────────────
 export function DawArrangementView({
   compact = false, selectedTrackId: selectedId, onSelectTrack: setSelectedId, zoomRef: menuZoomRef, grid,
-  onOpenEditor, onAddTrack, onEditTrack, onMoveTrack, onImportFiles, importing, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
+  onOpenEditor, onAddTrack, onEditTrack, onEditSection, onMoveTrack, onImportFiles, importing, onUndo, onRedo, canUndo, canRedo, snap, renderEditor,
 }: DawArrangementViewProps) {
   useRenderCounter('DawArrangementView');
   const { tracks, updateTrack, removeTrack } = useTracks();
@@ -793,6 +795,7 @@ export function DawArrangementView({
                 pxPerBar={pxPerBar}
                 headerWidth={0}
                 rulerHeight={RULER_H}
+                onEditSection={onEditSection}
               />
               {/* Loop region highlight on ruler */}
               {loop.enabled && loopStartBar !== null && loopEndBar !== null && (
@@ -1100,7 +1103,7 @@ export function DawArrangementView({
                           <div className="absolute top-0 left-0 right-0 h-[2px]" style={{ backgroundColor: color.base }} />
                           <div className="absolute top-1.5 text-xs font-semibold pointer-events-none truncate"
                             style={{ left: 8, color: color.base, maxWidth: cW - 30, opacity: 0.9 }}>
-                            {track.name}
+                            {clip.section ?? track.name}
                           </div>
                           {piece.notes.length > 0 && cW > 16 && (
                             <div className="absolute bottom-1 pointer-events-none" style={{ top: 20, left: noteShift }}>

@@ -25,6 +25,8 @@ export interface ArrangementClip {
   patternId?: string;       // for pattern-reference clips
   source?: 'recording' | 'ai' | 'imported' | 'bounced';
   name: string;
+  /** The part of the song it holds, e.g. Verse 2. Shown instead of the track's name. */
+  section?: string;
   color?: string;
 }
 

@@ -11,7 +11,9 @@
  */
 
 import React, { useState, useCallback, useRef } from 'react';
-import { Plus, X, ChevronLeft, ChevronRight, Flag } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronLeft, ChevronRight, Flag } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useStudioStore, type SectionMarker } from '@/stores/useStudioStore';
 import { useTransport } from '@/contexts/TransportContext';
 
@@ -26,16 +28,22 @@ const PRESETS = [
   { label: 'Outro',   color: '#f97316' },
 ];
 
+/** Repeat, delete or loop everything from this label to the next. */
+export type SectionEdit = (how: 'duplicate' | 'delete' | 'loop', markerId: string) => void;
+
 interface SectionMarkersProps {
+  onEditSection: SectionEdit;
   pxPerBar: number;
   headerWidth: number;    // HEADER_W offset for track headers
   rulerHeight: number;
   beatsPerBar?: number;   // from time signature (default 4)
 }
 
-export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar = 4 }: SectionMarkersProps) {
+export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar = 4, onEditSection }: SectionMarkersProps) {
   const sectionMarkers = useStudioStore((s) => s.sectionMarkers ?? []);
   const setSectionMarkers = useStudioStore((s) => s.setSectionMarkers);
+  // Only then does playback stop at it.
+  const hasSongEnd = useStudioStore((s) => s.transportMode === 'arrangement');
   const songEndBeat = useStudioStore((s) => s.songEndBeat);
   const setSongEnd = useStudioStore((s) => s.setSongEnd);
   const { seek } = useTransport();
@@ -46,7 +54,9 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
   const [editLabel, setEditLabel] = useState('');
   const [showAdd, setShowAdd]     = useState(false);
   const [pendingBar, setPendingBar] = useState(0);
+  const [addAt, setAddAt] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ id: string; startClientX: number; origBeat: number } | null>(null);
+  const renameNext = useRef<SectionMarker | null>(null);
   const endDragRef = useRef<{ startClientX: number; origBeat: number } | null>(null);
 
   const pxPerBeat = pxPerBar / beatsPerBar;
@@ -140,9 +150,12 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
 
             {/* Label chip */}
             <div
-              className="relative ml-0.5 flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 cursor-grab active:cursor-grabbing"
-              style={{ backgroundColor: `${marker.color}22`, border: `1px solid ${marker.color}55` }}
+              className="relative ml-5 flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 cursor-grab active:cursor-grabbing"
+              // Solid: bar numbers run underneath it when zoomed out.
+              style={{ background: `linear-gradient(${marker.color}33, ${marker.color}33), #07090e`, border: `1px solid ${marker.color}55` }}
               onPointerDown={e => {
+                e.stopPropagation(); // the ruler under it would start a loop
+                if ((e.target as HTMLElement).closest('[data-section-menu]')) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 dragRef.current = { id: marker.id, startClientX: e.clientX, origBeat: marker.beat };
               }}
@@ -177,19 +190,44 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
                   {marker.label}
                 </span>
               )}
-              <button
-                onClick={e => { e.stopPropagation(); removeMarker(marker.id); }}
-                className="opacity-0 group-hover:opacity-100 transition-opacity ml-0.5 text-gray-600 hover:text-red-400"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <span
+                    data-section-menu
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${marker.label}: section menu`}
+                    className="no-touch-expand flex h-4 w-4 cursor-pointer items-center justify-center"
+                    style={{ color: marker.color }}
+                    onClick={e => e.stopPropagation()}
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                  </span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  onCloseAutoFocus={e => {
+                    // The closing menu takes the keyboard back, and would type into itself.
+                    if (!renameNext.current) return;
+                    e.preventDefault();
+                    startRename(renameNext.current);
+                    renameNext.current = null;
+                  }}
+                  onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+                  <DropdownMenuItem onSelect={() => onEditSection('duplicate', marker.id)}>Repeat this section</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onEditSection('loop', marker.id)}>Loop this section</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onEditSection('delete', marker.id)}>Delete this section</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { renameNext.current = marker; }}>Rename</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => removeMarker(marker.id)}>Remove the label only</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         );
       })}
 
       {/* ── Song End Marker (red flag) ── */}
-      <div
+      {hasSongEnd && <div
         className="absolute top-0 z-50 flex items-center group select-none"
         style={{ left: headerWidth + songEndBeat * pxPerBeat, top: 0, height: rulerHeight }}
       >
@@ -220,13 +258,13 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
             END
           </span>
         </div>
-      </div>
+      </div>}
 
-      {/* Quick-add popup */}
-      {showAdd && (
+      {/* Quick-add popup: on the page, as the ruler cuts off what hangs below it. */}
+      {showAdd && createPortal(
         <div
-          className="absolute z-50 bg-[#06080f] border border-cyan-500/30 rounded-lg shadow-xl p-2 flex flex-col gap-1"
-          style={{ left: headerWidth + pendingBar * pxPerBar + 8, top: rulerHeight + 2 }}
+          className="fixed z-50 bg-[#06080f] border border-cyan-500/30 rounded-lg shadow-xl p-2 flex flex-col gap-1"
+          style={{ left: addAt.x, top: addAt.y }}
         >
           <div className="text-[9px] font-mono text-gray-600 uppercase mb-1">Add section at bar {pendingBar + 1}</div>
           <div className="flex flex-wrap gap-1">
@@ -242,8 +280,7 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
             ))}
           </div>
           <button onClick={() => setShowAdd(false)} className="text-[9px] text-gray-700 hover:text-gray-400 mt-1">cancel</button>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* Invisible overlay on ruler to catch double-click for new marker */}
       <div
@@ -253,6 +290,7 @@ export function SectionMarkers({ pxPerBar, headerWidth, rulerHeight, beatsPerBar
           const bar = Math.floor((x - headerWidth) / pxPerBar);
           if (bar < 0) return;
           setPendingBar(bar);
+          setAddAt({ x: Math.min(e.clientX, window.innerWidth - 220), y: e.currentTarget.getBoundingClientRect().bottom + 2 });
           setShowAdd(true);
         }}
         style={{ pointerEvents: 'auto' }}

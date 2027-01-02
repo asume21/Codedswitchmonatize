@@ -71,6 +71,8 @@ export interface OrganismSnapshot {
   /** What to call it, e.g. the artist whose style it plays. */
   label?: string
   bars?: number
+  /** The song's sections, in bars from its first one. Empty with Song Mode off. */
+  sections?: Array<{ name: string; startBar: number }>
   /** Where bar 1 sat on the Organism's Transport, in 16ths. */
   originStep?: number
   /** Parts the performer had muted. */
@@ -87,6 +89,8 @@ export interface SectionMarker {
   beat: number        // position in beats (canonical unit)
   color: string       // hex
   type?: 'section' | 'end'
+  /** Came with a beat, so the next beat's sections replace it. */
+  fromBeat?: boolean
 }
 
 export interface StudioState {

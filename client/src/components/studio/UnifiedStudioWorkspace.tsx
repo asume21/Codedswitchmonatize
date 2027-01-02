@@ -8,7 +8,7 @@ import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { useStudioStore, type MusicalKey } from '@/stores/useStudioStore';
+import { useStudioStore, type MusicalKey, type SectionMarker } from '@/stores/useStudioStore';
 import {
   ChevronDown, ChevronRight, ChevronLeft, Maximize2, Minimize2, Music, Sliders, Piano, Layers, Mic, Mic2, FileText, Wand2, Upload, Cable, RefreshCw, Settings, Workflow, Wrench, Play, Pause, Square, Repeat, ArrowLeft, Home, BookOpen, X, Circle, ExternalLink, Download, Loader2
 } from 'lucide-react';
@@ -31,7 +31,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useInstrumentOptional } from '@/contexts/InstrumentContext';
 import { AVAILABLE_INSTRUMENTS } from './types/pianoRollTypes';
 import { realisticAudio } from '@/lib/realisticAudio';
-import { importOrganismBeat } from '@/lib/organismImport';
+import { importOrganismBeat, sectionMarkersFor } from '@/lib/organismImport';
 import { generalMidiFor, isKitId } from '@/lib/organismInstruments';
 import { arrangementScheduler } from '@/lib/arrangementScheduler';
 import { playEditorNote as playOrganismVoice, playEditorDrum as playOrganismDrum, drumForNote, drumKey } from '@/lib/editorInstrumentPlayer';
@@ -65,7 +65,7 @@ import { loadMixMaster, recordMasterEdits, useMixMaster } from '@/lib/mixMaster'
 import type { MixMaster } from '@/lib/mixStrip';
 import { createArrangementClip, createTrackPayload } from '@/types/studioTracks';
 import { useNotePlayback } from '@/lib/useNotePlayback';
-import { addEmptyClip, DEFAULT_GRID, GRID_SIZES, pasteClip, readGrid, trackAudioUrl, type Grid, type TrackEdit } from '@/lib/trackClips';
+import { addEmptyClip, clipsOf, DEFAULT_GRID, GRID_SIZES, pasteClip, readGrid, trackAudioUrl, type Grid, type TrackEdit } from '@/lib/trackClips';
 import { followGroup, groupOf, groupTracks, ungroupTracks } from '@/lib/trackGroups';
 import {
   bounceTrack, clipTimeOf, editMarkerTime, editTrackTime, fadeTrack, flattenTrack, freezeTrack, isFrozen, normalizeTrack, readMarkers, reverseTrack, unfreezeTrack,
@@ -529,6 +529,8 @@ export default function UnifiedStudioWorkspace() {
   const lastEditRef = useRef({ what: '', at: 0, n: 0 });
   /** The master controls as they were when each undo step was left. */
   const masterAtRef = useRef(new WeakMap<StudioTrack[], MixMaster>());
+  /** The section labels, for the steps that move them. */
+  const markersAtRef = useRef(new WeakMap<StudioTrack[], SectionMarker[]>());
   useEffect(() => {
     const editNumber = (what: string) => {
       const last = lastEditRef.current;
@@ -1058,18 +1060,30 @@ export default function UnifiedStudioWorkspace() {
   // Arrange / timeline actions
   const getCurrentBar = () => Math.max(1, Math.floor(position / 4) + 1);
 
-  /** What each time edit starts from: the bar the playhead is in. */
-  const handleTimeEdit = async (how: 'insert' | 'delete' | 'duplicate', bars: number) => {
-    const bar = getCurrentBar();
+  /** Starts from the bar the playhead is in, unless told otherwise. */
+  const handleTimeEdit = async (how: 'insert' | 'delete' | 'duplicate', bars: number, bar = getCurrentBar(), section?: string) => {
     const from = (bar - 1) * 4;
     const before = tracksRef.current;
     const times = await Promise.all(before.map((t) => clipTimeOf(t, storeBpm)));
     if (tracksRef.current !== before) return stillWorking();
     const edited = before.map((t, i) => editTrackTime(t, how, from, bars * 4, times[i]) ?? t);
-    if (edited.some((t, i) => t !== before[i])) setTracks(edited);
+    const changed = edited.some((t, i) => t !== before[i]);
+    if (changed) markersAtRef.current.set(before, useStudioStore.getState().sectionMarkers);
+    if (changed) setTracks(edited);
     setMarkers(editMarkerTime(useStudioStore.getState().sectionMarkers, how, from, bars * 4));
     const said = { insert: 'added', delete: 'removed', duplicate: 'repeated' }[how];
-    toast({ title: `${bars} bar${bars === 1 ? '' : 's'} ${said}`, description: `From bar ${bar}, on every track.` });
+    toast({ title: `${section ?? `${bars} bar${bars === 1 ? '' : 's'}`} ${said}`, description: `From bar ${bar}, on every track.` });
+  };
+  /** A section runs to the next label, or to the end of the song. */
+  const handleSectionEdit = (how: 'delete' | 'duplicate' | 'loop', markerId: string) => {
+    const all = useStudioStore.getState().sectionMarkers;
+    const marker = all.find((m) => m.id === markerId);
+    if (!marker) return;
+    const ends = all.map((m) => m.beat).filter((beat) => beat > marker.beat);
+    const end = ends.length ? Math.min(...ends)
+      : Math.max(marker.beat + 4, ...tracksRef.current.flatMap((t) => clipsOf(t, { bpm: storeBpm }).map((c) => c.endBeat)));
+    if (how === 'loop') setLoop({ enabled: true, start: marker.beat, end });
+    else void handleTimeEdit(how, Math.ceil((end - marker.beat) / 4 - 1e-6), marker.beat / 4 + 1, marker.label);
   };
   const stillWorking = () => toast({ title: 'Try that again', description: 'The project changed while it was working.' });
 
@@ -1330,7 +1344,10 @@ export default function UnifiedStudioWorkspace() {
 
       const result = importOrganismBeat(tracks as StudioTrack[], snapshot);
       if (result.added.length === 0) return;
+      const labels = useStudioStore.getState().sectionMarkers;
+      markersAtRef.current.set(tracksRef.current, labels);
       setTracks(result.tracks);
+      setMarkers(sectionMarkersFor(snapshot, labels));
       const lead = result.added.find((t) => t.type === 'midi') ?? result.added[0];
       setSelectedTrack(lead.id);
       toast({
@@ -1344,7 +1361,7 @@ export default function UnifiedStudioWorkspace() {
     return () => {
       inboxHandlersRef.current.snapshot = undefined;
     };
-  }, [tracks, setTracks, setActiveView, toast]);
+  }, [tracks, setTracks, setMarkers, setActiveView, toast]);
 
   // Organism multi-take producer: receives a finished recording and adds it to the arrangement
   useEffect(() => {
@@ -1504,11 +1521,14 @@ export default function UnifiedStudioWorkspace() {
       setTrackHistory((prev) => [...prev, current].slice(-STUDIO_MAX_UNDO_ENTRIES));
     }
     masterAtRef.current.set(current, useMixMaster.getState());
+    markersAtRef.current.set(current, useStudioStore.getState().sectionMarkers);
+    const labels = markersAtRef.current.get(snapshot);
+    if (labels) setMarkers(labels);
     const master = masterAtRef.current.get(snapshot);
     if (master) loadMixMaster(master);
     isRestoringTracksRef.current = true;
     setTracks(snapshot);
-  }, [setTracks, trackHistory, trackFuture]);
+  }, [setTracks, setMarkers, trackHistory, trackFuture]);
   const handleUndo = useCallback(() => stepHistory(true), [stepHistory]);
   const handleRedo = useCallback(() => stepHistory(false), [stepHistory]);
 
@@ -2786,6 +2806,7 @@ export default function UnifiedStudioWorkspace() {
       }}
       onAddTrack={(name, type) => addTrack(name, type as 'midi' | 'audio' | 'beat' | 'vocal')}
       onEditTrack={editClips}
+      onEditSection={handleSectionEdit}
       onMoveTrack={moveTrackTo}
       onImportFiles={(files) => void importFiles(files)}
       importing={importingAudio}

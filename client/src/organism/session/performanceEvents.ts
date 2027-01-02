@@ -1,5 +1,5 @@
 import type { PerfNote } from '../performance/performanceStream'
-import type { GeneratorEvent } from './types'
+import type { EventSection, GeneratorEvent } from './types'
 
 /** Open hats keep their own MIDI note so an editor can tell them from closed ones. */
 const DRUM_PITCH = { kick: 36, snare: 38, hat: 42, openHat: 46, perc: 50 } as const
@@ -8,6 +8,7 @@ export interface PerformanceClock {
   /** Transport position, in 16th notes, at an audio time. */
   stepAt: (audioTime: number) => number
   bpm: number
+  sectionAt?: (step: number) => EventSection | undefined
   /** The audio time being heard now, and the wall clock (ms) at the same moment. */
   heardSec: number
   nowMs: number
@@ -28,6 +29,7 @@ function pitchesOf(note: PerfNote): readonly number[] {
 export function toGeneratorEvents(note: PerfNote, clock: PerformanceClock): GeneratorEvent[] {
   const step = Math.max(0, clock.stepAt(note.time))
   if (!Number.isFinite(step)) return []
+  const section = clock.sectionAt?.(step)
   return pitchesOf(note).map((pitch) => ({
     frameIndex: 0,
     timestamp: clock.nowMs + (note.time - clock.heardSec) * 1000,
@@ -40,6 +42,7 @@ export function toGeneratorEvents(note: PerfNote, clock: PerformanceClock): Gene
     lengthSteps: (note.dur * clock.bpm) / 15,
     bpm: clock.bpm,
     instrument: note.voice,
+    ...(section ? { section } : {}),
     ...(note.sound ? { sound: note.sound } : {}),
     ...(note.slide ? { slide: note.slide } : {}),
   }))

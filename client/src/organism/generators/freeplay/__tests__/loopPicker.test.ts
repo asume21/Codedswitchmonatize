@@ -48,7 +48,7 @@ describe('pickBestLoop', () => {
       }
       expect(new Set(kicks).size, style).toBeGreaterThanOrEqual(4)
     }
-  })
+  }, 20_000) // every style, twelve beats each
 
   it('shrugs off a tampered memory', () => {
     for (const bad of ['{', '{}', 'null', '[1,null,{"a":1}]', JSON.stringify(['kicks:x=' + 'y'.repeat(9999)]), '"<img src=x onerror=alert(1)>"']) {

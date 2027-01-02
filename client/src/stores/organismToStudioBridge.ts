@@ -11,6 +11,7 @@
 import { useStudioStore } from './useStudioStore'
 import { sendToProject } from '../lib/projectInbox'
 import type { GeneratorEvent } from '../organism/session/types'
+import { EARLY_STEPS } from '../organism/session/sectionAt'
 import type { BeatKit, DrumSound, DrumVoice } from '../organism/performance/noteSound'
 import type {
   StudioNote,
@@ -54,8 +55,6 @@ function kitOf(notes: PlacedEvent[]): BeatKit | undefined {
 
 const STEPS_PER_BAR = 16
 const PHRASE_BARS = 4
-/** A note this close before a barline is an early downbeat, not the old bar. */
-const EARLY_STEPS = 0.25
 /** A tempo jump this big is a different beat (Five Fingers), not a nudge. */
 const NEW_BEAT_TEMPO_RATIO = 0.08
 
@@ -123,6 +122,43 @@ export function takeEvents(events: GeneratorEvent[], take?: TakeSpan): Generator
   return events.filter((e) => e.step !== undefined && e.step >= from && e.step < to)
 }
 
+type Sections = NonNullable<OrganismSnapshot['sections']>
+
+/** Where each section begins. A form swapped mid-song begins where it was heard, not where it would have. */
+function sectionsOf({ notes, startStep }: BeatCut, rangOut = false): Sections {
+  const found: Sections = []
+  let current: PlacedEvent['section']
+  let heardTo = 0
+  for (const e of [...notes].sort((a, b) => a.step - b.step)) {
+    const bar = Math.max(0, barOf(e.step - startStep))
+    const s = e.section
+    if (s && (s.name !== current?.name || s.startStep !== current.startStep)) {
+      const begins = Math.max(0, (s.startStep - startStep) / STEPS_PER_BAR)
+      const onTime = !found.length || begins > heardTo
+      if (onTime || s.name !== current?.name) {
+        const startBar = onTime ? begins : bar
+        if (found.length && found[found.length - 1].startBar >= startBar) found.pop()
+        found.push({ name: s.name, startBar })
+      }
+      current = s
+    }
+    heardTo = bar
+  }
+  // The last chord is the end of the song, whatever section would have come next.
+  return rangOut && found.length && heardTo > 0
+    ? [...found.filter((s) => s.startBar < heardTo), { name: 'ending', startBar: heardTo }]
+    : found
+}
+
+/** An early downbeat goes on the beat where a section begins, or cutting there would leave it behind. */
+function ontoSections(cut: BeatCut, sections: Sections): PlacedEvent[] {
+  const starts = new Set(sections.map((s) => cut.startStep + s.startBar * STEPS_PER_BAR))
+  return cut.notes.map((e) => {
+    const barStart = barOf(e.step) * STEPS_PER_BAR
+    return e.step < barStart && starts.has(barStart) ? { ...e, step: barStart } : e
+  })
+}
+
 const tidy = (steps: number) => Math.round(steps * 1000) / 1000
 
 function toStudioNote(event: PlacedEvent, index: number, startStep: number, bars: number): StudioNote {
@@ -153,8 +189,11 @@ export function bridgeOrganismToStore(
 ): OrganismSnapshot | null {
   const played = generatorEvents.filter((e): e is PlacedEvent =>
     e.eventType === 'note_on' && e.pitch !== undefined && e.step !== undefined)
-  const { notes, startStep, bars, bpm } = take ? takeBeat(played, take) : wholeBeat(played, rangOut)
-  if (!notes.length) return null
+  const cut = take ? takeBeat(played, take) : wholeBeat(played, rangOut)
+  if (!cut.notes.length) return null
+  const { startStep, bars, bpm } = cut
+  const sections = sectionsOf(cut, rangOut)
+  const notes = ontoSections(cut, sections)
 
   const store = useStudioStore.getState()
   const tracks: Record<GeneratorType, StudioNote[]> = { drum: [], bass: [], melody: [], texture: [], chord: [] }
@@ -184,6 +223,7 @@ export function bridgeOrganismToStore(
     instruments,
     ...(kit ? { kit } : {}),
     bars,
+    ...(sections.length ? { sections } : {}),
     originStep: startStep,
     ...beat,
   }

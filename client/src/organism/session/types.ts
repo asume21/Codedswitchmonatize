@@ -24,7 +24,12 @@ export interface StateSnapshot {
   syllabicDensity: number
 }
 
+/** A section of the song, and the 16th on the Transport it began on. */
+export interface EventSection { name: string; startStep: number }
+
 export interface GeneratorEvent {
+  /** With Song Mode on: the section it was played in. */
+  section?:     EventSection
   frameIndex:   number
   timestamp:    number
   generator:    'drum' | 'bass' | 'melody' | 'texture' | 'chord'

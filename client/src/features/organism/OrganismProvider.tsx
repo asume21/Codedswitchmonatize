@@ -85,6 +85,7 @@ import { MODE_CELLS } from './live/liveModel'
 import { bridgeOrganismToStore, takeEvents } from '../../stores/organismToStudioBridge'
 import { subscribe as subscribePerformance } from '../../organism/performance/performanceStream'
 import { toGeneratorEvents } from '../../organism/session/performanceEvents'
+import { sectionAt } from '../../organism/session/sectionAt'
 import { orgLog, orgPhase, startOrgHeartbeat } from '../../lib/perf/organismLog'
 import { interpretVibeRuleBased, type VibeParams } from './ArtistReferenceBank'
 import { registerAudioDebugSource } from '../../lib/audioDebugBridge'
@@ -795,6 +796,7 @@ export function OrganismProvider({ children, userId, isGuest = false }: Props) {
       toGeneratorEvents(note, {
         stepAt: (t) => transport.getTicksAtTime(t) / ticksPerStep,
         bpm: transport.bpm.value,
+        sectionAt: orchestr.isArrangementEnabled() ? sectionAt : undefined,
         heardSec: Tone.immediate(),
         nowMs: performance.now(),
       }).forEach((event) => capture.recordGeneratorEvent(event))

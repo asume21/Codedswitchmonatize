@@ -22,7 +22,7 @@ export async function sendTakeToMix(session: SavedSession): Promise<string> {
   const label = `Take ${new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
   const parts = session.take && session.dna
     ? bridgeOrganismToStore(session.dna.generatorEvents, {
-        runId, label, mix: band.mix,
+        runId, label, mix: band.mix, rangOut: session.dna.rangOut,
         ...(session.band ? { key: session.band.key, keyMode: session.band.keyMode } : {}),
         mutedParts: beatInVoice ? ALL_PARTS : band.mutedParts,
       }, session.take)

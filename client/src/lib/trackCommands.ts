@@ -74,6 +74,7 @@ export function readMarkers(saved: unknown): SectionMarker[] {
       beat,
       color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#06b6d4',
       type: m.type === 'end' ? 'end' : 'section',
+      ...(m.fromBeat === true ? { fromBeat: true } : {}),
     }];
   });
 }
