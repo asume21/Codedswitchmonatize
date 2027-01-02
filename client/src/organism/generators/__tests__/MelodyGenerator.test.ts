@@ -19,6 +19,7 @@ import { getMelodyBehavior } from '../patterns/MelodyPatternLibrary'
 import { getConductor } from '../../conductor/Conductor'
 import { setStyleTake, type BeatSet } from '../rap/rapStyles'
 import { selectMotifBankKey } from '../melody/motifSelection'
+import { rerollSessionSalt, setSessionSalt } from '../freeplay/utils'
 import { noteToMidi } from '../../performers/InstrumentPerformerRouter'
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -524,18 +525,21 @@ describe('a rap melody that steps back for the rapper', () => {
     setStyleTake(null)
   })
 
-  it('is at full strength when the hook is the next thing heard', () => {
-    setStyleTake(11, 7)
-    getConductor().setSubGenre('trap')
-    const gen = new MelodyGenerator() as any
-    gen.currentBehavior = MelodyBehavior.Hint
-    const count = () => gen.generatePhrase(32, makePhysics()).length
-    const thinned = count()
-    gen.setHook(true)
-    const hook = count()
-    gen.voiceActive = true // someone is rapping and the band follows them
-    expect(count()).toBeLessThan(hook)
-    expect(thinned).toBeLessThan(hook)
+  // Its riff is not the verse's, so the two are not compared: some hooks have fewer notes.
+  it('plays the whole hook riff when the hook is the next thing heard, unless someone is rapping', () => {
+    for (let beat = 1; beat <= 60; beat++) {
+      setSessionSalt(beat * 7919)
+      setStyleTake(11, 7)
+      getConductor().setSubGenre('trap')
+      const gen = new MelodyGenerator() as any
+      gen.setHook(true)
+      const notes = (behavior: MelodyBehavior) => { gen.currentBehavior = behavior; return gen.generatePhrase(32, makePhysics()).length }
+      const whole = notes(MelodyBehavior.Lead)
+      expect(notes(MelodyBehavior.Hint)).toBe(whole)
+      gen.voiceActive = true
+      expect(notes(MelodyBehavior.Hint)).toBeLessThan(whole)
+    }
     setStyleTake(null)
+    rerollSessionSalt()
   })
 })
